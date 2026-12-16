@@ -678,7 +678,7 @@ kbd {
 .lock-hint {
   position: absolute;
   left: 50%;
-  bottom: 152px;
+  bottom: 208px;
   transform: translateX(-50%);
   padding: 9px 18px;
   border-radius: 999px;

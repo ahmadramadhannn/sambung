@@ -237,6 +237,7 @@ export function buildVehicle(line: LineDef): THREE.Group {
     side: THREE.DoubleSide,
   });
   const stripeMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.5 });
+  const ceilingMat = new THREE.MeshStandardMaterial({ color: 0xdbe3ec, roughness: 0.9, emissive: 0x8fa3b8, emissiveIntensity: 0.35 });
   const headMat = new THREE.MeshStandardMaterial({ color: 0xfff7d6, emissive: 0xffedb0, emissiveIntensity: 1.4 });
   const tailMat = new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xb91c1c, emissiveIntensity: 0.8 });
 
@@ -296,6 +297,10 @@ export function buildVehicle(line: LineDef): THREE.Group {
     const roof = new THREE.Mesh(new THREE.BoxGeometry(w + 0.1, 0.18, len + 0.06), roofMat);
     roof.position.y = h - 0.09;
     car.add(roof);
+
+    const ceiling = new THREE.Mesh(new THREE.BoxGeometry(w - 0.2, 0.03, len - 0.3), ceilingMat);
+    ceiling.position.y = h - 0.19;
+    car.add(ceiling);
 
     const roofUnit = new THREE.Mesh(new THREE.BoxGeometry(w * 0.46, 0.2, len * 0.3), roofMat);
     roofUnit.position.y = h + 0.09;

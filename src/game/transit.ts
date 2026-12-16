@@ -307,7 +307,7 @@ function buildTram(): LineDef {
       [-120, 240],
     ],
     stopSpecs: [
-      { name: 'Stasiun Selatan', x: 12, z: 111.5, dir: 0, toward: 'Loop Trem' },
+      { name: 'Stasiun Selatan', x: 26, z: 111.5, dir: 0, toward: 'Loop Trem' },
       { name: 'Menara Lestari', x: 128.5, z: 170, dir: 0, toward: 'Loop Trem' },
       { name: 'Taman Kota', x: 60, z: 248, dir: 0, toward: 'Loop Trem' },
       { name: 'Pasar Lama', x: -128.5, z: 180, dir: 0, toward: 'Loop Trem' },

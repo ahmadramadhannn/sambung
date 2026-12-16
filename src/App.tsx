@@ -18,6 +18,7 @@ export default function App() {
     const el = mountRef.current;
     if (!el) return;
     const eng = new GameEngine(el);
+    if (import.meta.env.DEV) (window as unknown as { __sambung?: GameEngine }).__sambung = eng;
     setEngine(eng);
     return () => {
       eng.dispose();
@@ -136,17 +137,22 @@ function Hud({ engine }: { engine: GameEngine }) {
 
   const mapRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (phase !== 'playing' || !mapRef.current) return;
+    const el = mapRef.current;
+    if (phase !== 'playing' || !el) return;
     let mm: Minimap | null = null;
     let cancelled = false;
-    Minimap.create(mapRef.current, 208, false, engine.getWorld(), engine.getMapSource)
-      .then((m) => {
-        if (cancelled) m.destroy();
-        else mm = m;
-      })
-      .catch(() => {});
+    // defer creation one tick so StrictMode's throwaway mount never initializes Pixi
+    const timer = window.setTimeout(() => {
+      Minimap.create(el, 208, false, engine.getWorld(), engine.getMapSource)
+        .then((m) => {
+          if (cancelled) m.destroy();
+          else mm = m;
+        })
+        .catch(() => {});
+    }, 0);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
       mm?.destroy();
     };
   }, [engine, phase]);
@@ -278,17 +284,21 @@ function MapOverlay({ engine, onClose }: { engine: GameEngine; onClose: () => vo
   const [size] = useState(() => Math.min(600, Math.floor(Math.min(window.innerWidth, window.innerHeight) * 0.7)));
 
   useEffect(() => {
-    if (!ref.current) return;
+    const el = ref.current;
+    if (!el) return;
     let mm: Minimap | null = null;
     let cancelled = false;
-    Minimap.create(ref.current, size, true, engine.getWorld(), engine.getMapSource)
-      .then((m) => {
-        if (cancelled) m.destroy();
-        else mm = m;
-      })
-      .catch(() => {});
+    const timer = window.setTimeout(() => {
+      Minimap.create(el, size, true, engine.getWorld(), engine.getMapSource)
+        .then((m) => {
+          if (cancelled) m.destroy();
+          else mm = m;
+        })
+        .catch(() => {});
+    }, 0);
     return () => {
       cancelled = true;
+      window.clearTimeout(timer);
       mm?.destroy();
     };
   }, [engine, size]);

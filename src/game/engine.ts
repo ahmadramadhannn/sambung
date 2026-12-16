@@ -42,7 +42,7 @@ const CAM = {
   sens: 0.0024,
 };
 
-const SPAWN = { x: 24, z: 111, yaw: Math.atan2(-24, 9) };
+const SPAWN = { x: 22, z: 110, yaw: Math.atan2(-22, 10) };
 
 const INTERACT_R = { stop: 6.5, dock: 4.8, warung: 4.6 };
 
@@ -95,7 +95,8 @@ export class GameEngine {
   private readonly dockViews: RingView[] = [];
   private readonly warungViews: RingView[] = [];
   private readonly keys = new Set<string>();
-  private readonly clock = new THREE.Clock();
+  private lastFrame = 0;
+  private resizeObs: ResizeObserver | null = null;
 
   private player = { x: SPAWN.x, z: SPAWN.z, yaw: SPAWN.yaw, footY: 0, yOff: 0, vy: 0, air: false };
   private camYaw = SPAWN.yaw;
@@ -104,6 +105,7 @@ export class GameEngine {
   private camDistTarget = CAM.dist;
 
   private riding: { vehicleIdx: number } | null = null;
+  private rideAlign = false;
   private waitingStop: StopInfo | null = null;
   private onBike = false;
   private bikeSpeed = 0;
@@ -133,7 +135,7 @@ export class GameEngine {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
 
@@ -166,8 +168,9 @@ export class GameEngine {
 
     this.buildRings();
     this.bindEvents();
+    this.onResize();
 
-    this.clock.start();
+    this.lastFrame = performance.now();
     this.raf = requestAnimationFrame(this.tick);
   }
 
@@ -210,8 +213,12 @@ export class GameEngine {
 
   requestLock() {
     if (document.pointerLockElement !== this.canvas) {
-      const p = this.canvas.requestPointerLock() as unknown as Promise<void> | undefined;
-      if (p && typeof p.catch === 'function') p.catch(() => {});
+      try {
+        const p = this.canvas.requestPointerLock() as unknown as Promise<void> | undefined;
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch {
+        /* pointer lock unavailable (e.g. headless) */
+      }
     }
   }
 
@@ -226,6 +233,8 @@ export class GameEngine {
   dispose() {
     this.disposed = true;
     cancelAnimationFrame(this.raf);
+    this.resizeObs?.disconnect();
+    this.resizeObs = null;
     window.removeEventListener('resize', this.onResize);
     window.removeEventListener('keydown', this.onKeyDown);
     window.removeEventListener('keyup', this.onKeyUp);
@@ -250,13 +259,17 @@ export class GameEngine {
     document.addEventListener('mousemove', this.onMouseMove);
     this.canvas.addEventListener('click', this.onCanvasClick);
     this.canvas.addEventListener('wheel', this.onWheel, { passive: false });
+    this.resizeObs = new ResizeObserver(() => this.onResize());
+    this.resizeObs.observe(document.documentElement);
   }
 
   private onResize = () => {
     const w = window.innerWidth;
     const h = window.innerHeight;
+    if (w < 2 || h < 2) return;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(w, h, false);
   };
 
@@ -279,6 +292,7 @@ export class GameEngine {
     this.camYaw -= e.movementX * CAM.sens;
     this.camPitch += e.movementY * CAM.sens;
     this.camPitch = Math.max(CAM.minPitch, Math.min(CAM.maxPitch, this.camPitch));
+    if (e.movementX !== 0 || e.movementY !== 0) this.rideAlign = false;
   };
 
   private onWheel = (e: WheelEvent) => {
@@ -334,6 +348,7 @@ export class GameEngine {
   private board(vi: number) {
     const line = this.vehicles[vi].sim.line;
     this.riding = { vehicleIdx: vi };
+    this.rideAlign = true;
     this.waitingStop = null;
     this.onBike = false;
     this.bikeSpeed = 0;
@@ -433,7 +448,9 @@ export class GameEngine {
   private tick = () => {
     if (this.disposed) return;
     this.raf = requestAnimationFrame(this.tick);
-    const dt = Math.min(this.clock.getDelta(), 0.05);
+    const now = performance.now();
+    const dt = Math.min((now - this.lastFrame) / 1000, 0.05);
+    this.lastFrame = now;
     this.time += dt;
     this.update(dt);
     this.renderer.render(this.scene, this.camera);
@@ -698,13 +715,17 @@ export class GameEngine {
 
     let legSwing = 0;
     let armSwing = 0;
-    if (this.onBike && !this.riding) {
-      legSwing = Math.sin(this.animPhase) * 0.42;
-      m.leftLeg.rotation.x = 0.35 + legSwing;
-      m.rightLeg.rotation.x = 0.35 - legSwing;
-      m.leftArm.rotation.x = damp(m.leftArm.rotation.x, -0.95, 12, dt);
-      m.rightArm.rotation.x = damp(m.rightArm.rotation.x, -0.95, 12, dt);
-      m.body.rotation.x = damp(m.body.rotation.x, 0.16, 8, dt);
+    const biking = this.onBike && !this.riding;
+    m.body.position.y = damp(m.body.position.y, biking ? 0.1 : 0, 10, dt);
+    if (biking) {
+      legSwing = Math.sin(this.animPhase) * 0.36;
+      m.leftLeg.rotation.x = -0.35 + legSwing;
+      m.rightLeg.rotation.x = -0.35 - legSwing;
+      m.leftArm.rotation.x = damp(m.leftArm.rotation.x, -0.62, 12, dt);
+      m.rightArm.rotation.x = damp(m.rightArm.rotation.x, -0.62, 12, dt);
+      m.leftArm.rotation.z = damp(m.leftArm.rotation.z, 0.22, 12, dt);
+      m.rightArm.rotation.z = damp(m.rightArm.rotation.z, -0.22, 12, dt);
+      m.body.rotation.x = damp(m.body.rotation.x, 0.14, 8, dt);
       const ix = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
       m.body.rotation.z = damp(m.body.rotation.z, -ix * 0.14 * Math.min(1, Math.abs(this.bikeSpeed) / 6), 8, dt);
     } else {
@@ -717,6 +738,8 @@ export class GameEngine {
       m.rightLeg.rotation.x = damp(m.rightLeg.rotation.x, air ? -0.3 : -legSwing, 16, dt);
       m.leftArm.rotation.x = damp(m.leftArm.rotation.x, air ? -0.7 : -armSwing, 14, dt);
       m.rightArm.rotation.x = damp(m.rightArm.rotation.x, air ? -0.7 : armSwing, 14, dt);
+      m.leftArm.rotation.z = damp(m.leftArm.rotation.z, 0, 12, dt);
+      m.rightArm.rotation.z = damp(m.rightArm.rotation.z, 0, 12, dt);
       m.body.rotation.x = damp(m.body.rotation.x, moving ? 0.06 : 0, 10, dt);
       m.body.rotation.z = damp(m.body.rotation.z, 0, 10, dt);
     }
@@ -726,11 +749,19 @@ export class GameEngine {
     const px = this.player.x;
     const pz = this.player.z;
     const py = this.player.footY + this.player.yOff;
-    const first = useGame.getState().perspective === 'first' && playing && !this.riding;
+    const st = useGame.getState();
+    const first = st.perspective === 'first' && playing;
 
-    if (!playing && useGame.getState().phase === 'title') {
+    if (!playing && st.phase === 'title') {
       this.camYaw += dt * 0.07;
       if (this.camPitch < 0.34) this.camPitch = damp(this.camPitch, 0.34, 1.5, dt);
+    }
+
+    if (this.riding && this.rideAlign) {
+      this.camYaw = dampAngle(this.camYaw, this.player.yaw, 5, dt);
+      if (Math.abs(Math.atan2(Math.sin(this.player.yaw - this.camYaw), Math.cos(this.player.yaw - this.camYaw))) < 0.03) {
+        this.rideAlign = false;
+      }
     }
 
     const lookX = Math.sin(this.camYaw) * Math.cos(this.camPitch);
@@ -741,6 +772,17 @@ export class GameEngine {
       const ey = py + CAM.eye;
       this.camera.position.set(px, ey, pz);
       this.camera.lookAt(px + lookX, ey + lookY, pz + lookZ);
+      return;
+    }
+
+    if (this.riding) {
+      // interior chase camera: behind the character, inside the vehicle
+      const line = this.vehicles[this.riding.vehicleIdx].sim.line;
+      const fx = Math.sin(this.player.yaw);
+      const fz = Math.cos(this.player.yaw);
+      const eyeOff = Math.min(2.05, line.carH - 0.16 - 0.25 - RIDE_FLOOR_Y);
+      this.camera.position.set(px - fx * 3.7, py + eyeOff, pz - fz * 3.7);
+      this.camera.lookAt(px + fx * 7, py + 1.3, pz + fz * 7);
       return;
     }
 
