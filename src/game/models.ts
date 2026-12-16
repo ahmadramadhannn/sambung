@@ -1,4 +1,4 @@
-import { Mat4, Transform, type Mesh, type Texture } from 'ogl';
+import { Mat4, Transform, type Texture } from 'ogl';
 import type { LineDef, StopInfo } from './transit';
 import type { DockDef, WarungDef } from './layout';
 import {
@@ -13,7 +13,6 @@ import {
   planeXY,
   scale3,
   solid,
-  texturedQuad,
   trs,
   xformGeo,
   type Gfx,
@@ -55,9 +54,21 @@ const FONT = 'Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 
 // ---------- sign atlas ----------
 
-const SIGN_W = 512;
-const SIGN_H = 144;
+// Signs and landmark labels share one texture atlas so the whole set costs a single GPU texture:
+// signs keep the 4-column grid, billboards use a pair of wider rows below it.
+const SIGN_W = 320;
+const SIGN_H = 90;
 const SIGN_COLS = 4;
+const SIGN_ART_W = 512;
+const SIGN_ART_H = 144;
+const SIGN_PAINT_SCALE = SIGN_W / SIGN_ART_W;
+const LABEL_W = 480;
+const LABEL_H = 105;
+const LABEL_COLS = 2;
+export const LABEL_ASPECT = 640 / 140;
+const LABEL_ART_W = 640;
+const LABEL_ART_H = 140;
+const LABEL_PAINT_SCALE = LABEL_W / LABEL_ART_W;
 
 export interface SignSpec {
   text: string;
@@ -71,23 +82,39 @@ export interface SignSpec {
   rotY: number;
 }
 
-/** Packs every sign in the world into one canvas so all of them render in a single draw call. */
-export class SignAtlas {
-  private readonly canvas: HTMLCanvasElement;
-  private readonly ctx: CanvasRenderingContext2D;
-  private readonly rows: number;
+/** Packs every sign and landmark label into one texture so the set costs one atlas upload. */
+export class SpriteAtlas {
+  private canvas: HTMLCanvasElement | null;
+  private ctx: CanvasRenderingContext2D | null;
+  private readonly signRows: number;
+  private readonly width: number;
+  private readonly height: number;
   private readonly slots = new Map<string, [number, number, number, number]>();
-  private readonly pending: [number, number, string, string, string][] = [];
+  private readonly pendingSigns: [number, number, string, string, string][] = [];
+  private readonly pendingLabels: [number, number, string, string, string][] = [];
+  private labelCount = 0;
   private used = 0;
   private tex: Texture | null = null;
 
-  constructor(private readonly gl: GL, expected: number) {
-    this.rows = Math.max(1, Math.ceil(expected / SIGN_COLS));
-    this.canvas = document.createElement('canvas');
-    this.canvas.width = SIGN_W * SIGN_COLS;
-    this.canvas.height = SIGN_H * this.rows;
+  constructor(private readonly gl: GL, signCount: number, labelCount: number) {
+    this.signRows = Math.max(1, Math.ceil(signCount / SIGN_COLS));
+    this.width = SIGN_W * SIGN_COLS;
+    const labelRows = Math.max(1, Math.ceil(labelCount / LABEL_COLS));
+    this.height = this.signRows * SIGN_H + (labelCount ? labelRows * LABEL_H : 0);
+    const canvas = document.createElement('canvas');
+    canvas.width = this.width;
+    canvas.height = this.height;
     // CPU-backed: these canvases are only ever drawn once and then uploaded as textures
-    this.ctx = this.canvas.getContext('2d', { willReadFrequently: true })!;
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+  }
+
+  private cellUv(x: number, y: number, w: number, h: number): [number, number, number, number] {
+    const W = this.width;
+    const H = this.height;
+    const pad = 2 / W;
+    const padV = 2 / H;
+    return [x / W + pad, 1 - (y + h) / H + padV, (x + w) / W - pad, 1 - y / H - padV];
   }
 
   private rect(text: string, bg: string, fg: string): [number, number, number, number] {
@@ -96,23 +123,25 @@ export class SignAtlas {
     if (hit) return hit;
     const col = this.used % SIGN_COLS;
     const row = Math.floor(this.used / SIGN_COLS);
-    if (row >= this.rows) throw new Error('sign atlas full');
+    if (row >= this.signRows) throw new Error('sign atlas full');
     this.used++;
     const x = col * SIGN_W;
     const y = row * SIGN_H;
-    this.pending.push([x, y, text, bg, fg]);
-    const W = this.canvas.width;
-    const H = this.canvas.height;
-    const pad = 2 / W;
-    const padV = 2 / H;
-    const uv: [number, number, number, number] = [
-      x / W + pad,
-      1 - (y + SIGN_H) / H + padV,
-      (x + SIGN_W) / W - pad,
-      1 - y / H - padV,
-    ];
+    this.pendingSigns.push([x, y, text, bg, fg]);
+    const uv = this.cellUv(x, y, SIGN_W, SIGN_H);
     this.slots.set(key, uv);
     return uv;
+  }
+
+  /** Reserves one billboard cell in the bottom rows; returns its uv rectangle. */
+  label(text: string, bg: string, fg: string): [number, number, number, number] {
+    const idx = this.labelCount++;
+    const col = idx % LABEL_COLS;
+    const row = Math.floor(idx / LABEL_COLS);
+    const x = col * LABEL_W;
+    const y = this.signRows * SIGN_H + row * LABEL_H;
+    this.pendingLabels.push([x, y, text, bg, fg]);
+    return this.cellUv(x, y, LABEL_W, LABEL_H);
   }
 
   /** World-space quad, readable from both sides. */
@@ -130,59 +159,60 @@ export class SignAtlas {
   }
 
   private paint() {
-    const ctx = this.ctx;
-    for (const [x, y, text, bg, fg] of this.pending) {
+    const ctx = this.ctx!;
+    for (const [x, y, text, bg, fg] of this.pendingSigns) {
       ctx.save();
       ctx.translate(x, y);
-      ctx.clearRect(0, 0, SIGN_W, SIGN_H);
+      ctx.scale(SIGN_PAINT_SCALE, SIGN_PAINT_SCALE);
+      ctx.clearRect(0, 0, SIGN_ART_W, SIGN_ART_H);
       ctx.fillStyle = bg;
-      roundRect(ctx, 5, 5, SIGN_W - 10, SIGN_H - 10, 24);
+      roundRect(ctx, 5, 5, SIGN_ART_W - 10, SIGN_ART_H - 10, 24);
       ctx.fill();
       ctx.strokeStyle = 'rgba(255,255,255,0.9)';
       ctx.lineWidth = 6;
-      roundRect(ctx, 11, 11, SIGN_W - 22, SIGN_H - 22, 18);
+      roundRect(ctx, 11, 11, SIGN_ART_W - 22, SIGN_ART_H - 22, 18);
       ctx.stroke();
       ctx.fillStyle = fg;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      setFittedFont(ctx, text, 800, Math.round(SIGN_H * 0.46), SIGN_W - 56, FONT);
-      ctx.fillText(text, SIGN_W / 2, SIGN_H / 2 + 3);
+      setFittedFont(ctx, text, 800, Math.round(SIGN_ART_H * 0.46), SIGN_ART_W - 56, FONT);
+      ctx.fillText(text, SIGN_ART_W / 2, SIGN_ART_H / 2 + 3);
       ctx.restore();
     }
-    this.pending.length = 0;
+    this.pendingSigns.length = 0;
+
+    for (const [x, y, text, bg, fg] of this.pendingLabels) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(LABEL_PAINT_SCALE, LABEL_PAINT_SCALE);
+      ctx.clearRect(0, 0, LABEL_ART_W, LABEL_ART_H);
+      ctx.fillStyle = bg;
+      roundRect(ctx, 4, 4, LABEL_ART_W - 8, LABEL_ART_H - 8, 34);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+      ctx.lineWidth = 5;
+      roundRect(ctx, 9, 9, LABEL_ART_W - 18, LABEL_ART_H - 18, 28);
+      ctx.stroke();
+      ctx.fillStyle = fg;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      setFittedFont(ctx, text, 800, 72, LABEL_ART_W - 60, FONT);
+      ctx.fillText(text, LABEL_ART_W / 2, LABEL_ART_H / 2 + 4);
+      ctx.restore();
+    }
+    this.pendingLabels.length = 0;
   }
 
   texture(): Texture {
     if (!this.tex) {
       this.paint();
-      this.tex = canvasTexture(this.gl, this.canvas);
+      this.tex = canvasTexture(this.gl, this.canvas!);
+      // the texture owns a flipped pixel copy for upload; drop the canvas and its backing store
+      this.canvas = null;
+      this.ctx = null;
     }
     return this.tex;
   }
-}
-
-export function makeLabelSprite(gfx: Gfx, text: string, bg: string, fg: string, scale: number): Mesh {
-  const w = 640;
-  const h = 140;
-  const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
-  const ctx = c.getContext('2d')!;
-  ctx.fillStyle = bg;
-  roundRect(ctx, 4, 4, w - 8, h - 8, 34);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.55)';
-  ctx.lineWidth = 5;
-  roundRect(ctx, 9, 9, w - 18, h - 18, 28);
-  ctx.stroke();
-  ctx.fillStyle = fg;
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  setFittedFont(ctx, text, 800, 72, w - 60, FONT);
-  ctx.fillText(text, w / 2, h / 2 + 4);
-  const mesh = texturedQuad(gfx, w / h, 1, canvasTexture(gfx.gl, c));
-  mesh.scale.set(scale, scale, scale);
-  return mesh;
 }
 
 // ---------- character ----------

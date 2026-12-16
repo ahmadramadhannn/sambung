@@ -1,7 +1,7 @@
 import { Mat4, Mesh, Vec3, type Camera, type Transform } from 'ogl';
 import { WORLD, getGroundY, TOWER_CENTER, type BlockKind, type LabelTone, type WorldData } from './layout';
 import type { LineDef } from './transit';
-import { SignAtlas, dockPropParts, makeLabelSprite, stopPropParts, warungPropParts, type SignSpec } from './models';
+import { LABEL_ASPECT, SpriteAtlas, dockPropParts, stopPropParts, warungPropParts, type SignSpec } from './models';
 import {
   GeoBuilder,
   boxGeo,
@@ -546,9 +546,10 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
 
   if (!staticGlass.empty) scene.addChild(glassMesh(gfx, staticGlass.build(), 0xbfe4ff, 0.22));
 
-  // every sign in the world shares one atlas texture and one draw call
+  // every sign and landmark label in the world shares one atlas texture
+  const uniqueSigns = new Set(signs.map((s) => `${s.text}|${s.bg}|${s.fg ?? '#ffffff'}`)).size;
+  const atlas = new SpriteAtlas(gl, uniqueSigns, world.labels.length);
   if (signs.length) {
-    const atlas = new SignAtlas(gl, signs.length);
     const gb = new GeoBuilder();
     for (const s of signs) gb.add(atlas.quad(s));
     const mesh = new Mesh(gl, { geometry: makeGeometry(gl, gb.build()), program: gfx.unlitTex, frustumCulled: false });
@@ -558,16 +559,42 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
     scene.addChild(mesh);
   }
 
-  // ---------- landmark labels ----------
+  // ---------- landmark labels (one billboard mesh, camera-facing quads rewritten per frame) ----------
 
-  const billboards: Mesh[] = [];
-  for (const lb of world.labels) {
-    const [bg, fg] = TONES[lb.tone];
-    const sprite = makeLabelSprite(gfx, lb.text, bg, fg, lb.scale);
-    sprite.position.set(lb.x, lb.y, lb.z);
-    scene.addChild(sprite);
-    billboards.push(sprite);
+  let labelPos: Float32Array | null = null;
+  let markLabelDirty: (() => void) | null = null;
+  if (world.labels.length) {
+    const raw: RawGeo = { pos: [], nor: [], uv: [], idx: [] };
+    for (const lb of world.labels) {
+      const [bg, fg] = TONES[lb.tone];
+      const [u0, v0, u1, v1] = atlas.label(lb.text, bg, fg);
+      const base = raw.pos.length / 3;
+      for (let i = 0; i < 4; i++) {
+        raw.pos.push(lb.x, lb.y, lb.z);
+        raw.nor.push(0, 0, 1);
+      }
+      raw.uv.push(u0, v0, u1, v0, u1, v1, u0, v1);
+      raw.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    }
+    const geo = makeGeometry(gl, raw);
+    const mesh = new Mesh(gl, { geometry: geo, program: gfx.unlitTex, frustumCulled: false });
+    mesh.onBeforeRender(() => {
+      gfx.unlitTex.uniforms.uTex.value = atlas.texture();
+    });
+    scene.addChild(mesh);
+    labelPos = geo.attributes.position.data as Float32Array;
+    markLabelDirty = () => {
+      geo.attributes.position.needsUpdate = true;
+    };
   }
+  const labelRight = new Vec3();
+  const labelUp = new Vec3();
+  const cornerSign = [
+    [-1, -1],
+    [1, -1],
+    [1, 1],
+    [-1, 1],
+  ];
 
   // ---------- per-frame ----------
 
@@ -586,7 +613,25 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
   return {
     update(camera, fx, fz, yaw) {
       sky.position.copy(camera.position);
-      for (const b of billboards) b.quaternion.copy(camera.quaternion);
+      if (labelPos) {
+        const q = camera.quaternion;
+        labelRight.set(1, 0, 0).applyQuaternion(q);
+        labelUp.set(0, 1, 0).applyQuaternion(q);
+        let o = 0;
+        for (const lb of world.labels) {
+          const hw = (LABEL_ASPECT * lb.scale) / 2;
+          const hh = lb.scale / 2;
+          for (const [sx, sy] of cornerSign) {
+            const ox = labelRight.x * sx * hw + labelUp.x * sy * hh;
+            const oy = labelRight.y * sx * hw + labelUp.y * sy * hh;
+            const oz = labelRight.z * sx * hw + labelUp.z * sy * hh;
+            labelPos[o++] = lb.x + ox;
+            labelPos[o++] = lb.y + oy;
+            labelPos[o++] = lb.z + oz;
+          }
+        }
+        markLabelDirty!();
+      }
 
       // centre the shadow volume a little ahead of the player, snapped to whole shadow texels so
       // shadow edges do not crawl while walking

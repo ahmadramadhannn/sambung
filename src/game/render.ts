@@ -1424,7 +1424,7 @@ export function canvasTexture(gl: GL, canvas: HTMLCanvasElement): Texture {
   for (let y = 0; y < h; y++) {
     data.set(src.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4);
   }
-  return new Texture(gl, {
+  const tex = new Texture(gl, {
     image: data,
     width: w,
     height: h,
@@ -1434,12 +1434,13 @@ export function canvasTexture(gl: GL, canvas: HTMLCanvasElement): Texture {
     anisotropy: 4,
     flipY: false,
   });
+  // Release the CPU pixel array as soon as the GPU upload finishes (OGL stores image === store.image
+  // after onUpdate, so nulling both keeps the texture from re-uploading next frame).
+  tex.onUpdate = () => {
+    tex.image = null as unknown as Texture['image'];
+    tex.store.image = null;
+  };
+  return tex;
 }
 
-export function texturedQuad(gfx: Gfx, w: number, h: number, tex: Texture): Mesh {
-  const mesh = new Mesh(gfx.gl, { geometry: makeGeometry(gfx.gl, planeXY(w, h)), program: gfx.unlitTex });
-  mesh.onBeforeRender(() => {
-    gfx.unlitTex.uniforms.uTex.value = tex;
-  });
-  return mesh;
-}
+
