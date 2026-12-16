@@ -353,7 +353,7 @@ function JourneyOverlay({ engine, onClose }: { engine: GameEngine; onClose: () =
                 </span>
                 <span className="journey-option-stats">
                   <b>{formatDuration(option.plan.totalDuration)}</b>
-                  <span>Kendaraan ±{formatEta(option.eta)}</span>
+                  <span>Kendaraan {formatEta(option.eta)}</span>
                 </span>
                 <span className="journey-fare">{formatRupiah(option.plan.totalFare)}</span>
               </button>

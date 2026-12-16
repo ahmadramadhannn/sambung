@@ -915,7 +915,7 @@ export class GameEngine {
       prompt = {
         tone: 'cancel',
         text: 'Batalkan menunggu',
-        sub: `${MODE_WORD[this.waitingStop.mode]} ${this.waitingStop.lineCode} · ${eta < 1 ? 'tiba di halte' : `±${formatEta(eta)}`}`,
+        sub: `${MODE_WORD[this.waitingStop.mode]} ${this.waitingStop.lineCode} · ${eta < 1 ? 'tiba di halte' : formatEta(eta)}`,
       };
     } else if (target?.kind === 'stop') {
       const stop = target.stop;
@@ -937,7 +937,7 @@ export class GameEngine {
         const sub = `${stop.name} → ${leg.toStop.name} · ${formatRupiah(leg.fare)}`;
         prompt = vi >= 0
           ? { tone: 'board', text: `Naik ${MODE_WORD[stop.mode]} ${stop.lineCode}`, sub }
-          : { tone: 'wait', text: `Tunggu ${MODE_WORD[stop.mode]} ${stop.lineCode}`, sub: `${sub} · ±${formatEta(eta)}` };
+          : { tone: 'wait', text: `Tunggu ${MODE_WORD[stop.mode]} ${stop.lineCode}`, sub: `${sub} · ${formatEta(eta)}` };
       }
     } else if (target?.kind === 'dock') {
       prompt = this.onBike

@@ -174,15 +174,17 @@ export function destinationOptions(fromId: string): { id: string; name: string }
 }
 
 export function formatDuration(seconds: number): string {
-  const mins = Math.max(1, Math.round(seconds / 60));
-  return `${mins} mnt`;
+  if (!Number.isFinite(seconds)) return '—';
+  if (seconds < 60) return `${Math.max(1, Math.round(seconds))} dtk`;
+  return `${Math.round(seconds / 60)} mnt`;
 }
 
+/** Short wait estimate including the ± prefix, e.g. "sebentar lagi", "±25 dtk", "±2 mnt". */
 export function formatEta(seconds: number): string {
   if (!Number.isFinite(seconds)) return '—';
-  if (seconds < 15) return 'sebentar';
-  if (seconds < 60) return `${Math.round(seconds)} d`;
-  return formatDuration(seconds);
+  if (seconds < 10) return 'sebentar lagi';
+  if (seconds < 60) return `±${Math.round(seconds)} dtk`;
+  return `±${formatDuration(seconds)}`;
 }
 
 export function formatRupiah(value: number): string {
