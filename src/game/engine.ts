@@ -114,6 +114,10 @@ export class GameEngine {
   private readonly lookVec = new Vec3();
   private lastFrame = 0;
   private resizeObs: ResizeObserver | null = null;
+  private dprScale = 1;
+  private frameMs = 16;
+  private dprTimer = 3;
+  private readonly fixedRes = new URLSearchParams(window.location.search).has('fixedres');
 
   private player = { x: SPAWN.x, z: SPAWN.z, yaw: SPAWN.yaw, footY: 0, yOff: 0, vy: 0, air: false };
   private camYaw = SPAWN.yaw;
@@ -162,8 +166,8 @@ export class GameEngine {
     this.camera = new Camera(this.gl, {
       fov: 62,
       aspect: window.innerWidth / window.innerHeight,
-      near: 0.2,
-      far: 2600,
+      near: 0.3,
+      far: 1600,
     });
 
     const avoid: AvoidPoint[] = [];
@@ -314,9 +318,25 @@ export class GameEngine {
     if (w < 2 || h < 2) return;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.renderer.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.renderer.dpr = Math.min(window.devicePixelRatio || 1, 2) * this.dprScale;
     this.renderer.setSize(w, h);
+    // world size of one device pixel at unit distance, used by the shaders to fade detail before it aliases
+    this.gfx.env.pixelAngle.value = (2 * Math.tan((this.camera.fov * Math.PI) / 360)) / (h * this.renderer.dpr);
   };
+
+  /** Trades resolution for frame rate on slow GPUs; `?fixedres` pins full resolution. */
+  private adaptResolution(rawDt: number) {
+    this.frameMs += (Math.min(rawDt, 0.25) * 1000 - this.frameMs) * 0.06;
+    this.dprTimer -= rawDt;
+    if (this.fixedRes || this.dprTimer > 0) return;
+    let next = this.dprScale;
+    if (this.frameMs > 24 && this.dprScale > 0.6) next = Math.max(0.6, this.dprScale - 0.1);
+    else if (this.frameMs < 13 && this.dprScale < 1) next = Math.min(1, this.dprScale + 0.05);
+    if (next === this.dprScale) return;
+    this.dprScale = next;
+    this.dprTimer = 2.5;
+    this.onResize();
+  }
 
   private onBlur = () => {
     this.keys.clear();
@@ -494,9 +514,12 @@ export class GameEngine {
     if (this.disposed) return;
     this.raf = requestAnimationFrame(this.tick);
     const now = performance.now();
-    const dt = Math.min((now - this.lastFrame) / 1000, 0.05);
+    const rawDt = (now - this.lastFrame) / 1000;
+    const dt = Math.min(rawDt, 0.05);
     this.lastFrame = now;
     this.time += dt;
+    this.gfx.env.time.value = this.time;
+    this.adaptResolution(rawDt);
     this.update(dt);
     this.renderFrame();
   };
@@ -514,6 +537,7 @@ export class GameEngine {
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     for (const mesh of this.shadowCasters) {
       if (!chainVisible(mesh)) continue;
+      if (mesh.frustumCulled && !gfx.shadowCam.frustumIntersectsMesh(mesh)) continue;
       const orig = mesh.program;
       mesh.program = (mesh.geometry.attributes as Record<string, unknown>).instanceMatrix ? gfx.depthInst : gfx.depthPlain;
       mesh.draw({ camera: gfx.shadowCam });
@@ -537,7 +561,7 @@ export class GameEngine {
       v.group.rotation.y = p.yaw;
     }
 
-    this.ambient.update(dt);
+    this.ambient.update(dt, this.camera.position.x, this.camera.position.z);
 
     if (playing && !uiBlocked) {
       this.updatePlayer(dt);
@@ -557,7 +581,7 @@ export class GameEngine {
 
     this.updateModel(dt, st.perspective === 'first');
     this.updateCamera(dt, playing);
-    this.visuals.update(this.camera, this.player.x, this.player.z);
+    this.visuals.update(this.camera, this.player.x, this.player.z, this.camYaw);
 
     if (playing) {
       this.taskTimer -= dt;

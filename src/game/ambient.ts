@@ -1,5 +1,5 @@
 import { Mat4, Quat, Transform, Vec3, type Mesh } from 'ogl';
-import { WORLD, getGroundY, type WorldData } from './layout';
+import { WORLD, type WorldData } from './layout';
 import {
   GeoBuilder,
   boxGeo,
@@ -17,7 +17,7 @@ import {
 } from './render';
 
 export interface Ambient {
-  update(dt: number): void;
+  update(dt: number, camX: number, camZ: number): void;
 }
 
 const JACKETS = [0xef6a3a, 0x2f80ed, 0x9b51e0, 0x27ae60, 0xe2b93b, 0xe5e7eb, 0xd9534f, 0x16a085, 0xf2994a, 0x5dade2];
@@ -28,9 +28,12 @@ const FRAMES = [0x22c55e, 0x0ea5e9, 0xf59e0b, 0xef4444, 0x64748b, 0x14b8a6];
 const PED_INSET = 1.7;
 // pull paths off the boulevard / MRT-corridor edges so walkers clear the street-tree rows at ±8.1
 const TRUNK_INSET = 4.4;
-const PEDS_PER_BLOCK = 2;
-const CYCLISTS = 12;
+const OUTER_PEDS = 3;
+const INNER_PEDS = 1;
+const CYCLISTS = 14;
 const BIKE_END = 446;
+// walkers and riders beyond this range collapse to a point: invisible, and skipped by the CPU loop
+const RANGE = 230;
 
 function mulberry32(seed: number) {
   let a = seed >>> 0;
@@ -86,9 +89,8 @@ interface Ped {
   dir: number;
   phase: number;
   yaw: number;
-  x: number;
   y: number;
-  z: number;
+  hidden: boolean;
 }
 
 interface Cyclist {
@@ -96,15 +98,46 @@ interface Cyclist {
   z: number;
   dir: number;
   speed: number;
+  hidden: boolean;
 }
 
 export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData): Ambient {
   const gl = gfx.gl;
   const rng = mulberry32(20261216);
   const pickHex = (palette: number[]) => palette[Math.floor(rng() * palette.length) % palette.length];
+  const zero = new Mat4();
+  zero[0] = 0;
+  zero[5] = 0;
+  zero[10] = 0;
 
   // ---------- pedestrians on block sidewalks ----------
   const pedLoops: PedLoop[] = [];
+  const makeLoop = (x0: number, z0: number, x1: number, z1: number): PedLoop => {
+    const w = x1 - x0;
+    const h = z1 - z0;
+    const loop = { x0, z0, x1, z1, w, h, perim: 2 * (w + h) };
+    pedLoops.push(loop);
+    return loop;
+  };
+
+  const peds: Ped[] = [];
+  const spawn = (loop: PedLoop, y: number, count: number) => {
+    for (let k = 0; k < count; k++) {
+      const s = rng() * loop.perim;
+      const dir = rng() < 0.5 ? 1 : -1;
+      const pt = loopPoint(loop, s);
+      peds.push({
+        loop,
+        s,
+        speed: 1.2 + rng() * 0.85,
+        dir,
+        phase: rng() * Math.PI * 2,
+        yaw: Math.atan2(pt.dx * dir, pt.dz * dir),
+        y,
+        hidden: false,
+      });
+    }
+  };
   for (const b of world.blocks) {
     let x0 = b.x0 + PED_INSET;
     let x1 = b.x1 - PED_INSET;
@@ -114,35 +147,19 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData): Ambi
     if (b.c === 3) x0 = b.x0 + TRUNK_INSET;
     if (b.r === 2) z1 = b.z1 - TRUNK_INSET;
     if (b.r === 3) z0 = b.z0 + TRUNK_INSET;
-    const w = x1 - x0;
-    const h = z1 - z0;
-    pedLoops.push({ x0, z0, x1, z1, w, h, perim: 2 * (w + h) });
-  }
+    spawn(makeLoop(x0, z0, x1, z1), WORLD.slabH, OUTER_PEDS);
 
-  const peds: Ped[] = [];
-  for (const loop of pedLoops) {
-    for (let k = 0; k < PEDS_PER_BLOCK; k++) {
-      const s = rng() * loop.perim;
-      const dir = rng() < 0.5 ? 1 : -1;
-      const pt = loopPoint(loop, s);
-      const yaw = Math.atan2(pt.dx * dir, pt.dz * dir);
-      peds.push({
-        loop,
-        s,
-        speed: 1.25 + rng() * 0.8,
-        dir,
-        phase: rng() * Math.PI * 2,
-        yaw,
-        x: pt.x,
-        y: WORLD.slabH,
-        z: pt.z,
-      });
+    // the alley between the four lots of a built-up block stays clear of buildings
+    if (b.kind === 'residential' || b.kind === 'commercial' || b.kind === 'downtown' || b.kind === 'market') {
+      const cx = (b.x0 + b.x1) / 2;
+      const cz = (b.z0 + b.z1) / 2;
+      spawn(makeLoop(cx - 4.5, cz - 4.5, cx + 4.5, cz + 4.5), WORLD.innerH, INNER_PEDS);
     }
   }
   const NP = peds.length;
 
   const torsoRaw = new GeoBuilder().add(boxGeo(0.42, 0.6, 0.26), trs(0, 1.16, 0)).build();
-  const headRaw = new GeoBuilder().add(sphereGeo(0.19, 10, 8), trs(0, 1.66, 0)).build();
+  const headRaw = new GeoBuilder().add(sphereGeo(0.19, 8, 6), trs(0, 1.66, 0)).build();
   const legRaw = new GeoBuilder()
     .add(boxGeo(0.17, 0.7, 0.2), trs(0, -0.35, 0))
     .add(boxGeo(0.18, 0.12, 0.32), trs(0, -0.72, 0.05))
@@ -200,7 +217,7 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData): Ambi
   }
   const upperGeo = upperB.build();
   const riderLegGeo = riderLegB.build();
-  const riderHeadGeo = new GeoBuilder().add(sphereGeo(0.2, 10, 8), trs(0, 1.8, 0.16)).build();
+  const riderHeadGeo = new GeoBuilder().add(sphereGeo(0.2, 8, 6), trs(0, 1.8, 0.16)).build();
 
   const cyclists: Cyclist[] = [];
   for (let i = 0; i < CYCLISTS; i++) {
@@ -210,6 +227,7 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData): Ambi
       z: dir > 0 ? 5.18 : -5.18,
       dir,
       speed: 5.2 + rng() * 2.2,
+      hidden: false,
     });
   }
   const wheelD = makeInstanced(gl, wheelGeo, CYCLISTS, false);
@@ -255,21 +273,26 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData): Ambi
     d.setMatrix(i, local);
   };
 
-  const updatePeds = (dt: number) => {
+  const updatePeds = (dt: number, camX: number, camZ: number) => {
     for (let i = 0; i < NP; i++) {
       const p = peds[i];
       p.s += p.dir * p.speed * dt;
       const pt = loopPoint(p.loop, p.s);
+      if (Math.abs(pt.x - camX) > RANGE || Math.abs(pt.z - camZ) > RANGE) {
+        if (!p.hidden) {
+          p.hidden = true;
+          for (const d of pedData) d.setMatrix(i, zero);
+        }
+        continue;
+      }
+      p.hidden = false;
       const targetYaw = Math.atan2(pt.dx * p.dir, pt.dz * p.dir);
       let d = targetYaw - p.yaw;
       while (d > Math.PI) d -= Math.PI * 2;
       while (d < -Math.PI) d += Math.PI * 2;
       p.yaw += d * (1 - Math.exp(-7 * dt));
-      p.x = pt.x;
-      p.z = pt.z;
-      p.y = getGroundY(world, pt.x, pt.z);
       p.phase += dt * p.speed * 3.9;
-      pos.set(p.x, p.y, p.z);
+      pos.set(pt.x, p.y, pt.z);
       quat.fromAxisAngle(up, p.yaw);
       root.compose(quat, pos, one);
       torsoD.setMatrix(i, root);
@@ -283,12 +306,20 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData): Ambi
     for (const d of pedData) d.flush();
   };
 
-  const updateCyclists = (dt: number) => {
+  const updateCyclists = (dt: number, camX: number, camZ: number) => {
     for (let i = 0; i < CYCLISTS; i++) {
       const c = cyclists[i];
       c.x += c.dir * c.speed * dt;
       if (c.x > BIKE_END) c.x -= BIKE_END * 2;
       if (c.x < -BIKE_END) c.x += BIKE_END * 2;
+      if (Math.abs(c.x - camX) > RANGE || Math.abs(c.z - camZ) > RANGE) {
+        if (!c.hidden) {
+          c.hidden = true;
+          for (const d of bikeData) d.setMatrix(i, zero);
+        }
+        continue;
+      }
+      c.hidden = false;
       const s = Math.min(1, Math.max(0, (BIKE_END - Math.abs(c.x)) / 14));
       pos.set(c.x, 0.03, c.z);
       quat.fromAxisAngle(up, c.dir > 0 ? Math.PI / 2 : -Math.PI / 2);
@@ -299,14 +330,14 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData): Ambi
     for (const d of bikeData) d.flush();
   };
 
-  updatePeds(0);
-  updateCyclists(0);
+  updatePeds(0, 0, 0);
+  updateCyclists(0, 0, 0);
 
   return {
-    update(dt) {
+    update(dt, camX, camZ) {
       if (dt <= 0) return;
-      updatePeds(dt);
-      updateCyclists(dt);
+      updatePeds(dt, camX, camZ);
+      updateCyclists(dt, camX, camZ);
     },
   };
 }

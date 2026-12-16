@@ -21,9 +21,13 @@ export interface RawGeo {
   nor: number[];
   uv: number[];
   idx: number[];
+  /** optional baked tint: rgb = linear base color, a = emissive factor */
+  col?: number[];
 }
 
 export type GameMesh = Mesh & { castShadow?: boolean };
+
+const WHITE: number[] = [1, 1, 1];
 
 // ---------- color helpers ----------
 
@@ -376,7 +380,23 @@ export function xformGeo(g: RawGeo, m: Mat4): RawGeo {
     outN[i + 1] = v[1];
     outN[i + 2] = v[2];
   }
-  return { pos: outP, nor: outN, uv: g.uv.slice(), idx: g.idx.slice() };
+  const out: RawGeo = { pos: outP, nor: outN, uv: g.uv.slice(), idx: g.idx.slice() };
+  if (g.col) out.col = g.col.slice();
+  return out;
+}
+
+/** Bakes a base color (and emissive factor) into every vertex of a geometry. */
+export function tintGeo(g: RawGeo, color: number | number[], emissive = 0): RawGeo {
+  const c = typeof color === 'number' ? lin3(color) : color;
+  const n = g.pos.length / 3;
+  const col = new Array<number>(n * 4);
+  for (let i = 0; i < n; i++) {
+    col[i * 4] = c[0];
+    col[i * 4 + 1] = c[1];
+    col[i * 4 + 2] = c[2];
+    col[i * 4 + 3] = emissive;
+  }
+  return { ...g, col };
 }
 
 export class GeoBuilder {
@@ -384,19 +404,39 @@ export class GeoBuilder {
   private nor: number[] = [];
   private uv: number[] = [];
   private idx: number[] = [];
+  private col: number[] = [];
+  private hasColor = false;
 
-  add(g: RawGeo, m?: Mat4): this {
+  get empty(): boolean {
+    return this.pos.length === 0;
+  }
+
+  /** `color` bakes a tint for this part; parts without one inherit whatever `build()` is tinted with. */
+  add(g: RawGeo, m?: Mat4, color?: number | number[], emissive = 0): this {
     const gg = m ? xformGeo(g, m) : g;
     const base = this.pos.length / 3;
+    const n = gg.pos.length / 3;
     for (let i = 0; i < gg.pos.length; i++) this.pos.push(gg.pos[i]);
     for (let i = 0; i < gg.nor.length; i++) this.nor.push(gg.nor[i]);
     for (let i = 0; i < gg.uv.length; i++) this.uv.push(gg.uv[i]);
     for (let i = 0; i < gg.idx.length; i++) this.idx.push(gg.idx[i] + base);
+    if (color !== undefined) {
+      const c = typeof color === 'number' ? lin3(color) : color;
+      for (let i = 0; i < n; i++) this.col.push(c[0], c[1], c[2], emissive);
+      this.hasColor = true;
+    } else if (gg.col) {
+      for (let i = 0; i < gg.col.length; i++) this.col.push(gg.col[i]);
+      this.hasColor = true;
+    } else {
+      for (let i = 0; i < n; i++) this.col.push(1, 1, 1, 0);
+    }
     return this;
   }
 
   build(): RawGeo {
-    return { pos: this.pos, nor: this.nor, uv: this.uv, idx: this.idx };
+    const out: RawGeo = { pos: this.pos, nor: this.nor, uv: this.uv, idx: this.idx };
+    if (this.hasColor) out.col = this.col;
+    return out;
   }
 }
 
@@ -426,6 +466,7 @@ export function makeGeometry(gl: GL, raw: RawGeo): Geometry {
     position: { size: 3, data: new Float32Array(raw.pos) },
     normal: { size: 3, data: new Float32Array(raw.nor) },
     uv: { size: 2, data: new Float32Array(raw.uv) },
+    aTint: { size: 4, data: new Float32Array(raw.col ?? new Array((raw.pos.length / 3) * 4).fill(0).map((_, i) => (i % 4 === 3 ? 0 : 1))) },
   };
   if (raw.idx.length) {
     attrs.index = { data: raw.pos.length / 3 > 65535 ? new Uint32Array(raw.idx) : new Uint16Array(raw.idx) };
@@ -433,19 +474,33 @@ export function makeGeometry(gl: GL, raw: RawGeo): Geometry {
   return new Geometry(gl, attrs);
 }
 
+/** Overrides the auto-computed bounds so chunked meshes frustum-cull as a unit. */
+export function setBounds(geometry: Geometry, cx: number, cy: number, cz: number, radius: number): void {
+  geometry.bounds = {
+    center: new Vec3(cx, cy, cz),
+    radius,
+    min: new Vec3(cx - radius, cy - radius, cz - radius),
+    max: new Vec3(cx + radius, cy + radius, cz + radius),
+    scale: new Vec3(radius * 2, radius * 2, radius * 2),
+  };
+}
+
 export interface InstancedData {
   geometry: Geometry;
   matrices: Float32Array;
   colors: Float32Array | null;
+  params: Float32Array | null;
   count: number;
   setMatrix(i: number, m: Mat4): void;
   setColor(i: number, hex: number): void;
+  setParam(i: number, a: number, b: number, c: number, d: number): void;
   flush(): void;
 }
 
-export function makeInstanced(gl: GL, raw: RawGeo, count: number, withColor: boolean): InstancedData {
+export function makeInstanced(gl: GL, raw: RawGeo, count: number, withColor: boolean, withParam = false): InstancedData {
   const matrices = new Float32Array(count * 16);
   const colors = withColor ? new Float32Array(count * 3) : null;
+  const params = withParam ? new Float32Array(count * 4) : null;
   const attrs: Record<string, any> = {
     position: { size: 3, data: new Float32Array(raw.pos) },
     normal: { size: 3, data: new Float32Array(raw.nor) },
@@ -456,11 +511,14 @@ export function makeInstanced(gl: GL, raw: RawGeo, count: number, withColor: boo
     attrs.index = { data: raw.pos.length / 3 > 65535 ? new Uint32Array(raw.idx) : new Uint16Array(raw.idx) };
   }
   if (colors) attrs.instanceColor = { size: 3, data: colors, instanced: 1 };
+  if (params) attrs.instanceParam = { size: 4, data: params, instanced: 1 };
+  if (raw.col) attrs.aTint = { size: 4, data: new Float32Array(raw.col) };
   const geometry = new Geometry(gl, attrs);
   return {
     geometry,
     matrices,
     colors,
+    params,
     count,
     setMatrix(i, m) {
       const o = i * 16;
@@ -473,17 +531,37 @@ export function makeInstanced(gl: GL, raw: RawGeo, count: number, withColor: boo
       colors[i * 3 + 1] = c[1];
       colors[i * 3 + 2] = c[2];
     },
+    setParam(i, a, b, c, d) {
+      if (!params) return;
+      params[i * 4] = a;
+      params[i * 4 + 1] = b;
+      params[i * 4 + 2] = c;
+      params[i * 4 + 3] = d;
+    },
     flush() {
       const a = geometry.attributes;
       if (a.instanceMatrix) a.instanceMatrix.needsUpdate = true;
       if (a.instanceColor) a.instanceColor.needsUpdate = true;
+      if (a.instanceParam) a.instanceParam.needsUpdate = true;
     },
   };
 }
 
-export function instancedMesh(gfx: Gfx, data: InstancedData, program: Program, castShadow = true): GameMesh {
-  const mesh = new Mesh(gfx.gl, { geometry: data.geometry, program, frustumCulled: false }) as GameMesh;
+export function instancedMesh(
+  gfx: Gfx,
+  data: InstancedData,
+  program: Program,
+  castShadow = true,
+  bounds?: [number, number, number, number],
+): GameMesh {
+  const mesh = new Mesh(gfx.gl, { geometry: data.geometry, program, frustumCulled: !!bounds }) as GameMesh;
   mesh.castShadow = castShadow;
+  // programs are shared, so every mesh resets the per-draw uniforms it does not set itself
+  mesh.onBeforeRender(() => {
+    program.uniforms.uColor.value = WHITE;
+    program.uniforms.uDetail.value = 0;
+  });
+  if (bounds) setBounds(data.geometry, bounds[0], bounds[1], bounds[2], bounds[3]);
   return mesh;
 }
 
@@ -516,117 +594,379 @@ vec3 toSrgb(vec3 c) {
 }
 `;
 
-function litVertex(inst: boolean, instColor: boolean): string {
-  return `${inst ? '#define INSTANCED\n' : ''}${instColor ? '#define INSTANCED_COLOR\n' : ''}
+const NOISE_GLSL = `
+float hash21(vec2 p) {
+  p = fract(p * vec2(123.34, 456.21));
+  p += dot(p, p + 45.32);
+  return fract(p.x * p.y);
+}
+float vnoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  float a = hash21(i);
+  float b = hash21(i + vec2(1.0, 0.0));
+  float c = hash21(i + vec2(0.0, 1.0));
+  float d = hash21(i + vec2(1.0, 1.0));
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+`;
+
+/** Sky gradient shared by the sky dome and by fog, so far geometry dissolves into the sky behind it. */
+const SKY_GLSL = `
+uniform vec3 uSkyTop;
+uniform vec3 uSkyMid;
+uniform vec3 uSkyHorizon;
+uniform vec3 uFogColor;
+uniform vec3 uSunGlow;
+vec3 skyBase(vec3 dir) {
+  float h = dir.y;
+  vec3 c = mix(uSkyHorizon, uSkyMid, smoothstep(0.0, 0.26, h));
+  c = mix(c, uSkyTop, smoothstep(0.16, 0.82, h));
+  float sd = max(dot(dir, uSunDir), 0.0);
+  c += uSunGlow * (pow(sd, 5.0) * 0.22 + pow(sd, 48.0) * 0.55);
+  c = mix(c, uFogColor, smoothstep(0.02, -0.1, h));
+  return c;
+}
+`;
+
+const ENV_GLSL = `
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform vec3 uHemiSky;
+uniform vec3 uHemiGround;
+uniform float uFogDensity;
+uniform float uFogHeight;
+uniform float uExposure;
+uniform float uPixelAngle;
+uniform float uTime;
+uniform mat4 uShadowMatrix;
+uniform sampler2D uShadowMap;
+uniform vec2 uShadowTexel;
+uniform float uShadowBias;
+uniform vec3 cameraPosition;
+`;
+
+const FOG_GLSL = `
+vec3 applyFog(vec3 col, vec3 world, vec3 dir, float dist) {
+  float f = 1.0 - exp(-pow(dist * uFogDensity, 2.0));
+  f *= mix(0.62, 1.0, exp(-max(world.y, 0.0) * uFogHeight));
+  vec3 fc = skyBase(normalize(vec3(dir.x, max(dir.y, 0.0) * 0.4 + 0.03, dir.z)));
+  return mix(col, fc, clamp(f, 0.0, 1.0));
+}
+`;
+
+const SHADOW_GLSL = `
+float unpackDepth(vec4 rgba) {
+  return dot(rgba, vec4(1.0, 1.0 / 255.0, 1.0 / 65025.0, 1.0 / 16581375.0));
+}
+float shadowTap(vec2 uv, float d) {
+  return step(d, unpackDepth(texture2D(uShadowMap, uv)));
+}
+float shadowFactor(vec3 world, vec3 n) {
+  vec4 sc = uShadowMatrix * vec4(world + n * uShadowBias, 1.0);
+  vec3 p = sc.xyz * 0.5 + 0.5;
+  vec2 e = abs(p.xy - 0.5);
+  float edge = max(e.x, e.y);
+  if (edge > 0.5 || p.z > 1.0 || p.z < 0.0) return 1.0;
+  float d = p.z - 0.0007;
+  // bilinear PCF: four taps weighted by the sub-texel position give a soft, stable edge
+  vec2 st = p.xy / uShadowTexel - 0.5;
+  vec2 f = fract(st);
+  vec2 b = (floor(st) + 0.5) * uShadowTexel;
+  float s00 = shadowTap(b, d);
+  float s10 = shadowTap(b + vec2(uShadowTexel.x, 0.0), d);
+  float s01 = shadowTap(b + vec2(0.0, uShadowTexel.y), d);
+  float s11 = shadowTap(b + uShadowTexel, d);
+  float s = mix(mix(s00, s10, f.x), mix(s01, s11, f.x), f.y);
+  return mix(s, 1.0, smoothstep(0.4, 0.5, edge));
+}
+`;
+
+function litVertex(opts: { inst?: boolean; instColor?: boolean; vcolor?: boolean; wind?: boolean; param?: boolean }): string {
+  const { inst, instColor, vcolor, wind, param } = opts;
+  return `${inst ? '#define INSTANCED\n' : ''}${instColor ? '#define INSTANCED_COLOR\n' : ''}${vcolor ? '#define VCOLOR\n' : ''}${wind ? '#define WIND\n' : ''}${param ? '#define PARAM\n' : ''}
 attribute vec3 position;
 attribute vec3 normal;
-attribute vec2 uv;
+#ifdef VCOLOR
+attribute vec4 aTint;
+#endif
 #ifdef INSTANCED
 attribute mat4 instanceMatrix;
 #endif
 #ifdef INSTANCED_COLOR
 attribute vec3 instanceColor;
 #endif
+#ifdef PARAM
+attribute vec4 instanceParam;
+#endif
 uniform mat4 modelMatrix;
 uniform mat4 viewMatrix;
 uniform mat4 projectionMatrix;
+uniform vec3 uColor;
+uniform float uTime;
 varying vec3 vWorld;
 varying vec3 vNormalV;
-varying vec2 vUv;
-varying vec3 vInst;
+varying vec4 vBase;
+#ifdef PARAM
+varying vec4 vParam;
+varying vec3 vLocal;
+varying vec3 vSize;
+#endif
 void main() {
   mat4 world = modelMatrix;
 #ifdef INSTANCED
   world = modelMatrix * instanceMatrix;
 #endif
   vec4 wp = world * vec4(position, 1.0);
+#ifdef WIND
+  {
+    float sway = sin(uTime * 1.3 + wp.x * 0.21 + wp.z * 0.17) * 0.6 + sin(uTime * 2.6 + wp.x * 0.55 + wp.z * 0.31) * 0.4;
+    float lift = clamp(position.y + 0.55, 0.0, 1.6);
+    wp.x += sway * 0.11 * lift;
+    wp.z += sway * 0.07 * lift;
+  }
+#endif
   vWorld = wp.xyz;
   vNormalV = mat3(world) * normal;
-  vUv = uv;
+  vec4 tint = vec4(1.0, 1.0, 1.0, 0.0);
+#ifdef VCOLOR
+  tint = aTint;
+#endif
+  vec3 inst = vec3(1.0);
 #ifdef INSTANCED_COLOR
-  vInst = instanceColor;
-#else
-  vInst = vec3(1.0);
+  inst = instanceColor;
+#endif
+  vBase = vec4(uColor * tint.rgb * inst, tint.a);
+#ifdef PARAM
+  vParam = instanceParam;
+  vSize = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
+  vLocal = position;
 #endif
   gl_Position = projectionMatrix * viewMatrix * wp;
 }`;
 }
+
+const GROUND_GLSL = `
+uniform float uDetail;
+float gridLine(vec2 p, float cell, float px) {
+  vec2 g = abs(fract(p / cell - 0.5) - 0.5) * cell;
+  float d = min(g.x, g.y);
+  float l = 1.0 - smoothstep(0.045 - px, 0.045 + px, d);
+  return l * (1.0 - smoothstep(0.2, 0.6, px / cell));
+}
+vec3 groundDetail(vec3 base, vec3 world, float px) {
+  vec2 p = world.xz;
+  if (uDetail < 1.5) {
+    // asphalt: broad wear patches plus fine speckle that fades out with distance
+    base *= 0.88 + 0.24 * vnoise(p * 0.21);
+    float sp = hash21(floor(p * 4.5)) - 0.5;
+    base *= 1.0 + sp * 0.14 * (1.0 - smoothstep(0.03, 0.16, px));
+  } else if (uDetail < 2.5) {
+    // sidewalk paving
+    float l = gridLine(p, 1.6, px);
+    float t = hash21(floor(p / 1.6));
+    base *= (0.95 + 0.09 * t) * (1.0 - 0.26 * l);
+    base *= 0.94 + 0.12 * vnoise(p * 0.27);
+  } else if (uDetail < 3.5) {
+    // lawn
+    float n = vnoise(p * 0.065) * 0.6 + vnoise(p * 0.29) * 0.4;
+    float fine = vnoise(p * 2.1);
+    base *= 0.8 + 0.36 * n + (fine - 0.5) * 0.26 * (1.0 - smoothstep(0.03, 0.22, px));
+  } else if (uDetail < 4.5) {
+    // plaza pavers
+    float l = gridLine(p, 3.2, px);
+    vec2 c = floor(p / 3.2);
+    float chk = mod(c.x + c.y, 2.0);
+    base *= (0.96 + 0.07 * chk) * (1.0 - 0.22 * l);
+    base *= 0.95 + 0.1 * vnoise(p * 0.19);
+  } else {
+    // open field beyond the city grid
+    float n = vnoise(p * 0.021) * 0.62 + vnoise(p * 0.093) * 0.38;
+    base *= 0.74 + 0.44 * n;
+    float dry = smoothstep(0.58, 0.8, vnoise(p * 0.043 + 7.3));
+    base = mix(base, base * vec3(1.22, 1.1, 0.74), dry * 0.55);
+  }
+  return base;
+}
+`;
+
+const FACADE_GLSL = `
+vec3 buildingFacade(vec3 base, vec3 N, vec3 V, vec3 world, vec3 unit, vec3 rawSize, vec4 param, float px, inout float emis) {
+  // instance attributes reach the fragment stage through interpolation, so snap them to a grid first:
+  // a hair of float drift in the seed or the bay count turns the window hash into per-pixel static
+  float style = param.x;
+  float seed = floor(param.y * 256.0 + 0.5) / 256.0;
+  float bay = floor(param.z * 10.0 + 0.5) / 10.0;
+  vec3 size = floor(rawSize * 16.0 + 0.5) / 16.0;
+  vec3 local = unit * size;
+  if (style > 5.5) return base;
+  float isGlass = step(1.5, style) * step(style, 2.5);
+  float isCampus = step(2.5, style) * step(style, 3.5);
+  float isWare = step(3.5, style) * step(style, 4.5);
+  float isMarket = step(4.5, style);
+
+  if (N.y > 0.5) {
+    vec3 roof = base * 0.42 + 0.035;
+    roof *= 0.86 + 0.28 * vnoise(world.xz * 0.55);
+    return roof;
+  }
+
+  vec3 R = reflect(-V, N);
+  vec3 refl = skyBase(normalize(vec3(R.x, abs(R.y) + 0.06, R.z)));
+  float fres = pow(1.0 - max(dot(N, V), 0.0), 4.0);
+
+  // bays and floors are re-fitted to each box, so no window is ever cut off by a corner
+  float sideX = step(0.5, abs(N.x));
+  float faceW = mix(size.x, size.z, sideX);
+  float u = mix(local.x, local.z, sideX) + faceW * 0.5;
+  float v = local.y + size.y * 0.5;
+  float floorH = 3.3;
+  if (isGlass > 0.5) floorH = 3.9;
+  else if (style > 0.5 && style < 1.5) floorH = 3.6;
+  float bw = faceW / max(1.0, floor(faceW / bay + 0.5));
+  float fh = size.y / max(1.0, floor(size.y / floorH + 0.5));
+
+  vec2 g = vec2(u / bw, v / fh);
+  vec2 cell = floor(g);
+  vec2 f = fract(g);
+  float rnd = hash21(cell + seed * 57.0);
+
+  float wx0 = 0.25;
+  float wx1 = 0.75;
+  float wy0 = 0.26;
+  float wy1 = 0.78;
+  if (style > 0.5 && style < 1.5) {
+    wx0 = 0.13;
+    wx1 = 0.87;
+    wy0 = 0.2;
+    wy1 = 0.8;
+  } else if (isCampus > 0.5) {
+    wx0 = 0.3;
+    wx1 = 0.7;
+    wy0 = 0.3;
+    wy1 = 0.8;
+  }
+  wx0 = mix(wx0, 0.035, isGlass);
+  wx1 = mix(wx1, 0.965, isGlass);
+  wy0 = mix(wy0, 0.05, isGlass);
+  wy1 = mix(wy1, 0.95, isGlass);
+  if (isWare > 0.5) {
+    wx0 = 0.12;
+    wx1 = 0.88;
+    wy0 = 0.66;
+    wy1 = 0.88;
+  }
+
+  float ax = px / bw * 1.25;
+  float ay = px / fh * 1.25;
+  float win = smoothstep(wx0 - ax, wx0 + ax, f.x) * (1.0 - smoothstep(wx1 - ax, wx1 + ax, f.x))
+            * smoothstep(wy0 - ay, wy0 + ay, f.y) * (1.0 - smoothstep(wy1 - ay, wy1 + ay, f.y));
+  float cover = (wx1 - wx0) * (wy1 - wy0);
+  // when a window cell shrinks below ~2 pixels the grid turns into shimmer, so converge to its average
+  float lod = smoothstep(0.16, 0.5, px / bw);
+
+  vec3 wall = base * (0.93 + 0.07 * step(0.5, fract(g.y * 0.5)));
+  wall *= mix(0.82, 1.0, smoothstep(0.0, 9.0, v));
+  if (isWare > 0.5) wall *= 0.9 + 0.1 * step(0.5, fract(u * 1.1));
+  if (isGlass > 0.5) wall = base * 0.55;
+
+  vec3 glassTint = mix(vec3(0.045, 0.07, 0.1), base * 0.3, isGlass);
+  vec3 glass = mix(glassTint, refl, mix(0.3, 0.62, isGlass) + 0.38 * fres);
+  float lit = step(0.87, rnd);
+  vec3 warm = vec3(1.0, 0.76, 0.44);
+
+  vec3 near = mix(wall, glass, win);
+  near = mix(near, warm, lit * win * 0.85);
+  vec3 far = mix(wall, mix(glassTint, refl, 0.42), cover * 0.82);
+  vec3 col = mix(near, far, lod);
+  emis = max(emis, lit * win * (1.0 - lod) * 0.5);
+
+  // street level: shopfronts with a coloured fascia instead of the repeating window grid
+  if (v < 4.4 && isWare < 0.5) {
+    float open = smoothstep(0.05 - ax, 0.05 + ax, f.x) * (1.0 - smoothstep(0.95 - ax, 0.95 + ax, f.x))
+               * smoothstep(0.4, 0.4 + ay, v) * (1.0 - smoothstep(3.2, 3.2 + ay, v));
+    vec3 shopGlass = mix(vec3(0.03, 0.045, 0.06), refl, 0.4 + 0.5 * fres);
+    float shopLit = step(0.55, hash21(cell + seed * 11.0 + 3.0));
+    shopGlass = mix(shopGlass, warm * 0.9, shopLit * 0.55);
+    vec3 hue = 0.5 + 0.5 * cos(6.2831 * (seed * 3.7 + vec3(0.0, 0.33, 0.67)));
+    vec3 fascia = mix(vec3(0.2), hue, 0.6) * 0.55;
+    float band = step(3.2, v);
+    vec3 street = mix(mix(wall * 0.8, shopGlass, open), fascia, band);
+    if (isMarket > 0.5) {
+      float stripe = step(0.5, fract(u / 1.3));
+      street = mix(street, mix(vec3(0.92), hue, 0.75) * 0.6, band * stripe);
+    }
+    col = mix(street, mix(col, street, 0.35), lod);
+    emis = max(emis, shopLit * open * (1.0 - lod) * 0.4);
+  }
+
+  // roofline band
+  col = mix(col, wall * 1.08, step(size.y - 0.75, v) * (1.0 - lod) * (1.0 - isGlass));
+  return col;
+}
+`;
 
 function litFragment(def: string): string {
   return `${def}
 precision highp float;
 varying vec3 vWorld;
 varying vec3 vNormalV;
-varying vec2 vUv;
-varying vec3 vInst;
+varying vec4 vBase;
+#ifdef PARAM
+varying vec4 vParam;
+varying vec3 vLocal;
+varying vec3 vSize;
+#endif
 uniform vec3 uColor;
-uniform vec3 uEmissive;
 uniform float uOpacity;
-uniform vec3 uSunDir;
-uniform vec3 uSunColor;
-uniform vec3 uHemiSky;
-uniform vec3 uHemiGround;
-uniform vec3 uFogColor;
-uniform float uFogNear;
-uniform float uFogFar;
-uniform float uExposure;
-uniform mat4 uShadowMatrix;
-uniform sampler2D uShadowMap;
-uniform vec2 uShadowTexel;
-uniform vec3 cameraPosition;
+uniform vec2 uFade;
+${ENV_GLSL}
+${SKY_GLSL}
 ${TONEMAP_GLSL}
-float unpackDepth(vec4 rgba) {
-  return dot(rgba, vec4(1.0, 1.0 / 255.0, 1.0 / 65025.0, 1.0 / 16581375.0));
-}
-float shadowFactor(vec3 world, vec3 n) {
-  vec4 sc = uShadowMatrix * vec4(world + n * 0.5, 1.0);
-  vec3 p = sc.xyz * 0.5 + 0.5;
-  if (p.x < 0.002 || p.x > 0.998 || p.y < 0.002 || p.y > 0.998 || p.z > 1.0) return 1.0;
-  float d = p.z - 0.0006;
-  float s = 0.0;
-  for (int sx = -1; sx <= 1; sx++) {
-    for (int sy = -1; sy <= 1; sy++) {
-      s += step(d, unpackDepth(texture2D(uShadowMap, p.xy + vec2(float(sx), float(sy)) * uShadowTexel)));
-    }
-  }
-  return s / 9.0;
-}
+${NOISE_GLSL}
+${SHADOW_GLSL}
+${FOG_GLSL}
+${GROUND_GLSL}
+${FACADE_GLSL}
 void main() {
   vec3 N = normalize(vNormalV);
-  vec3 base = uColor * vInst;
-#ifdef BUILDING
+  vec3 toCam = cameraPosition - vWorld;
+  float dist = length(toCam);
+  vec3 V = toCam / max(dist, 1e-4);
+  float px = dist * uPixelAngle;
+  vec3 base = vBase.rgb;
+  float emis = vBase.a;
+#ifdef PARAM
+  base = buildingFacade(base, N, V, vWorld, vLocal, vSize, vParam, px, emis);
+#endif
+  if (uDetail > 0.5) base = groundDetail(base, vWorld, px);
+
+  float ndl = max(dot(N, uSunDir), 0.0);
+  float sh = ndl > 0.001 ? shadowFactor(vWorld, N) : 0.0;
+  vec3 hemi = mix(uHemiGround, uHemiSky, 0.5 + 0.5 * N.y);
+  // walls pick up less sky light near the pavement, which grounds buildings without an AO pass
+  float ao = 1.0 - 0.26 * (1.0 - smoothstep(0.0, 5.0, vWorld.y)) * (1.0 - abs(N.y));
+  vec3 col = base * (hemi * ao + uSunColor * ndl * sh) + base * emis;
+#ifdef GLASS
   {
-    float sbWall = 1.0 - step(0.5, abs(N.y));
-    float sbSideX = step(0.5, abs(N.x));
-    float sbU = mix(vWorld.x, vWorld.z, sbSideX);
-    float sbV = vWorld.y;
-    vec2 sbG = vec2(sbU / 3.0, sbV / 3.3);
-    vec2 sbCell = floor(sbG);
-    vec2 sbF = fract(sbG);
-    float sbWin = step(0.18, sbF.x) * step(sbF.x, 0.82) * step(0.22, sbF.y) * step(sbF.y, 0.8);
-    sbWin *= step(1.4, sbV) * sbWall;
-    float sbRnd = fract(sin(dot(sbCell, vec2(12.9898, 78.233))) * 43758.5453);
-    vec3 sbGlass = mix(vec3(0.13, 0.19, 0.26), vec3(0.40, 0.55, 0.66), sbF.y * 0.6 + sbRnd * 0.3);
-    vec3 sbLit = vec3(1.0, 0.83, 0.52);
-    vec3 sbWinCol = mix(sbGlass, sbLit, step(0.8, sbRnd) * 0.85);
-    vec3 sbWallCol = base * (0.9 + 0.1 * step(0.5, fract(sbV / 3.3)));
-    sbWallCol *= mix(0.84, 1.0, step(3.3, sbV));
-    vec3 sbRoof = base * 0.7;
-    vec3 sbCol = mix(sbWallCol, sbRoof, step(0.5, N.y));
-    sbCol = mix(sbCol, sbWinCol, sbWin);
-    base = sbCol;
+    vec3 refl = skyBase(normalize(reflect(-V, N) + vec3(0.0, 0.06, 0.0)));
+    float fres = pow(1.0 - abs(dot(N, V)), 3.0);
+    col = mix(col, refl, 0.22 + 0.68 * fres);
+    emis = 0.0;
   }
 #endif
-  float sh = shadowFactor(vWorld, N);
-  float ndl = max(dot(N, uSunDir), 0.0);
-  vec3 hemi = mix(uHemiGround, uHemiSky, 0.5 + 0.5 * N.y);
-  vec3 col = base * (hemi + uSunColor * ndl * sh) + uEmissive;
-  float dist = length(vWorld - cameraPosition);
-  float fogF = smoothstep(uFogNear, uFogFar, dist);
-  col = mix(col, uFogColor, fogF);
+  col = applyFog(col, vWorld, V, dist);
   vec3 disp = toSrgb(aces(col));
-#ifdef GLASS
-  gl_FragColor = vec4(disp, uOpacity);
+#ifdef DECAL
+  float a = uOpacity * (1.0 - smoothstep(uFade.x, uFade.y, dist));
+  if (a < 0.02) discard;
+  gl_FragColor = vec4(disp, a);
+#elif defined(GLASS)
+  {
+    float fres2 = pow(1.0 - abs(dot(N, V)), 3.0);
+    gl_FragColor = vec4(disp, clamp(uOpacity + fres2 * 0.55, 0.0, 0.94));
+  }
 #else
   gl_FragColor = vec4(disp, 1.0);
 #endif
@@ -645,15 +985,29 @@ void main() {
 
 const SKY_FRAG = `
 precision highp float;
-uniform vec3 topColor;
-uniform vec3 midColor;
-uniform vec3 horizonColor;
 varying vec3 vDir;
+${ENV_GLSL}
+${SKY_GLSL}
+${TONEMAP_GLSL}
+${NOISE_GLSL}
+float fbm(vec2 p) {
+  return vnoise(p) * 0.55 + vnoise(p * 2.13 + 3.7) * 0.28 + vnoise(p * 4.37 + 1.3) * 0.17;
+}
 void main() {
-  float h = clamp(normalize(vDir).y, -0.2, 1.0);
-  vec3 col = mix(horizonColor, midColor, smoothstep(0.0, 0.22, h));
-  col = mix(col, topColor, smoothstep(0.18, 0.72, h));
-  gl_FragColor = vec4(col, 1.0);
+  vec3 dir = normalize(vDir);
+  vec3 col = skyBase(dir);
+  float sd = dot(dir, uSunDir);
+  col += uSunGlow * smoothstep(0.99955, 0.99985, sd) * 9.0;
+  if (dir.y > 0.015) {
+    vec2 p = dir.xz / (dir.y + 0.16) * 1.35 + uTime * vec2(0.004, 0.0022);
+    float n = fbm(p);
+    float cover = smoothstep(0.5, 0.78, n) * smoothstep(0.015, 0.2, dir.y);
+    float lit = 0.55 + 0.45 * smoothstep(0.5, 0.9, fbm(p + uSunDir.xz * 0.22));
+    vec3 cloud = mix(vec3(0.62, 0.68, 0.8), vec3(1.0, 0.95, 0.88), lit);
+    cloud += uSunGlow * 0.35 * pow(max(sd, 0.0), 6.0);
+    col = mix(col, cloud, cover * 0.9);
+  }
+  gl_FragColor = vec4(toSrgb(aces(col)), 1.0);
 }`;
 
 const UNLIT_VERT = `
@@ -682,19 +1036,34 @@ uniform mat4 modelMatrix;
 uniform mat4 viewMatrix;
 uniform mat4 projectionMatrix;
 varying vec2 vUv;
+varying vec3 vWorld;
 void main() {
   vUv = uv;
+  vWorld = (modelMatrix * vec4(position, 1.0)).xyz;
   gl_Position = projectionMatrix * viewMatrix * modelMatrix * vec4(position, 1.0);
 }`;
 
 const TEX_FRAG = `
 precision highp float;
 uniform sampler2D uTex;
+uniform vec3 cameraPosition;
+uniform vec3 uSunDir;
+uniform float uFogDensity;
+uniform float uExposure;
 varying vec2 vUv;
+varying vec3 vWorld;
+${SKY_GLSL}
+${TONEMAP_GLSL}
 void main() {
   vec4 c = texture2D(uTex, vUv);
   if (c.a < 0.03) discard;
-  gl_FragColor = c;
+  // sign art is already display-referred, so haze is blended in sRGB rather than through the tonemapper
+  vec3 toCam = cameraPosition - vWorld;
+  float dist = length(toCam);
+  vec3 dir = -toCam / max(dist, 1e-4);
+  float f = 1.0 - exp(-pow(dist * uFogDensity, 2.0));
+  vec3 haze = toSrgb(aces(skyBase(normalize(vec3(dir.x, max(dir.y, 0.0) * 0.4 + 0.03, dir.z)))));
+  gl_FragColor = vec4(mix(c.rgb, haze, clamp(f, 0.0, 1.0)), c.a);
 }`;
 
 function depthVertex(inst: boolean): string {
@@ -735,13 +1104,20 @@ export interface Env {
   sunColor: { value: number[] };
   hemiSky: { value: number[] };
   hemiGround: { value: number[] };
+  skyTop: { value: number[] };
+  skyMid: { value: number[] };
+  skyHorizon: { value: number[] };
   fogColor: { value: number[] };
-  fogNear: { value: number };
-  fogFar: { value: number };
+  sunGlow: { value: number[] };
+  fogDensity: { value: number };
+  fogHeight: { value: number };
   exposure: { value: number };
+  pixelAngle: { value: number };
+  time: { value: number };
   shadowMatrix: { value: Mat4 };
   shadowMap: { value: Texture };
   shadowTexel: { value: number[] };
+  shadowBias: { value: number };
 }
 
 export interface Gfx {
@@ -751,7 +1127,9 @@ export interface Gfx {
   litInst: Program;
   litInstColor: Program;
   building: Program;
+  foliage: Program;
   glass: Program;
+  decal: Program;
   unlit: Program;
   unlitTex: Program;
   sky: Program;
@@ -760,6 +1138,7 @@ export interface Gfx {
   shadowTarget: RenderTarget;
   shadowCam: Camera;
   shadowSize: number;
+  shadowExtent: number;
   sunOffset: Vec3;
 }
 
@@ -778,19 +1157,27 @@ function litUniforms(env: Env): Record<string, any> {
   return {
     ...baseUniforms(),
     uColor: { value: [1, 1, 1] },
-    uEmissive: { value: [0, 0, 0] },
     uOpacity: { value: 1 },
+    uDetail: { value: 0 },
+    uFade: { value: [400, 560] },
     uSunDir: env.sunDir,
     uSunColor: env.sunColor,
     uHemiSky: env.hemiSky,
     uHemiGround: env.hemiGround,
+    uSkyTop: env.skyTop,
+    uSkyMid: env.skyMid,
+    uSkyHorizon: env.skyHorizon,
     uFogColor: env.fogColor,
-    uFogNear: env.fogNear,
-    uFogFar: env.fogFar,
+    uSunGlow: env.sunGlow,
+    uFogDensity: env.fogDensity,
+    uFogHeight: env.fogHeight,
     uExposure: env.exposure,
+    uPixelAngle: env.pixelAngle,
+    uTime: env.time,
     uShadowMatrix: env.shadowMatrix,
     uShadowMap: env.shadowMap,
     uShadowTexel: env.shadowTexel,
+    uShadowBias: env.shadowBias,
   };
 }
 
@@ -799,6 +1186,7 @@ export function createGfx(gl: GL): Gfx {
   // sync the actual state so later layers pass on quantized depth ties at long range.
   gl.depthFunc(gl.LEQUAL);
   const shadowSize = 2048;
+  const shadowExtent = 78;
   const shadowTarget = new RenderTarget(gl, {
     width: shadowSize,
     height: shadowSize,
@@ -809,46 +1197,82 @@ export function createGfx(gl: GL): Gfx {
     wrapS: gl.CLAMP_TO_EDGE,
     wrapT: gl.CLAMP_TO_EDGE,
   });
-  const shadowCam = new Camera(gl, { near: 10, far: 720, left: -135, right: 135, bottom: -135, top: 135 });
-  const sunOffset = new Vec3(-200, 310, 115);
-  const sunLen = Math.hypot(sunOffset[0], sunOffset[1], sunOffset[2]);
+  const shadowCam = new Camera(gl, {
+    near: 10,
+    far: 760,
+    left: -shadowExtent,
+    right: shadowExtent,
+    bottom: -shadowExtent,
+    top: shadowExtent,
+  });
+
+  // late-afternoon sun: low enough for long shadows, high enough to keep the streets readable
+  const sunDir = new Vec3(-0.63, 0.6, 0.44).normalize();
+  const sunOffset = new Vec3().copy(sunDir).multiply(400);
 
   const env: Env = {
-    sunDir: { value: [sunOffset[0] / sunLen, sunOffset[1] / sunLen, sunOffset[2] / sunLen] },
-    sunColor: { value: scale3(lin3(0xfff1d6), 2.35 / Math.PI) },
-    hemiSky: { value: scale3(lin3(0xcfe4ff), 0.95 / Math.PI) },
-    hemiGround: { value: scale3(lin3(0x8a7f6a), 0.95 / Math.PI) },
-    fogColor: { value: lin3(0xe9dfcd) },
-    fogNear: { value: 300 },
-    fogFar: { value: 1150 },
-    exposure: { value: 1.05 },
+    sunDir: { value: [sunDir[0], sunDir[1], sunDir[2]] },
+    sunColor: { value: scale3(lin3(0xffe2b4), 2.85 / Math.PI) },
+    hemiSky: { value: scale3(lin3(0xc4dcff), 1.85 / Math.PI) },
+    hemiGround: { value: scale3(lin3(0x9c8a70), 1.3 / Math.PI) },
+    skyTop: { value: lin3(0x2f6fc4) },
+    skyMid: { value: lin3(0x7fb4e8) },
+    skyHorizon: { value: lin3(0xe8dccb) },
+    fogColor: { value: lin3(0xc9c4b4) },
+    sunGlow: { value: scale3(lin3(0xffd9a0), 1.6) },
+    fogDensity: { value: 0.00135 },
+    fogHeight: { value: 0.012 },
+    exposure: { value: 1.0 },
+    pixelAngle: { value: 0.0012 },
+    time: { value: 0 },
     shadowMatrix: { value: shadowCam.projectionViewMatrix },
     shadowMap: { value: shadowTarget.texture },
     shadowTexel: { value: [1 / shadowSize, 1 / shadowSize] },
+    shadowBias: { value: 0.1 },
   };
-
-  const glassUniforms = litUniforms(env);
-  glassUniforms.uColor.value = lin3(0xbfe4ff);
-  glassUniforms.uOpacity.value = 0.22;
 
   const gfx: Gfx = {
     gl,
     env,
-    lit: new Program(gl, { vertex: litVertex(false, false), fragment: litFragment(''), uniforms: litUniforms(env) }),
-    litInst: new Program(gl, { vertex: litVertex(true, false), fragment: litFragment(''), uniforms: litUniforms(env) }),
-    litInstColor: new Program(gl, { vertex: litVertex(true, true), fragment: litFragment(''), uniforms: litUniforms(env) }),
+    lit: new Program(gl, {
+      vertex: litVertex({ vcolor: true }),
+      fragment: litFragment(''),
+      uniforms: litUniforms(env),
+    }),
+    litInst: new Program(gl, {
+      vertex: litVertex({ inst: true }),
+      fragment: litFragment(''),
+      uniforms: litUniforms(env),
+    }),
+    litInstColor: new Program(gl, {
+      vertex: litVertex({ inst: true, instColor: true }),
+      fragment: litFragment(''),
+      uniforms: litUniforms(env),
+    }),
     building: new Program(gl, {
-      vertex: litVertex(true, true),
-      fragment: litFragment('#define BUILDING'),
+      vertex: litVertex({ inst: true, instColor: true, param: true }),
+      fragment: litFragment('#define PARAM'),
+      uniforms: litUniforms(env),
+    }),
+    foliage: new Program(gl, {
+      vertex: litVertex({ inst: true, instColor: true, vcolor: true, wind: true }),
+      fragment: litFragment(''),
       uniforms: litUniforms(env),
     }),
     glass: new Program(gl, {
-      vertex: litVertex(false, false),
+      vertex: litVertex({ vcolor: true }),
       fragment: litFragment('#define GLASS'),
-      uniforms: glassUniforms,
+      uniforms: litUniforms(env),
       transparent: true,
       depthWrite: false,
       cullFace: false,
+    }),
+    decal: new Program(gl, {
+      vertex: litVertex({ vcolor: true }),
+      fragment: litFragment('#define DECAL'),
+      uniforms: litUniforms(env),
+      transparent: true,
+      depthWrite: false,
     }),
     unlit: new Program(gl, {
       vertex: UNLIT_VERT,
@@ -861,19 +1285,34 @@ export function createGfx(gl: GL): Gfx {
     unlitTex: new Program(gl, {
       vertex: TEX_VERT,
       fragment: TEX_FRAG,
-      uniforms: { ...baseUniforms(), uTex: { value: null } },
+      uniforms: {
+        ...baseUniforms(),
+        uTex: { value: null },
+        uSunDir: env.sunDir,
+        uSkyTop: env.skyTop,
+        uSkyMid: env.skyMid,
+        uSkyHorizon: env.skyHorizon,
+        uFogColor: env.fogColor,
+        uSunGlow: env.sunGlow,
+        uFogDensity: env.fogDensity,
+        uExposure: env.exposure,
+      },
       transparent: true,
       depthWrite: false,
-      cullFace: false,
     }),
     sky: new Program(gl, {
       vertex: SKY_VERT,
       fragment: SKY_FRAG,
       uniforms: {
         ...baseUniforms(),
-        topColor: { value: lin3(0x3f7fce) },
-        midColor: { value: lin3(0x8fc0ec) },
-        horizonColor: { value: lin3(0xf3e3c8) },
+        uSunDir: env.sunDir,
+        uSkyTop: env.skyTop,
+        uSkyMid: env.skyMid,
+        uSkyHorizon: env.skyHorizon,
+        uFogColor: env.fogColor,
+        uSunGlow: env.sunGlow,
+        uExposure: env.exposure,
+        uTime: env.time,
       },
       depthTest: false,
       depthWrite: false,
@@ -884,6 +1323,7 @@ export function createGfx(gl: GL): Gfx {
     shadowTarget,
     shadowCam,
     shadowSize,
+    shadowExtent,
     sunOffset,
   };
 
@@ -895,37 +1335,62 @@ export function createGfx(gl: GL): Gfx {
 
 // ---------- mesh helpers ----------
 
-export function setLitMaterial(
-  mesh: Mesh,
-  prog: Program,
-  color: number | number[],
-  emissiveHex?: number,
-  emissiveIntensity = 1,
-): Mesh {
+/** Per-draw uniforms for instanced programs; `color` multiplies the instance/vertex tint. */
+export function setLitMaterial(mesh: Mesh, prog: Program, color: number | number[] = [1, 1, 1]): Mesh {
   const c = typeof color === 'number' ? lin3(color) : color;
-  const e = emissiveHex !== undefined ? scale3(lin3(emissiveHex), emissiveIntensity) : [0, 0, 0];
   mesh.onBeforeRender(() => {
     prog.uniforms.uColor.value = c;
-    prog.uniforms.uEmissive.value = e;
+  });
+  return mesh;
+}
+
+/** Ground detail mode: 1 asphalt, 2 paving, 3 lawn, 4 plaza, 5 open field. */
+export function setDetail(mesh: Mesh, prog: Program, detail: number): Mesh {
+  mesh.onBeforeRender(() => {
+    prog.uniforms.uDetail.value = detail;
   });
   return mesh;
 }
 
 export interface SolidOpts {
   emissive?: number;
-  emissiveIntensity?: number;
   castShadow?: boolean;
 }
 
-export function solid(gfx: Gfx, raw: RawGeo, color: number | number[], opts: SolidOpts = {}): GameMesh {
-  const mesh = new Mesh(gfx.gl, { geometry: makeGeometry(gfx.gl, raw), program: gfx.lit }) as GameMesh;
-  setLitMaterial(mesh, gfx.lit, color, opts.emissive, opts.emissiveIntensity ?? 1);
+export function solid(gfx: Gfx, raw: RawGeo, color: number | number[] = 0xffffff, opts: SolidOpts = {}): GameMesh {
+  const geo = raw.col ? raw : tintGeo(raw, color, opts.emissive ?? 0);
+  const mesh = new Mesh(gfx.gl, { geometry: makeGeometry(gfx.gl, geo), program: gfx.lit }) as GameMesh;
   mesh.castShadow = !!opts.castShadow;
+  // programs are shared, so every mesh resets the per-draw uniforms it does not set itself
+  mesh.onBeforeRender(() => {
+    gfx.lit.uniforms.uColor.value = WHITE;
+    gfx.lit.uniforms.uDetail.value = 0;
+  });
   return mesh;
 }
 
-export function glassMesh(gfx: Gfx, raw: RawGeo): Mesh {
-  return new Mesh(gfx.gl, { geometry: makeGeometry(gfx.gl, raw), program: gfx.glass });
+export function glassMesh(gfx: Gfx, raw: RawGeo, color: number = 0xbfe4ff, opacity = 0.24): Mesh {
+  const mesh = new Mesh(gfx.gl, { geometry: makeGeometry(gfx.gl, raw.col ? raw : tintGeo(raw, color)), program: gfx.glass });
+  mesh.onBeforeRender(() => {
+    gfx.glass.uniforms.uOpacity.value = opacity;
+  });
+  return mesh;
+}
+
+/** Flat marking that lies on the ground: polygon-offset so it never fights the surface underneath. */
+export function decalMesh(gfx: Gfx, raw: RawGeo, fadeNear = 320, fadeFar = 520): GameMesh {
+  const mesh = new Mesh(gfx.gl, { geometry: makeGeometry(gfx.gl, raw), program: gfx.decal }) as GameMesh;
+  const gl = gfx.gl;
+  const fade = [fadeNear, fadeFar];
+  mesh.onBeforeRender(() => {
+    gfx.decal.uniforms.uFade.value = fade;
+    gl.enable(gl.POLYGON_OFFSET_FILL);
+    gl.polygonOffset(-2, -6);
+  });
+  mesh.onAfterRender(() => {
+    gl.disable(gl.POLYGON_OFFSET_FILL);
+  });
+  return mesh;
 }
 
 export function canvasTexture(gl: GL, canvas: HTMLCanvasElement): Texture {

@@ -49,6 +49,9 @@ export interface BuildingDef {
   hd: number;
   h: number;
   color: number;
+  /** facade style: 0 residential, 1 commercial, 2 glass tower, 3 campus, 4 warehouse, 5 market */
+  style: number;
+  seed: number;
 }
 
 export interface TreeDef {
@@ -259,6 +262,12 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
   const lamps: LampDef[] = [];
   const fountains = FOUNTAIN_DEFS;
 
+  const pushBuilding = (b: Omit<BuildingDef, 'style' | 'seed'>, style: number) => {
+    // position-derived so adding buildings never shifts the random stream that lays out the rest of the block
+    const seed = Math.abs(Math.sin(b.x * 12.9898 + b.z * 78.233) * 43758.5453) % 1;
+    buildings.push({ ...b, style, seed });
+  };
+
   const isBlocked = (x: number, z: number, hw: number, hd: number) => {
     for (const a of avoid) {
       if (Math.abs(x - a.x) < hw + a.r && Math.abs(z - a.z) < hd + a.r) return true;
@@ -311,7 +320,7 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
             addTree(cx, cz, rng);
             continue;
           }
-          buildings.push({ x, z, hw: w / 2, hd: d / 2, h, color: pick(rng, RES_COLORS) });
+          pushBuilding({ x, z, hw: w / 2, hd: d / 2, h, color: pick(rng, RES_COLORS) }, 0);
           if (rng() < 0.6) {
             addTree(
               cx + (lc ? 1 : -1) * (lot / 2 - 2) + (rng() - 0.5) * 3,
@@ -340,7 +349,7 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
           const x = cx + jx;
           const z = cz + jz;
           if (isBlocked(x, z, w / 2, d / 2)) continue;
-          buildings.push({ x, z, hw: w / 2, hd: d / 2, h, color: pick(rng, COM_COLORS) });
+          pushBuilding({ x, z, hw: w / 2, hd: d / 2, h, color: pick(rng, COM_COLORS) }, 1);
         }
       }
     } else if (b.kind === 'downtown') {
@@ -353,19 +362,19 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
           const h = 34 + rng() * 46;
           const x = cx + (rng() - 0.5) * Math.max(0, lot - w - 3);
           const z = cz + (rng() - 0.5) * Math.max(0, lot - d - 3);
-          buildings.push({ x, z, hw: w / 2, hd: d / 2, h, color: pick(rng, GLASS_COLORS) });
+          pushBuilding({ x, z, hw: w / 2, hd: d / 2, h, color: pick(rng, GLASS_COLORS) }, 2);
         }
       }
     } else if (b.kind === 'tower') {
-      buildings.push({ x: 212, z: 28, hw: 8, hd: 8, h: 40, color: 0x557b9e });
-      buildings.push({ x: 144, z: 94, hw: 9, hd: 7, h: 26, color: 0x6d93b3 });
+      pushBuilding({ x: 212, z: 28, hw: 8, hd: 8, h: 40, color: 0x557b9e }, 2);
+      pushBuilding({ x: 144, z: 94, hw: 9, hd: 7, h: 26, color: 0x6d93b3 }, 2);
       for (let i = 0; i < 10; i++) {
         addTree(b.ix0 + 10 + rng() * 80, b.iz0 + 10 + rng() * 80, rng);
       }
     } else if (b.kind === 'campus') {
-      buildings.push({ x: -192, z: -92, hw: 23, hd: 7, h: 13, color: CAMPUS_COLORS[0] });
-      buildings.push({ x: -208, z: -46, hw: 9, hd: 12, h: 10, color: CAMPUS_COLORS[1] });
-      buildings.push({ x: -152, z: -42, hw: 11, hd: 17, h: 11, color: CAMPUS_COLORS[2] });
+      pushBuilding({ x: -192, z: -92, hw: 23, hd: 7, h: 13, color: CAMPUS_COLORS[0] }, 3);
+      pushBuilding({ x: -208, z: -46, hw: 9, hd: 12, h: 10, color: CAMPUS_COLORS[1] }, 3);
+      pushBuilding({ x: -152, z: -42, hw: 11, hd: 17, h: 11, color: CAMPUS_COLORS[2] }, 3);
       for (let i = 0; i < 12; i++) {
         addTree(b.ix0 + 10 + rng() * 80, b.iz0 + 10 + rng() * 80, rng);
       }
@@ -379,7 +388,7 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
           const w = 30;
           const d = 22;
           if (isBlocked(cx, cz, w / 2, d / 2)) continue;
-          buildings.push({ x: cx, z: cz, hw: w / 2, hd: d / 2, h: 4.6, color: pick(rng, MARKET_COLORS) });
+          pushBuilding({ x: cx, z: cz, hw: w / 2, hd: d / 2, h: 4.6, color: pick(rng, MARKET_COLORS) }, 5);
         }
       }
     } else if (b.kind === 'warehouse') {
@@ -387,7 +396,7 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
       const cz = (b.iz0 + b.iz1) / 2;
       for (const sx of [-22, 22]) {
         const h = 10 + rng() * 3;
-        buildings.push({ x: cx + sx, z: cz, hw: 19, hd: 17, h, color: pick(rng, WAREHOUSE_COLORS) });
+        pushBuilding({ x: cx + sx, z: cz, hw: 19, hd: 17, h, color: pick(rng, WAREHOUSE_COLORS) }, 4);
       }
     }
   }
@@ -443,7 +452,7 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
     { text: 'PASAR LAMA', x: -180, y: 8, z: 180, tone: 'market', scale: 4.6 },
     { text: 'TAMAN KOTA SELATAN', x: 60, y: 8, z: 180, tone: 'nature', scale: 4.6 },
     { text: 'TAMAN SELATAN', x: -300, y: 8, z: 300, tone: 'nature', scale: 4.4 },
-    { text: 'MENARA LESTARI', x: 180, y: 140, z: 60, tone: 'tower', scale: 5.4 },
+    { text: 'MENARA LESTARI', x: 180, y: 168, z: 60, tone: 'tower', scale: 5.4 },
     { text: 'KAWASAN GUDANG', x: 300, y: 14, z: -180, tone: 'industrial', scale: 4.4 },
   ];
 
