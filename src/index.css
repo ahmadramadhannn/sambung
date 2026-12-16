@@ -439,6 +439,11 @@ kbd {
   animation: popIn 0.2s ease;
 }
 
+.prompt-bar.no-key {
+  padding-left: 18px;
+  border-left-color: #22d3ee;
+}
+
 .keycap {
   display: inline-flex;
   align-items: center;

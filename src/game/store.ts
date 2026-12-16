@@ -41,6 +41,8 @@ export interface PromptState {
   text: string;
   sub?: string;
   tone: PromptTone;
+  /** pure guidance (e.g. walk to another platform) that is not triggered by pressing E */
+  noKey?: boolean;
 }
 
 export interface RideState {

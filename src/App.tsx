@@ -251,8 +251,8 @@ function Hud({ engine }: { engine: GameEngine }) {
               </div>
             )}
             {prompt && (
-              <div className={`prompt-bar prompt-${prompt.tone}`}>
-                <span className="keycap">E</span>
+              <div className={`prompt-bar prompt-${prompt.tone} ${prompt.noKey ? 'no-key' : ''}`}>
+                {!prompt.noKey && <span className="keycap">E</span>}
                 <div className="prompt-text">
                   <div className="prompt-main">{prompt.text}</div>
                   {prompt.sub && <div className="prompt-sub">{prompt.sub}</div>}

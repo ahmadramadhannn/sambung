@@ -309,7 +309,9 @@ export class GameEngine {
 
   selectJourney(stopId: string, destinationId: string) {
     const plan = planJourney(stopId, destinationId);
-    if (!plan || plan.legs[0].fromStop.id !== stopId) return;
+    // the first leg may leave from another platform of the same station (e.g. T1 stop -> M1 platform),
+    // so only reject plans that do not exist at all
+    if (!plan) return;
     this.activeJourney = { plan, legIndex: 0 };
     this.waitingStop = null;
     const state = useGame.getState();
@@ -884,13 +886,16 @@ export class GameEngine {
       }
     }
 
-    // pulse rings near the player
+    // pulse rings near the player; the boarding platform of the active journey stays marked from further away
     const pulse = 1 + 0.07 * Math.sin(this.time * 4.2);
     const setRing = (ring: Mesh, s: number) => ring.scale.set(s, s, s);
+    const guideStopId = this.activeJourney ? this.activeJourney.plan.legs[this.activeJourney.legIndex]?.fromStop.id : null;
     for (const sv of this.stopViews) {
-      const near = Math.hypot(px - sv.stop.x, pz - sv.stop.z) < 9;
+      const d = Math.hypot(px - sv.stop.x, pz - sv.stop.z);
+      const guide = sv.stop.id === guideStopId && d < 110;
+      const near = d < 9 || guide;
       sv.ring.visible = near;
-      if (near) setRing(sv.ring, sv.ring === targetRing ? pulse * 1.08 : pulse);
+      if (near) setRing(sv.ring, sv.ring === targetRing ? pulse * 1.08 : guide && d >= 9 ? pulse * 1.3 : pulse);
     }
     for (const dv of this.dockViews) {
       const near = Math.hypot(px - dv.x, pz - dv.z) < 8;
@@ -919,7 +924,12 @@ export class GameEngine {
       if (!leg || leg.fromStop.id !== stop.id) {
         const transfer = leg && clusterId(stop) === clusterId(leg.fromStop);
         prompt = transfer
-          ? { tone: 'plan', text: `Pindah ke platform ${leg.code}`, sub: `${leg.fromStop.name} · menuju ${leg.toStop.name}` }
+          ? {
+              tone: 'plan',
+              text: `Jalan ke platform ${leg.code}`,
+              sub: `${leg.fromStop.name} → ${leg.toStop.name}`,
+              noKey: true,
+            }
           : { tone: 'plan', text: 'Pilih tujuan perjalanan', sub: `${stop.name} · ${MODE_WORD[stop.mode]} ${stop.lineCode}` };
       } else {
         const vi = this.findVehicleAtStop(stop);
@@ -1182,7 +1192,7 @@ export class GameEngine {
 
   private syncUi() {
     const prompt = this.promptNow;
-    const pKey = prompt ? `${prompt.tone}|${prompt.text}|${prompt.sub ?? ''}` : '';
+    const pKey = prompt ? `${prompt.tone}|${prompt.text}|${prompt.sub ?? ''}|${prompt.noKey ? '1' : '0'}` : '';
     if (pKey !== this.lastPromptKey) {
       this.lastPromptKey = pKey;
       useGame.setState({ prompt });
