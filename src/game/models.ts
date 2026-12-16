@@ -31,7 +31,7 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
   ctx.moveTo(x + r, y);
   ctx.arcTo(x + w, y, x + w, y + h, r);
   ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y, r);
+  ctx.arcTo(x, y + h, x, y, r);
   ctx.arcTo(x, y, x + w, y, r);
   ctx.closePath();
 }
@@ -79,6 +79,7 @@ export class SignAtlas {
   private readonly ctx: CanvasRenderingContext2D;
   private readonly rows: number;
   private readonly slots = new Map<string, [number, number, number, number]>();
+  private readonly pending: [number, number, string, string, string][] = [];
   private used = 0;
   private tex: Texture | null = null;
 
@@ -87,7 +88,8 @@ export class SignAtlas {
     this.canvas = document.createElement('canvas');
     this.canvas.width = SIGN_W * SIGN_COLS;
     this.canvas.height = SIGN_H * this.rows;
-    this.ctx = this.canvas.getContext('2d')!;
+    // CPU-backed: these canvases are only ever drawn once and then uploaded as textures
+    this.ctx = this.canvas.getContext('2d', { willReadFrequently: true })!;
   }
 
   private rect(text: string, bg: string, fg: string): [number, number, number, number] {
@@ -100,23 +102,7 @@ export class SignAtlas {
     this.used++;
     const x = col * SIGN_W;
     const y = row * SIGN_H;
-    const ctx = this.ctx;
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.clearRect(0, 0, SIGN_W, SIGN_H);
-    ctx.fillStyle = bg;
-    roundRect(ctx, 5, 5, SIGN_W - 10, SIGN_H - 10, 24);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.9)';
-    ctx.lineWidth = 6;
-    roundRect(ctx, 11, 11, SIGN_W - 22, SIGN_H - 22, 18);
-    ctx.stroke();
-    ctx.fillStyle = fg;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    setFittedFont(ctx, text, 800, Math.round(SIGN_H * 0.46), SIGN_W - 56, FONT);
-    ctx.fillText(text, SIGN_W / 2, SIGN_H / 2 + 3);
-    ctx.restore();
+    this.pending.push([x, y, text, bg, fg]);
     const W = this.canvas.width;
     const H = this.canvas.height;
     const pad = 2 / W;
@@ -145,8 +131,34 @@ export class SignAtlas {
     return out.build();
   }
 
+  private paint() {
+    const ctx = this.ctx;
+    for (const [x, y, text, bg, fg] of this.pending) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.clearRect(0, 0, SIGN_W, SIGN_H);
+      ctx.fillStyle = bg;
+      roundRect(ctx, 5, 5, SIGN_W - 10, SIGN_H - 10, 24);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.9)';
+      ctx.lineWidth = 6;
+      roundRect(ctx, 11, 11, SIGN_W - 22, SIGN_H - 22, 18);
+      ctx.stroke();
+      ctx.fillStyle = fg;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      setFittedFont(ctx, text, 800, Math.round(SIGN_H * 0.46), SIGN_W - 56, FONT);
+      ctx.fillText(text, SIGN_W / 2, SIGN_H / 2 + 3);
+      ctx.restore();
+    }
+    this.pending.length = 0;
+  }
+
   texture(): Texture {
-    if (!this.tex) this.tex = canvasTexture(this.gl, this.canvas);
+    if (!this.tex) {
+      this.paint();
+      this.tex = canvasTexture(this.gl, this.canvas);
+    }
     return this.tex;
   }
 }
@@ -158,7 +170,6 @@ export function makeLabelSprite(gfx: Gfx, text: string, bg: string, fg: string, 
   c.width = w;
   c.height = h;
   const ctx = c.getContext('2d')!;
-  ctx.clearRect(0, 0, w, h);
   ctx.fillStyle = bg;
   roundRect(ctx, 4, 4, w - 8, h - 8, 34);
   ctx.fill();
@@ -171,8 +182,7 @@ export function makeLabelSprite(gfx: Gfx, text: string, bg: string, fg: string, 
   ctx.textBaseline = 'middle';
   setFittedFont(ctx, text, 800, 72, w - 60, FONT);
   ctx.fillText(text, w / 2, h / 2 + 4);
-  const tex = canvasTexture(gfx.gl, c);
-  const mesh = texturedQuad(gfx, w / h, 1, tex);
+  const mesh = texturedQuad(gfx, w / h, 1, canvasTexture(gfx.gl, c));
   mesh.scale.set(scale, scale, scale);
   return mesh;
 }
@@ -330,7 +340,7 @@ export function buildVehicle(gfx: Gfx, line: LineDef): Transform {
     }
   }
 
-  addChildren(group, solid(gfx, solidB.build(), 0xffffff, { castShadow: true }), glassMesh(gfx, glass.build(), 0x9fd0f5, 0.2));
+  addChildren(group, solid(gfx, solidB.build(), 0xffffff, { castShadow: true }), glassMesh(gfx, glass.build(), 0x1f3147, 0.66));
   return group;
 }
 
@@ -359,7 +369,7 @@ export function stopPropParts(stop: StopInfo, groundY: number): PropParts {
   const at = (x: number, y: number, z: number, ry = yaw) => trs(stop.x + x, groundY + y, stop.z + z, ry);
   const local = (x: number, y: number, z: number) => trs(x, y, z, yaw);
 
-  const padColor = stop.canopy ? 0xc7ced6 : scale3(lcLin, 0.5);
+  const padColor = stop.canopy ? 0xc7ced6 : scale3(lcLin, 0.3);
   parts.solid.add(boxGeo(2.9, 0.1, stop.canopy ? 12.6 : 2.6), at(0, 0.05, 0), padColor);
 
   if (stop.canopy) {

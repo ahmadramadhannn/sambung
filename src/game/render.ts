@@ -766,7 +766,7 @@ vec3 groundDetail(vec3 base, vec3 world, float px) {
     // sidewalk paving
     float l = gridLine(p, 1.6, px);
     float t = hash21(floor(p / 1.6));
-    base *= (0.95 + 0.09 * t) * (1.0 - 0.26 * l);
+    base *= (0.95 + 0.09 * t) * (1.0 - 0.17 * l);
     base *= 0.94 + 0.12 * vnoise(p * 0.27);
   } else if (uDetail < 3.5) {
     // lawn
@@ -778,7 +778,7 @@ vec3 groundDetail(vec3 base, vec3 world, float px) {
     float l = gridLine(p, 3.2, px);
     vec2 c = floor(p / 3.2);
     float chk = mod(c.x + c.y, 2.0);
-    base *= (0.96 + 0.07 * chk) * (1.0 - 0.22 * l);
+    base *= (0.96 + 0.07 * chk) * (1.0 - 0.15 * l);
     base *= 0.95 + 0.1 * vnoise(p * 0.19);
   } else {
     // open field beyond the city grid
@@ -873,11 +873,13 @@ vec3 buildingFacade(vec3 base, vec3 N, vec3 V, vec3 world, vec3 unit, vec3 rawSi
 
   vec3 glassTint = mix(vec3(0.045, 0.07, 0.1), base * 0.3, isGlass);
   vec3 glass = mix(glassTint, refl, mix(0.3, 0.62, isGlass) + 0.38 * fres);
-  float lit = step(0.87, rnd);
-  vec3 warm = vec3(1.0, 0.76, 0.44);
+  float lit = step(mix(0.87, 0.93, isGlass), rnd);
+  vec3 warm = mix(vec3(1.0, 0.72, 0.4), vec3(0.96, 0.9, 0.78), fract(rnd * 91.7));
 
   vec3 near = mix(wall, glass, win);
-  near = mix(near, warm, lit * win * 0.85);
+  // lit rooms read as interiors: bright ceiling, dimmer floor
+  float glow = 0.5 + 0.5 * smoothstep(wy0, wy1, f.y);
+  near = mix(near, warm * glow, lit * win * 0.85);
   vec3 far = mix(wall, mix(glassTint, refl, 0.42), cover * 0.82);
   vec3 col = mix(near, far, lod);
   emis = max(emis, lit * win * (1.0 - lod) * 0.5);
@@ -886,13 +888,16 @@ vec3 buildingFacade(vec3 base, vec3 N, vec3 V, vec3 world, vec3 unit, vec3 rawSi
   if (v < 4.4 && isWare < 0.5) {
     float open = smoothstep(0.05 - ax, 0.05 + ax, f.x) * (1.0 - smoothstep(0.95 - ax, 0.95 + ax, f.x))
                * smoothstep(0.4, 0.4 + ay, v) * (1.0 - smoothstep(3.2, 3.2 + ay, v));
-    vec3 shopGlass = mix(vec3(0.03, 0.045, 0.06), refl, 0.4 + 0.5 * fres);
+    vec3 shopGlass = mix(vec3(0.02, 0.03, 0.04), refl, 0.22 + 0.5 * fres);
     float shopLit = step(0.55, hash21(cell + seed * 11.0 + 3.0));
-    shopGlass = mix(shopGlass, warm * 0.9, shopLit * 0.55);
+    shopGlass = mix(shopGlass, warm * 0.85, shopLit * 0.5);
     vec3 hue = 0.5 + 0.5 * cos(6.2831 * (seed * 3.7 + vec3(0.0, 0.33, 0.67)));
-    vec3 fascia = mix(vec3(0.2), hue, 0.6) * 0.55;
-    float band = step(3.2, v);
+    vec3 fascia = mix(vec3(0.18), hue, mix(0.6, 0.22, isGlass)) * mix(0.6, 0.45, isGlass);
+    float band = smoothstep(3.3 - ay, 3.3 + ay, v) * (1.0 - smoothstep(4.02 - ay, 4.02 + ay, v));
+    float trim = smoothstep(3.2 - ay, 3.2 + ay, v) * (1.0 - smoothstep(3.3 - ay, 3.3 + ay, v))
+               + smoothstep(4.02 - ay, 4.02 + ay, v) * (1.0 - smoothstep(4.14 - ay, 4.14 + ay, v));
     vec3 street = mix(mix(wall * 0.8, shopGlass, open), fascia, band);
+    street = mix(street, vec3(0.78), trim * 0.7);
     if (isMarket > 0.5) {
       float stripe = step(0.5, fract(u / 1.3));
       street = mix(street, mix(vec3(0.92), hue, 0.75) * 0.6, band * stripe);
@@ -1394,13 +1399,25 @@ export function decalMesh(gfx: Gfx, raw: RawGeo, fadeNear = 320, fadeFar = 520):
 }
 
 export function canvasTexture(gl: GL, canvas: HTMLCanvasElement): Texture {
+  // Uploading a canvas straight to the GPU can pick up garbled pixels while the GPU process is busy,
+  // so read the raster back synchronously and upload it as a plain data texture instead.
+  const ctx = canvas.getContext('2d')!;
+  const w = canvas.width;
+  const h = canvas.height;
+  const src = ctx.getImageData(0, 0, w, h).data;
+  const data = new Uint8Array(src.length);
+  for (let y = 0; y < h; y++) {
+    data.set(src.subarray((h - 1 - y) * w * 4, (h - y) * w * 4), y * w * 4);
+  }
   return new Texture(gl, {
-    image: canvas,
+    image: data,
+    width: w,
+    height: h,
     generateMipmaps: false,
     minFilter: gl.LINEAR,
     magFilter: gl.LINEAR,
     anisotropy: 4,
-    flipY: true,
+    flipY: false,
   });
 }
 
