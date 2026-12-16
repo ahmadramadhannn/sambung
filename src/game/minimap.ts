@@ -1,4 +1,4 @@
-import { Application, Container, Graphics, Text } from 'pixi.js';
+import { Application, Container, Graphics, Rectangle, Text } from 'pixi.js';
 import { WORLD, type WorldData, type BlockKind } from './layout';
 import { LINES } from './transit';
 
@@ -7,6 +7,7 @@ export interface MapSource {
   z: number;
   yaw: number;
   vehicles: { x: number; z: number; color: number }[];
+  route: { x: number; z: number; color: number }[];
 }
 
 const BLOCK_COLORS: Record<BlockKind, number> = {
@@ -24,15 +25,24 @@ const BLOCK_COLORS: Record<BlockKind, number> = {
 export class Minimap {
   private readonly app: Application;
   private readonly vehiclesG: Graphics;
+  private readonly routeG: Graphics;
   private readonly playerG: Graphics;
   private readonly getSource: () => MapSource;
+  private readonly stopHits: { id: string; name: string; x: number; y: number }[] = [];
   private readonly pad = 6;
   private readonly scale: number;
   private readonly vehR: number;
   private raf = 0;
   private destroyed = false;
 
-  private constructor(app: Application, size: number, detailed: boolean, world: WorldData, getSource: () => MapSource) {
+  private constructor(
+    app: Application,
+    size: number,
+    detailed: boolean,
+    world: WorldData,
+    getSource: () => MapSource,
+    onStopPick?: (stopId: string) => void,
+  ) {
     this.app = app;
     this.getSource = getSource;
     this.scale = (size - this.pad * 2) / (WORLD.half * 2);
@@ -77,6 +87,7 @@ export class Minimap {
           if (seen.has(st.name)) continue;
           seen.add(st.name);
           const [sx, sy] = this.toMap(st.x, st.z);
+          this.stopHits.push({ id: st.id, name: st.name, x: sx, y: sy });
           const t = new Text({
             text: st.name,
             style: {
@@ -110,6 +121,9 @@ export class Minimap {
       }
     }
 
+    this.routeG = new Graphics();
+    app.stage.addChild(this.routeG);
+
     this.vehiclesG = new Graphics();
     app.stage.addChild(this.vehiclesG);
 
@@ -117,6 +131,24 @@ export class Minimap {
     this.playerG.poly([0, -8, 5.5, 6, 0, 3, -5.5, 6]);
     this.playerG.fill({ color: 0x38bdf8 }).stroke({ width: 1.5, color: 0xffffff });
     app.stage.addChild(this.playerG);
+
+    if (detailed && onStopPick) {
+      app.stage.eventMode = 'static';
+      app.stage.hitArea = new Rectangle(0, 0, size, size);
+      app.stage.cursor = 'crosshair';
+      app.stage.on('pointertap', (event) => {
+        let nearest: { id: string; name: string; x: number; y: number } | null = null;
+        let distance = 16;
+        for (const stop of this.stopHits) {
+          const d = Math.hypot(event.global.x - stop.x, event.global.y - stop.y);
+          if (d < distance) {
+            distance = d;
+            nearest = stop;
+          }
+        }
+        if (nearest) onStopPick(nearest.id);
+      });
+    }
 
     const tick = () => {
       if (this.destroyed) return;
@@ -132,6 +164,7 @@ export class Minimap {
     detailed: boolean,
     world: WorldData,
     getSource: () => MapSource,
+    onStopPick?: (stopId: string) => void,
   ): Promise<Minimap> {
     const app = new Application();
     await app.init({
@@ -143,7 +176,7 @@ export class Minimap {
       autoDensity: true,
     });
     mount.appendChild(app.canvas as HTMLCanvasElement);
-    return new Minimap(app, size, detailed, world, getSource);
+    return new Minimap(app, size, detailed, world, getSource, onStopPick);
   }
 
   private toMap(x: number, z: number): [number, number] {
@@ -152,6 +185,16 @@ export class Minimap {
 
   private drawDynamic() {
     const src = this.getSource();
+    const rg = this.routeG;
+    rg.clear();
+    for (let i = 0; i + 1 < src.route.length; i += 2) {
+      const a = src.route[i];
+      const b = src.route[i + 1];
+      const [ax, ay] = this.toMap(a.x, a.z);
+      const [bx, by] = this.toMap(b.x, b.z);
+      rg.moveTo(ax, ay).lineTo(bx, by).stroke({ width: 7, color: 0xffffff, alpha: 0.22, cap: 'round' });
+      rg.moveTo(ax, ay).lineTo(bx, by).stroke({ width: 3, color: a.color, alpha: 1, cap: 'round' });
+    }
     const vg = this.vehiclesG;
     vg.clear();
     for (const v of src.vehicles) {

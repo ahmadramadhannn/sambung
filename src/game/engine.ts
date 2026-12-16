@@ -313,9 +313,35 @@ export class GameEngine {
     this.activeJourney = { plan, legIndex: 0 };
     this.waitingStop = null;
     const state = useGame.getState();
-    state.closeJourneyPicker();
+    state.closeOverlays();
     state.pushToast(`Tujuan: ${plan.destinationName} · ${formatRupiah(plan.totalFare)} · ${formatDuration(plan.totalDuration)}`, 'info');
     this.requestLock();
+  }
+
+  planFromNearestStop(destinationId: string) {
+    if (this.riding) {
+      useGame.getState().pushToast('Selesaikan perjalanan yang sedang berlangsung dulu.', 'warn');
+      return;
+    }
+    let nearest: StopInfo | null = null;
+    let distance = Number.POSITIVE_INFINITY;
+    for (const line of LINES) {
+      for (const stop of line.stops) {
+        const d = Math.hypot(stop.x - this.player.x, stop.z - this.player.z);
+        if (d < distance) {
+          distance = d;
+          nearest = stop;
+        }
+      }
+    }
+    if (!nearest) return;
+    const plan = planJourney(nearest.id, destinationId);
+    if (!plan) {
+      useGame.getState().pushToast('Stasiun itu sudah berada di area yang sama.', 'info');
+      return;
+    }
+    this.selectJourney(nearest.id, destinationId);
+    useGame.getState().pushToast(`Rute dari ${nearest.name} ke ${plan.destinationName} siap.`, 'info');
   }
 
   cancelJourney(silent = false) {
@@ -340,7 +366,13 @@ export class GameEngine {
       const p = sim.carPose(0);
       return { x: p.x, z: p.z, color: sim.line.colorHex };
     });
-    return { x: this.player.x, z: this.player.z, yaw: this.player.yaw, vehicles };
+    const route = this.activeJourney
+      ? this.activeJourney.plan.legs.flatMap((leg) => [
+          { x: leg.fromStop.x, z: leg.fromStop.z, color: parseInt(leg.color.slice(1), 16) },
+          { x: leg.toStop.x, z: leg.toStop.z, color: parseInt(leg.color.slice(1), 16) },
+        ])
+      : [];
+    return { x: this.player.x, z: this.player.z, yaw: this.player.yaw, vehicles, route };
   };
 
   dispose() {

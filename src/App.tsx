@@ -376,7 +376,7 @@ function MapOverlay({ engine, onClose }: { engine: GameEngine; onClose: () => vo
     let mm: Minimap | null = null;
     let cancelled = false;
     const timer = window.setTimeout(() => {
-      Minimap.create(el, size, true, engine.getWorld(), engine.getMapSource)
+      Minimap.create(el, size, true, engine.getWorld(), engine.getMapSource, (stopId) => engine.planFromNearestStop(stopId))
         .then((m) => {
           if (cancelled) m.destroy();
           else mm = m;
@@ -405,6 +405,7 @@ function MapOverlay({ engine, onClose }: { engine: GameEngine; onClose: () => vo
           </button>
         </div>
         <div className="map-canvas" ref={ref} />
+        <div className="map-tip">Klik stasiun pada peta untuk membuat rute dari halte terdekat.</div>
         <div className="map-legend">
           {LINES.map((l) => (
             <div key={l.id} className="legend-item">

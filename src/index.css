@@ -967,6 +967,13 @@ kbd {
   justify-content: center;
 }
 
+.map-tip {
+  margin-top: 10px;
+  color: #7dd3fc;
+  font-size: 11.5px;
+  text-align: center;
+}
+
 .map-legend {
   display: flex;
   flex-wrap: wrap;
