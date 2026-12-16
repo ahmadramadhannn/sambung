@@ -49,14 +49,14 @@ function StartScreen({ engine }: { engine: GameEngine }) {
     <div className="start-screen">
       <div className="start-card">
         <div className="start-kicker">
-          PROVINSI BANTEN · {WORLD.loreAreaKm2.toLocaleString('id-ID')} KM² · SKALA 1 : {WORLD.metersPerUnit * 1000}
+          SIMULASI TRANSPORTASI UMUM · PROVINSI BANTEN · {WORLD.loreAreaKm2.toLocaleString('id-ID')} KM²
         </div>
         <h1 className="start-title">SAMBUNG</h1>
         <p className="start-tagline">Dua Kota, Satu Jaringan</p>
         <p className="start-desc">
-          Kota Utara dan Kota Selatan terhubung penuh oleh MRT, LRT, trem pusat kota, dan bus TransKota — tanpa
-          perlu mobil atau motor pribadi. Jalan kaki, sepeda bersama, naik transportasi umum, dan selesaikan tugas
-          perjalananmu.
+          Game simulasi angkutan umum: jelajahi Kota Utara dan Kota Selatan dengan MRT, LRT, trem, dan bus
+          TransKota. Jalan kaki, pinjam sepeda bersama, naik transit dari halte ke halte, dan selesaikan tugas
+          perjalanan — tanpa perlu mobil atau motor pribadi.
         </p>
         <div className="start-stats">
           <div>
