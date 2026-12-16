@@ -59,6 +59,8 @@ export interface RideState {
 
 export interface ActiveJourneyHud {
   destinationName: string;
+  /** platform the current leg departs from */
+  boardStop: string;
   legIndex: number;
   legCount: number;
   nextStop: string;

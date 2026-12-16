@@ -234,7 +234,38 @@ function Hud({ engine }: { engine: GameEngine }) {
 
           {perspective === 'first' && <div className="crosshair" />}
 
-          <div className="toast-stack">
+          {!riding && !showMap && !showHelp && !journeyPicker && (
+            <div className="guide-bar" style={activeJourney ? { borderColor: activeJourney.color } : undefined}>
+              {activeJourney ? (
+                <>
+                  <span className="guide-badge" style={{ background: activeJourney.color }}>
+                    {activeJourney.lineCode}
+                  </span>
+                  <div className="guide-text">
+                    <div className="guide-main">
+                      {waiting
+                        ? `Menunggu ${activeJourney.lineCode} di ${activeJourney.boardStop}`
+                        : `${activeJourney.legIndex > 0 ? 'Pindah ke ' : 'Naik '}${activeJourney.lineCode} di ${activeJourney.boardStop}`}
+                    </div>
+                    <div className="guide-sub">
+                      Tujuan {activeJourney.destinationName}
+                      {activeJourney.legCount > 1 ? ` · etape ${activeJourney.legIndex + 1}/${activeJourney.legCount}` : ''}
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <span className="guide-badge guide-badge-e">E</span>
+                  <div className="guide-text">
+                    <div className="guide-main">Naik angkutan umum pertamamu</div>
+                    <div className="guide-sub">Dekati halte berwarna → tekan E → pilih tujuan perjalanan</div>
+                  </div>
+                </>
+              )}
+            </div>
+          )}
+
+          <div className={`toast-stack ${!riding && !showMap && !showHelp && !journeyPicker ? 'toast-stack-below-guide' : ''}`}>
             {toasts.map((t) => (
               <div key={t.id} className={`toast toast-${t.kind}`} onClick={() => dismissToast(t.id)}>
                 {t.text}

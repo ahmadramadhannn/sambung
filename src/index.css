@@ -395,6 +395,68 @@ kbd {
   background: rgba(30, 48, 76, 0.85);
 }
 
+.guide-bar {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  max-width: min(520px, calc(100vw - 560px));
+  padding: 8px 16px 8px 10px;
+  border-radius: 14px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-left-width: 4px;
+  background: rgba(8, 15, 28, 0.84);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+  animation: popIn 0.2s ease;
+}
+
+.guide-badge {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 38px;
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 9px;
+  color: #fff;
+  font: 800 13px/1 Inter, system-ui, sans-serif;
+  letter-spacing: 0.03em;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+.guide-badge-e {
+  color: #04121f;
+  background: linear-gradient(180deg, #e0f2fe, #7dd3fc);
+  box-shadow: 0 3px 0 #0284c7;
+}
+
+.guide-text {
+  min-width: 0;
+}
+
+.guide-main {
+  overflow: hidden;
+  color: #f8fafc;
+  font-size: 13.5px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.guide-sub {
+  margin-top: 1px;
+  overflow: hidden;
+  color: #94a3b8;
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .toast-stack {
   position: absolute;
   top: 16px;
@@ -405,6 +467,17 @@ kbd {
   align-items: center;
   gap: 8px;
   width: min(460px, 56vw);
+  pointer-events: none;
+}
+
+.toast-stack-below-guide {
+  top: 88px;
+}
+
+@media (max-width: 760px) {
+  .guide-bar {
+    max-width: calc(100vw - 24px);
+  }
 }
 
 .toast {

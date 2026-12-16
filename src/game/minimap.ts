@@ -187,31 +187,51 @@ export class Minimap {
     }
 
     if (detailed) {
+      // Labels claim a padded box; later labels try other sides and are dropped if nothing fits,
+      // so dense areas (Boulevard rows, central interchange) stay readable instead of overprinting.
+      const boxes: { x0: number; y0: number; x1: number; y1: number }[] = [];
+      const free = (b: { x0: number; y0: number; x1: number; y1: number }) =>
+        b.x0 > 4 && b.x1 < size - 4 && b.y0 > 4 && b.y1 < size - 4 &&
+        !boxes.some((o) => b.x0 < o.x1 && b.x1 > o.x0 && b.y0 < o.y1 && b.y1 > o.y0);
+      const drawLabel = (text: string, sx: number, sy: number, font: string, fill: string) => {
+        ctx.font = font;
+        const w = ctx.measureText(text).width;
+        const h = 12;
+        const candidates = [
+          { x: sx, y: sy - 8 - h, align: 'center' as const, baseline: 'alphabetic' as const, rect: { x0: sx - w / 2, y0: sy - 8 - h, x1: sx + w / 2, y1: sy - 8 } },
+          { x: sx, y: sy + 8, align: 'center' as const, baseline: 'top' as const, rect: { x0: sx - w / 2, y0: sy + 8, x1: sx + w / 2, y1: sy + 8 + h } },
+          { x: sx + 8, y: sy, align: 'left' as const, baseline: 'middle' as const, rect: { x0: sx + 8, y0: sy - h / 2, x1: sx + 8 + w, y1: sy + h / 2 } },
+          { x: sx - 8, y: sy, align: 'right' as const, baseline: 'middle' as const, rect: { x0: sx - 8 - w, y0: sy - h / 2, x1: sx - 8, y1: sy + h / 2 } },
+        ];
+        const pick = candidates.find((c) => free({ x0: c.rect.x0 - 2, y0: c.rect.y0 - 1, x1: c.rect.x1 + 2, y1: c.rect.y1 + 1 }));
+        if (!pick) return false;
+        boxes.push({ x0: pick.rect.x0 - 2, y0: pick.rect.y0 - 1, x1: pick.rect.x1 + 2, y1: pick.rect.y1 + 1 });
+        ctx.textAlign = pick.align;
+        ctx.textBaseline = pick.baseline;
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = css(0x0b1220, 0.92);
+        ctx.lineWidth = 3.5;
+        ctx.strokeText(text, pick.x, pick.y);
+        ctx.fillStyle = fill;
+        ctx.fillText(text, pick.x, pick.y);
+        return true;
+      };
+
       const seen = new Set<string>();
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'bottom';
-      ctx.font = '600 10px Inter, system-ui, sans-serif';
       for (const line of LINES) {
         for (const st of line.stops) {
-          if (seen.has(st.name)) continue;
-          seen.add(st.name);
+          const key = st.name.toLowerCase();
+          if (seen.has(key)) continue;
+          seen.add(key);
           const [sx, sy] = this.toMap(st.x, st.z);
-          ctx.strokeStyle = css(0x0b1220);
-          ctx.lineWidth = 3;
-          ctx.strokeText(st.name, sx, sy - 6);
-          ctx.fillStyle = css(0xf8fafc);
-          ctx.fillText(st.name, sx, sy - 6);
+          drawLabel(st.name, sx, sy, '600 10px Inter, system-ui, sans-serif', css(0xf8fafc));
         }
       }
-      ctx.textBaseline = 'middle';
-      ctx.font = '800 12px Inter, system-ui, sans-serif';
       for (const lm of this.landmarks) {
+        // a landmark sharing its name with a station is already labelled by the stop
+        if (seen.has(lm.name.toLowerCase())) continue;
         const [lx, ly] = this.toMap(lm.x, lm.z);
-        ctx.strokeStyle = css(0x0b1220);
-        ctx.lineWidth = 3.5;
-        ctx.strokeText(lm.name, lx, ly);
-        ctx.fillStyle = css(lm.kind === 'tower' ? 0x7dd3fc : 0xfde68a);
-        ctx.fillText(lm.name, lx, ly);
+        drawLabel(lm.name, lx, ly, '800 11px Inter, system-ui, sans-serif', css(lm.kind === 'tower' ? 0x7dd3fc : 0xfde68a));
       }
     }
   }
