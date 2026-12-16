@@ -512,7 +512,15 @@ export function makeInstanced(gl: GL, raw: RawGeo, count: number, withColor: boo
   }
   if (colors) attrs.instanceColor = { size: 3, data: colors, instanced: 1 };
   if (params) attrs.instanceParam = { size: 4, data: params, instanced: 1 };
-  if (raw.col) attrs.aTint = { size: 4, data: new Float32Array(raw.col) };
+  // litInstColor multiplies vertex colour by the instance colour, so meshes without baked
+  // colours still need a white aTint attribute instead of falling back to the WebGL default.
+  if (raw.col) {
+    attrs.aTint = { size: 4, data: new Float32Array(raw.col) };
+  } else {
+    const white = new Float32Array((raw.pos.length / 3) * 4);
+    for (let i = 0; i < white.length; i += 4) white[i] = white[i + 1] = white[i + 2] = 1;
+    attrs.aTint = { size: 4, data: white };
+  }
   const geometry = new Geometry(gl, attrs);
   return {
     geometry,
@@ -1250,7 +1258,9 @@ export function createGfx(gl: GL): Gfx {
       uniforms: litUniforms(env),
     }),
     litInstColor: new Program(gl, {
-      vertex: litVertex({ inst: true, instColor: true }),
+      // vertex colours let baked details (faces, hands, shoes) share an instanced draw with
+      // tinted clothing, while white-tinted layers still pick up the per-instance colour
+      vertex: litVertex({ inst: true, instColor: true, vcolor: true }),
       fragment: litFragment(''),
       uniforms: litUniforms(env),
     }),

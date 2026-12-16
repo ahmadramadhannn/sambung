@@ -1,20 +1,7 @@
 import { Mat4, Quat, Transform, Vec3, type Mesh } from 'ogl';
 import { WORLD, type WorldData } from './layout';
-import {
-  GeoBuilder,
-  boxGeo,
-  instancedMesh,
-  makeInstanced,
-  setLitMaterial,
-  sphereGeo,
-  torusGeo,
-  trs,
-  tubeGeo,
-  xformGeo,
-  type Gfx,
-  type InstancedData,
-  type RawGeo,
-} from './render';
+import { instancedMesh, makeInstanced, setLitMaterial, type Gfx, type InstancedData, type RawGeo } from './render';
+import { buildCyclistGeometry, buildPedArm, buildPedHead, buildPedLeg, buildPedTorso, type PedPart } from './npc';
 
 export interface Ambient {
   update(dt: number, camX: number, camZ: number): void;
@@ -22,7 +9,8 @@ export interface Ambient {
 
 const JACKETS = [0xef6a3a, 0x2f80ed, 0x9b51e0, 0x27ae60, 0xe2b93b, 0xe5e7eb, 0xd9534f, 0x16a085, 0xf2994a, 0x5dade2];
 const PANTS = [0x27324a, 0x3b4252, 0x4a4e69, 0x5c4033, 0x2d3748, 0x1e293b];
-const SKINS = [0xf2c79b, 0xe0ac69, 0xc68642, 0x8d5524, 0xffdbac];
+const HAIR_KINDS = [0, 1, 2, 3, 4, 5];
+const HAIR_COLORS = [0x1f1f24, 0x3b2a20, 0x5a3b22, 0x111111, 0x6b4d32];
 const FRAMES = [0x22c55e, 0x0ea5e9, 0xf59e0b, 0xef4444, 0x64748b, 0x14b8a6];
 
 const PED_INSET = 1.7;
@@ -74,14 +62,6 @@ function loopPoint(loop: PedLoop, s: number): LoopPoint {
   return { x: loop.x0, z: loop.z1 - t, dx: 0, dz: -1 };
 }
 
-function moved(g: RawGeo, x: number, y: number, z: number): RawGeo {
-  return xformGeo(g, trs(x, y, z));
-}
-
-function rotatedX(g: RawGeo, rx: number): RawGeo {
-  return xformGeo(g, trs(0, 0, 0, 0, 1, rx));
-}
-
 interface Ped {
   loop: PedLoop;
   s: number;
@@ -98,6 +78,7 @@ interface Cyclist {
   z: number;
   dir: number;
   speed: number;
+  phase: number;
   hidden: boolean;
 }
 
@@ -158,66 +139,79 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData): Ambi
   }
   const NP = peds.length;
 
-  const torsoRaw = new GeoBuilder().add(boxGeo(0.42, 0.6, 0.26), trs(0, 1.16, 0)).build();
-  const headRaw = new GeoBuilder().add(sphereGeo(0.19, 8, 6), trs(0, 1.66, 0)).build();
-  const legRaw = new GeoBuilder()
-    .add(boxGeo(0.17, 0.7, 0.2), trs(0, -0.35, 0))
-    .add(boxGeo(0.18, 0.12, 0.32), trs(0, -0.72, 0.05))
-    .build();
-  const armRaw = new GeoBuilder().add(boxGeo(0.13, 0.54, 0.15), trs(0, -0.27, 0)).build();
+  // Pedestrians: every body region is split into a tinted layer (jacket / trousers / sleeve /
+  // hair, multiplied by the per-person instance colour) and a baked layer (skin, face, shoes,
+  // shirt trim, hat colours) so fixed colours survive the crowd tint. Six head variants vary
+  // hair and headwear while all 135 walkers share the same core geometry.
+  const torsoPart = buildPedTorso();
+  const legPart = buildPedLeg();
+  const armPart = buildPedArm();
+  const headParts = HAIR_KINDS.map((v) => buildPedHead(v));
 
-  const torsoD = makeInstanced(gl, torsoRaw, NP, true);
-  const headD = makeInstanced(gl, headRaw, NP, true);
-  const legLD = makeInstanced(gl, legRaw, NP, true);
-  const legRD = makeInstanced(gl, legRaw, NP, true);
-  const armLD = makeInstanced(gl, armRaw, NP, true);
-  const armRD = makeInstanced(gl, armRaw, NP, true);
-  const pedData = [torsoD, headD, legLD, legRD, armLD, armRD];
-  for (const d of pedData) {
+  const white = (d: InstancedData, count: number) => {
+    for (let i = 0; i < count; i++) d.setColor(i, 0xffffff);
+  };
+  const addLayer = (raw: RawGeo, count: number, baked: boolean): InstancedData => {
+    const d = makeInstanced(gl, raw, count, true);
+    if (baked) white(d, count);
     const mesh: Mesh = instancedMesh(gfx, d, gfx.litInstColor, true);
     setLitMaterial(mesh, gfx.litInstColor, [1, 1, 1]);
     scene.addChild(mesh);
+    return d;
+  };
+  interface PedLayers {
+    tint: InstancedData;
+    fixed: InstancedData;
   }
+  const addPart = (part: PedPart, count: number): PedLayers => ({
+    tint: addLayer(part.tint, count, false),
+    fixed: addLayer(part.fixed, count, true),
+  });
 
+  const torsoD = addPart(torsoPart, NP);
+  const legLD = addPart(legPart, NP);
+  const legRD = addPart(legPart, NP);
+  const armLD = addPart(armPart, NP);
+  const armRD = addPart(armPart, NP);
+  const headDs = headParts.map((p) => addPart(p, NP));
+  const pedData: InstancedData[] = [
+    torsoD.tint, torsoD.fixed,
+    legLD.tint, legLD.fixed, legRD.tint, legRD.fixed,
+    armLD.tint, armLD.fixed, armRD.tint, armRD.fixed,
+    ...headDs.flatMap((p) => [p.tint, p.fixed]),
+  ];
+
+  const pedHead = new Array<number>(NP).fill(0);
   peds.forEach((_, i) => {
     const jacket = pickHex(JACKETS);
     const pants = pickHex(PANTS);
-    const skin = pickHex(SKINS);
-    torsoD.setColor(i, jacket);
-    armLD.setColor(i, jacket);
-    armRD.setColor(i, jacket);
-    legLD.setColor(i, pants);
-    legRD.setColor(i, pants);
-    headD.setColor(i, skin);
+    const variant = i % HAIR_KINDS.length;
+    const hair = HAIR_COLORS[i % HAIR_COLORS.length];
+    pedHead[i] = variant;
+    torsoD.tint.setColor(i, jacket);
+    armLD.tint.setColor(i, jacket);
+    armRD.tint.setColor(i, jacket);
+    legLD.tint.setColor(i, pants);
+    legRD.tint.setColor(i, pants);
+    headDs[variant].tint.setColor(i, hair);
   });
 
   // ---------- cyclists on the boulevard bike lanes ----------
-  const wheelGeo = new GeoBuilder()
-    .add(torusGeo(0.33, 0.045, 6, 16), trs(0, 0.34, -0.56, Math.PI / 2))
-    .add(torusGeo(0.33, 0.045, 6, 16), trs(0, 0.34, 0.56, Math.PI / 2))
-    .build();
-  const frameGeo = new GeoBuilder()
-    .add(tubeGeo([0, 0.34, -0.56], [0, 0.36, -0.08], 0.035, 6))
-    .add(tubeGeo([0, 0.36, -0.08], [0, 0.93, -0.28], 0.035, 6))
-    .add(tubeGeo([0, 0.36, -0.08], [0, 0.98, 0.42], 0.04, 6))
-    .add(tubeGeo([0, 0.88, -0.26], [0, 0.95, 0.4], 0.035, 6))
-    .add(tubeGeo([0, 0.34, 0.56], [0, 0.86, 0.62], 0.035, 6))
-    .add(tubeGeo([0, 0.86, 0.62], [0, 1.02, 0.42], 0.035, 6))
-    .add(boxGeo(0.52, 0.06, 0.07), trs(0, 1.04, 0.42))
-    .add(boxGeo(0.17, 0.07, 0.3), trs(0, 0.97, -0.3))
-    .add(boxGeo(0.32, 0.22, 0.24), trs(0, 0.86, 0.64))
-    .build();
-
-  const upperB = new GeoBuilder();
-  upperB.add(boxGeo(0.4, 0.58, 0.28), trs(0, 1.28, 0.02, 0, 1, 0.22));
-  const riderLegB = new GeoBuilder();
-  for (const sx of [-1, 1]) {
-    upperB.add(moved(rotatedX(moved(boxGeo(0.13, 0.52, 0.15), 0, -0.26, 0), -0.65), sx * 0.27, 1.52, 0.06));
-    riderLegB.add(moved(rotatedX(moved(boxGeo(0.16, 0.62, 0.2), 0, -0.31, 0), -0.6), sx * 0.13, 1.02, 0));
-  }
-  const upperGeo = upperB.build();
-  const riderLegGeo = riderLegB.build();
-  const riderHeadGeo = new GeoBuilder().add(sphereGeo(0.2, 8, 6), trs(0, 1.8, 0.16)).build();
+  const cycGeo = buildCyclistGeometry();
+  const wheelD = addLayer(cycGeo.wheel, CYCLISTS, true);
+  const frameD = addPart(cycGeo.frame, CYCLISTS);
+  const upperD = addPart(cycGeo.torso, CYCLISTS);
+  const riderLegD = addPart(cycGeo.legs, CYCLISTS);
+  const riderArmD = addPart(cycGeo.arms, CYCLISTS);
+  const riderHeadDs = HAIR_KINDS.map((v) => addPart(buildPedHead(v), CYCLISTS));
+  const bikeData: InstancedData[] = [
+    wheelD,
+    frameD.tint, frameD.fixed,
+    upperD.tint, upperD.fixed,
+    riderLegD.tint, riderLegD.fixed,
+    riderArmD.tint, riderArmD.fixed,
+    ...riderHeadDs.flatMap((p) => [p.tint, p.fixed]),
+  ];
 
   const cyclists: Cyclist[] = [];
   for (let i = 0; i < CYCLISTS; i++) {
@@ -227,30 +221,19 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData): Ambi
       z: dir > 0 ? 5.18 : -5.18,
       dir,
       speed: 5.2 + rng() * 2.2,
+      phase: rng() * Math.PI * 2,
       hidden: false,
     });
   }
-  const wheelD = makeInstanced(gl, wheelGeo, CYCLISTS, false);
-  const frameD = makeInstanced(gl, frameGeo, CYCLISTS, true);
-  const upperD = makeInstanced(gl, upperGeo, CYCLISTS, true);
-  const riderLegD = makeInstanced(gl, riderLegGeo, CYCLISTS, true);
-  const riderHeadD = makeInstanced(gl, riderHeadGeo, CYCLISTS, true);
-  const bikeData = [wheelD, frameD, upperD, riderLegD, riderHeadD];
-
-  const wheelMesh = instancedMesh(gfx, wheelD, gfx.litInst, true);
-  setLitMaterial(wheelMesh, gfx.litInst, 0x1f2937);
-  scene.addChild(wheelMesh);
-  for (const d of [frameD, upperD, riderLegD, riderHeadD]) {
-    const mesh: Mesh = instancedMesh(gfx, d, gfx.litInstColor, true);
-    setLitMaterial(mesh, gfx.litInstColor, [1, 1, 1]);
-    scene.addChild(mesh);
-  }
-
+  const cycHead = new Array<number>(CYCLISTS).fill(0);
   cyclists.forEach((_, i) => {
-    frameD.setColor(i, pickHex(FRAMES));
-    upperD.setColor(i, pickHex(JACKETS));
-    riderLegD.setColor(i, pickHex(PANTS));
-    riderHeadD.setColor(i, pickHex(SKINS));
+    const variant = (i + 2) % HAIR_KINDS.length;
+    cycHead[i] = variant;
+    frameD.tint.setColor(i, pickHex(FRAMES));
+    upperD.tint.setColor(i, pickHex(JACKETS));
+    riderLegD.tint.setColor(i, pickHex(PANTS));
+    riderArmD.tint.setColor(i, pickHex(JACKETS));
+    riderHeadDs[variant].tint.setColor(i, pickHex(HAIR_COLORS));
   });
 
   // ---------- per-frame transforms ----------
@@ -272,6 +255,18 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData): Ambi
     local.multiply(root, local);
     d.setMatrix(i, local);
   };
+  const setSwingPart = (layers: PedLayers, i: number, px: number, py: number, pz: number, rx: number) => {
+    setSwing(layers.tint, i, px, py, pz, rx);
+    layers.fixed.setMatrix(i, local);
+  };
+
+  const torsoLocal = new Mat4();
+  const headLocal = new Mat4();
+  const bodyLocal = new Mat4();
+  const setPart = (layers: PedLayers, i: number, m: Mat4) => {
+    layers.tint.setMatrix(i, m);
+    layers.fixed.setMatrix(i, m);
+  };
 
   const updatePeds = (dt: number, camX: number, camZ: number) => {
     for (let i = 0; i < NP; i++) {
@@ -291,17 +286,35 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData): Ambi
       while (d > Math.PI) d -= Math.PI * 2;
       while (d < -Math.PI) d += Math.PI * 2;
       p.yaw += d * (1 - Math.exp(-7 * dt));
-      p.phase += dt * p.speed * 3.9;
+      p.phase += dt * p.speed * 4.1;
       pos.set(pt.x, p.y, pt.z);
       quat.fromAxisAngle(up, p.yaw);
       root.compose(quat, pos, one);
-      torsoD.setMatrix(i, root);
-      headD.setMatrix(i, root);
-      const swing = Math.sin(p.phase) * 0.55;
-      setSwing(legLD, i, -0.11, 0.86, 0, swing);
-      setSwing(legRD, i, 0.11, 0.86, 0, -swing);
-      setSwing(armLD, i, -0.28, 1.4, 0, -swing * 0.7);
-      setSwing(armRD, i, 0.28, 1.4, 0, swing * 0.7);
+      const bob = Math.abs(Math.sin(p.phase)) * 0.018;
+
+      // torso sits from waist (0.76) to collar, bobbing with the stride
+      qLocal.identity();
+      posL.set(0, 0.76 + bob, 0);
+      torsoLocal.compose(qLocal, posL, one);
+      torsoLocal.multiply(root, torsoLocal);
+      setPart(torsoD, i, torsoLocal);
+
+      // head carries the same bob plus a subtle stride sway
+      qLocal.fromAxisAngle(xAxis, Math.sin(p.phase * 2) * 0.012);
+      posL.set(0, bob, 0);
+      headLocal.compose(qLocal, posL, one);
+      headLocal.multiply(root, headLocal);
+      const head = headDs[pedHead[i]];
+      head.tint.setMatrix(i, headLocal);
+      head.fixed.setMatrix(i, headLocal);
+
+      const swing = Math.sin(p.phase) * 0.62;
+      const armSwing = swing * 0.72;
+      qLocal.identity();
+      setSwingPart(legLD, i, -0.105, 0.78, 0, swing);
+      setSwingPart(legRD, i, 0.105, 0.78, 0, -swing);
+      setSwingPart(armLD, i, -0.265, 1.38 + bob, 0, -armSwing);
+      setSwingPart(armRD, i, 0.265, 1.38 + bob, 0, armSwing);
     }
     for (const d of pedData) d.flush();
   };
@@ -321,11 +334,36 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData): Ambi
       }
       c.hidden = false;
       const s = Math.min(1, Math.max(0, (BIKE_END - Math.abs(c.x)) / 14));
+      c.phase += dt * c.speed * 2.2;
       pos.set(c.x, 0.03, c.z);
       quat.fromAxisAngle(up, c.dir > 0 ? Math.PI / 2 : -Math.PI / 2);
       scl.set(s, s, s);
       root.compose(quat, pos, scl);
-      for (const d of bikeData) d.setMatrix(i, root);
+      // whole-rider sway (bike + body) around the contact patch
+      const lean = Math.sin(c.phase) * 0.012;
+      qLocal.fromAxisAngle(new Vec3(0, 0, 1), lean);
+      posL.set(0, 0, 0);
+      bodyLocal.compose(qLocal, posL, one);
+      bodyLocal.multiply(root, bodyLocal);
+      wheelD.setMatrix(i, bodyLocal);
+      setPart(frameD, i, bodyLocal);
+      setPart(riderLegD, i, bodyLocal);
+      setPart(riderArmD, i, bodyLocal);
+      // torso + head share a tiny pedal bob
+      const cycBob = Math.sin(c.phase * 2) * 0.012;
+      torsoLocal.copy(bodyLocal);
+      qLocal.identity();
+      posL.set(0, cycBob, 0);
+      const off = local.compose(qLocal, posL, one);
+      torsoLocal.multiply(bodyLocal, off);
+      setPart(upperD, i, torsoLocal);
+      qLocal.fromAxisAngle(xAxis, -0.04 + Math.sin(c.phase) * 0.015);
+      posL.set(0, -0.06 + cycBob, 0.03);
+      headLocal.compose(qLocal, posL, one);
+      headLocal.multiply(bodyLocal, headLocal);
+      const head = riderHeadDs[cycHead[i]];
+      head.tint.setMatrix(i, headLocal);
+      head.fixed.setMatrix(i, headLocal);
     }
     for (const d of bikeData) d.flush();
   };
