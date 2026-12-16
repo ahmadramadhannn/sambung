@@ -5,7 +5,7 @@
   "type": "module",
   "description": "Sambung — Dua Kota, Satu Jaringan. Simulasi transportasi publik dua kota dalam satu provinsi.",
   "scripts": {
-    "dev": "vite",
+    "dev": "vite --port 5176",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview"
   },
