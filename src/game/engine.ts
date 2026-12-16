@@ -16,6 +16,7 @@ import {
 } from './layout';
 import { LINES, VehicleSim, isBoardable, type StopInfo } from './transit';
 import { buildCity, type CityVisuals } from './cityView';
+import { buildAmbient, type Ambient } from './ambient';
 import { buildCharacter, buildVehicle, RIDE_FLOOR_Y, type CharacterModel } from './models';
 import { useGame, type PromptState, type RideState } from './store';
 import type { MapSource } from './minimap';
@@ -89,6 +90,7 @@ export class GameEngine {
   private readonly world: WorldData;
   private readonly collision: ReturnType<typeof createCollision>;
   private readonly visuals: CityVisuals;
+  private readonly ambient: Ambient;
   private readonly vehicles: { sim: VehicleSim; group: THREE.Group }[] = [];
   private readonly charModel: CharacterModel;
   private readonly stopViews: StopView[] = [];
@@ -151,6 +153,7 @@ export class GameEngine {
     this.world = generateWorld(avoid);
     this.collision = createCollision(this.world.colliders);
     this.visuals = buildCity(this.scene, this.world, LINES);
+    this.ambient = buildAmbient(this.scene, this.world);
 
     for (const line of LINES) {
       for (let i = 0; i < line.vehicleCount; i++) {
@@ -207,7 +210,15 @@ export class GameEngine {
   }
 
   startGame() {
-    useGame.getState().start();
+    const st = useGame.getState();
+    st.start();
+    const hasProgress = Object.values(st.tasks).some(Boolean);
+    st.pushToast(
+      hasProgress
+        ? 'Selamat datang kembali! Progres tugasmu tersimpan.'
+        : 'Selamat datang di Sambung! Ikuti cincin bercahaya untuk mulai naik transit.',
+      'info',
+    );
     this.requestLock();
   }
 
@@ -467,6 +478,8 @@ export class GameEngine {
       v.group.position.set(p.x, 0, p.z);
       v.group.rotation.y = p.yaw;
     }
+
+    this.ambient.update(dt);
 
     if (playing && !uiBlocked) {
       this.updatePlayer(dt);

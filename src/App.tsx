@@ -332,6 +332,7 @@ function MapOverlay({ engine, onClose }: { engine: GameEngine; onClose: () => vo
 }
 
 function HelpOverlay({ onClose }: { onClose: () => void }) {
+  const resetProgress = useGame((s) => s.resetProgress);
   return (
     <div className="overlay-backdrop" onClick={onClose}>
       <div className="overlay-card help-card" onClick={(e) => e.stopPropagation()}>
@@ -450,6 +451,12 @@ function HelpOverlay({ onClose }: { onClose: () => void }) {
               ))}
             </ul>
           </section>
+        </div>
+        <div className="help-footer">
+          <span>Progres tugas tersimpan otomatis di peramban ini.</span>
+          <button className="help-reset" onClick={() => resetProgress()}>
+            Reset progres
+          </button>
         </div>
       </div>
     </div>

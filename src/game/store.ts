@@ -68,11 +68,47 @@ interface GameState {
   setLocked: (v: boolean) => void;
   togglePerspective: () => void;
   completeTask: (id: string) => void;
+  resetProgress: () => void;
   pushToast: (text: string, kind?: ToastKind) => void;
   dismissToast: (id: number) => void;
 }
 
+const PROGRESS_KEY = 'sambung-progress-v1';
+
+function emptyTasks(): Record<string, boolean> {
+  return Object.fromEntries(TASKS.map((t) => [t.id, false]));
+}
+
+function loadProgress(): { tasks: Record<string, boolean>; points: number } {
+  const tasks = emptyTasks();
+  try {
+    const raw = localStorage.getItem(PROGRESS_KEY);
+    if (!raw) return { tasks, points: 0 };
+    const data = JSON.parse(raw) as { tasks?: Record<string, unknown> } | null;
+    if (!data || typeof data !== 'object' || !data.tasks) return { tasks, points: 0 };
+    let points = 0;
+    for (const t of TASKS) {
+      if (data.tasks[t.id]) {
+        tasks[t.id] = true;
+        points += t.points;
+      }
+    }
+    return { tasks, points };
+  } catch {
+    return { tasks, points: 0 };
+  }
+}
+
+function saveProgress(tasks: Record<string, boolean>, points: number) {
+  try {
+    localStorage.setItem(PROGRESS_KEY, JSON.stringify({ tasks, points }));
+  } catch {
+    /* storage unavailable */
+  }
+}
+
 let toastSeq = 1;
+const initial = loadProgress();
 
 export const useGame = create<GameState>((set, get) => ({
   phase: 'title',
@@ -84,8 +120,8 @@ export const useGame = create<GameState>((set, get) => ({
   riding: null,
   onBike: false,
   toasts: [],
-  tasks: Object.fromEntries(TASKS.map((t) => [t.id, false])),
-  points: 0,
+  tasks: initial.tasks,
+  points: initial.points,
   showMap: false,
   showHelp: false,
   locked: false,
@@ -103,6 +139,7 @@ export const useGame = create<GameState>((set, get) => ({
     const def = TASKS.find((t) => t.id === id);
     if (!def) return;
     set({ tasks: { ...st.tasks, [id]: true }, points: st.points + def.points });
+    saveProgress(get().tasks, get().points);
     get().pushToast(`Tugas selesai: ${def.title} (+${def.points} poin)`, 'success');
     const allDone = TASKS.every((t) => t.id === id || get().tasks[t.id]);
     if (allDone) {
@@ -110,6 +147,16 @@ export const useGame = create<GameState>((set, get) => ({
         get().pushToast('Semua tugas selesai — kamu Juara Mobilitas Sambung!', 'success');
       }, 700);
     }
+  },
+
+  resetProgress: () => {
+    try {
+      localStorage.removeItem(PROGRESS_KEY);
+    } catch {
+      /* storage unavailable */
+    }
+    set({ tasks: emptyTasks(), points: 0 });
+    get().pushToast('Progres tugas direset — mulai lagi dari nol.', 'info');
   },
 
   pushToast: (text, kind = 'info') => {

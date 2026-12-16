@@ -901,6 +901,34 @@ kbd {
   white-space: nowrap;
 }
 
+.help-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 20px;
+  padding-top: 14px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  font-size: 12px;
+  color: #94a3b8;
+}
+
+.help-reset {
+  flex: none;
+  padding: 7px 12px;
+  border-radius: 9px;
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  background: rgba(127, 29, 29, 0.35);
+  color: #fecaca;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.help-reset:hover {
+  background: rgba(127, 29, 29, 0.6);
+}
+
 /* ---------- animations ---------- */
 
 @keyframes fadeIn {
