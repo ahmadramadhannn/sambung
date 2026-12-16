@@ -1,4 +1,3 @@
-import { Application, Container, Graphics, Rectangle, Text } from 'pixi.js';
 import { WORLD, type WorldData, type BlockKind } from './layout';
 import { LINES } from './transit';
 
@@ -22,63 +21,55 @@ const BLOCK_COLORS: Record<BlockKind, number> = {
   tower: 0x4b6480,
 };
 
+function css(hex: number, alpha = 1): string {
+  const r = (hex >> 16) & 255;
+  const g = (hex >> 8) & 255;
+  const b = hex & 255;
+  return alpha >= 1 ? `rgb(${r},${g},${b})` : `rgba(${r},${g},${b},${alpha})`;
+}
+
+/**
+ * Canvas2D minimap. The static layer (background, blocks, lines, stops, labels) is
+ * pre-rendered once to an offscreen canvas; each frame only the route, vehicles and
+ * player arrow are redrawn on top. Replaces the previous PixiJS/WebGL version, which
+ * cost a whole extra GL context (two when the big map was open) plus the pixi bundle.
+ */
 export class Minimap {
-  private readonly app: Application;
-  private readonly vehiclesG: Graphics;
-  private readonly routeG: Graphics;
-  private readonly playerG: Graphics;
-  private readonly getSource: () => MapSource;
-  private readonly stopHits: { id: string; name: string; x: number; y: number }[] = [];
-  private readonly pad = 6;
+  private readonly canvas: HTMLCanvasElement;
+  private readonly ctx: CanvasRenderingContext2D;
+  private readonly base: HTMLCanvasElement;
+  private readonly size: number;
+  private readonly detailed: boolean;
   private readonly scale: number;
   private readonly vehR: number;
+  private readonly pad = 6;
+  private readonly getSource: () => MapSource;
+  private readonly stopHits: { id: string; x: number; y: number }[] = [];
+  private readonly blocks: WorldData['blocks'];
+  private readonly landmarks: WorldData['landmarks'];
+  private readonly onClick: (e: MouseEvent) => void;
   private raf = 0;
   private destroyed = false;
 
   private constructor(
-    app: Application,
+    canvas: HTMLCanvasElement,
+    base: HTMLCanvasElement,
     size: number,
     detailed: boolean,
     world: WorldData,
     getSource: () => MapSource,
     onStopPick?: (stopId: string) => void,
   ) {
-    this.app = app;
+    this.canvas = canvas;
+    this.base = base;
+    this.size = size;
+    this.detailed = detailed;
     this.getSource = getSource;
+    this.ctx = canvas.getContext('2d')!;
+    this.blocks = world.blocks;
+    this.landmarks = world.landmarks;
     this.scale = (size - this.pad * 2) / (WORLD.half * 2);
     this.vehR = detailed ? 4.5 : 3;
-
-    const base = new Container();
-    app.stage.addChild(base);
-
-    const bg = new Graphics();
-    bg.roundRect(0, 0, size, size, 14).fill({ color: 0x0b1220, alpha: 0.88 });
-    bg.roundRect(1, 1, size - 2, size - 2, 13).stroke({ width: 1.5, color: 0x334155, alpha: 0.9 });
-    base.addChild(bg);
-
-    const blocks = new Graphics();
-    for (const b of world.blocks) {
-      const [x0, y0] = this.toMap(b.x0, b.z0);
-      const [x1, y1] = this.toMap(b.x1, b.z1);
-      blocks.rect(x0, y0, x1 - x0, y1 - y0).fill({ color: BLOCK_COLORS[b.kind], alpha: 0.95 });
-    }
-    base.addChild(blocks);
-
-    const lines = new Graphics();
-    for (const line of LINES) {
-      const pts = line.pts.flatMap(([px, pz]) => this.toMap(px, pz));
-      lines.poly(pts, true).stroke({ width: detailed ? 3 : 2.2, color: line.colorHex, alpha: 0.95, join: 'round' });
-    }
-    base.addChild(lines);
-
-    const stops = new Graphics();
-    for (const line of LINES) {
-      for (const st of line.stops) {
-        const [sx, sy] = this.toMap(st.x, st.z);
-        stops.circle(sx, sy, detailed ? 3 : 1.9).fill({ color: line.colorHex }).stroke({ width: 1, color: 0xffffff, alpha: 0.9 });
-      }
-    }
-    base.addChild(stops);
 
     if (detailed) {
       const seen = new Set<string>();
@@ -87,67 +78,30 @@ export class Minimap {
           if (seen.has(st.name)) continue;
           seen.add(st.name);
           const [sx, sy] = this.toMap(st.x, st.z);
-          this.stopHits.push({ id: st.id, name: st.name, x: sx, y: sy });
-          const t = new Text({
-            text: st.name,
-            style: {
-              fontFamily: 'Inter, system-ui, sans-serif',
-              fontSize: 10,
-              fontWeight: '600',
-              fill: 0xf8fafc,
-              stroke: { color: 0x0b1220, width: 3 },
-            },
-          });
-          t.anchor.set(0.5, 1);
-          t.position.set(sx, sy - 6);
-          base.addChild(t);
+          this.stopHits.push({ id: st.id, x: sx, y: sy });
         }
-      }
-      for (const lm of world.landmarks) {
-        const [lx, ly] = this.toMap(lm.x, lm.z);
-        const t = new Text({
-          text: lm.name,
-          style: {
-            fontFamily: 'Inter, system-ui, sans-serif',
-            fontSize: 12,
-            fontWeight: '800',
-            fill: lm.kind === 'tower' ? 0x7dd3fc : 0xfde68a,
-            stroke: { color: 0x0b1220, width: 3.5 },
-          },
-        });
-        t.anchor.set(0.5);
-        t.position.set(lx, ly);
-        base.addChild(t);
       }
     }
 
-    this.routeG = new Graphics();
-    app.stage.addChild(this.routeG);
-
-    this.vehiclesG = new Graphics();
-    app.stage.addChild(this.vehiclesG);
-
-    this.playerG = new Graphics();
-    this.playerG.poly([0, -8, 5.5, 6, 0, 3, -5.5, 6]);
-    this.playerG.fill({ color: 0x38bdf8 }).stroke({ width: 1.5, color: 0xffffff });
-    app.stage.addChild(this.playerG);
-
-    if (detailed && onStopPick) {
-      app.stage.eventMode = 'static';
-      app.stage.hitArea = new Rectangle(0, 0, size, size);
-      app.stage.cursor = 'crosshair';
-      app.stage.on('pointertap', (event) => {
-        let nearest: { id: string; name: string; x: number; y: number } | null = null;
-        let distance = 16;
-        for (const stop of this.stopHits) {
-          const d = Math.hypot(event.global.x - stop.x, event.global.y - stop.y);
-          if (d < distance) {
-            distance = d;
-            nearest = stop;
-          }
+    this.onClick = (e) => {
+      if (!onStopPick) return;
+      const rect = this.canvas.getBoundingClientRect();
+      const x = ((e.clientX - rect.left) / rect.width) * this.size;
+      const y = ((e.clientY - rect.top) / rect.height) * this.size;
+      let nearest: { id: string; x: number; y: number } | null = null;
+      let distance = 16;
+      for (const stop of this.stopHits) {
+        const d = Math.hypot(x - stop.x, y - stop.y);
+        if (d < distance) {
+          distance = d;
+          nearest = stop;
         }
-        if (nearest) onStopPick(nearest.id);
-      });
+      }
+      if (nearest) onStopPick(nearest.id);
+    };
+    if (detailed && onStopPick) {
+      this.canvas.addEventListener('click', this.onClick);
+      this.canvas.style.cursor = 'crosshair';
     }
 
     const tick = () => {
@@ -166,49 +120,165 @@ export class Minimap {
     getSource: () => MapSource,
     onStopPick?: (stopId: string) => void,
   ): Promise<Minimap> {
-    const app = new Application();
-    await app.init({
-      width: size,
-      height: size,
-      antialias: true,
-      backgroundAlpha: 0,
-      resolution: Math.min(window.devicePixelRatio || 1, 2),
-      autoDensity: true,
-    });
-    mount.appendChild(app.canvas as HTMLCanvasElement);
-    return new Minimap(app, size, detailed, world, getSource, onStopPick);
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(size * dpr);
+    canvas.height = Math.round(size * dpr);
+    canvas.style.width = `${size}px`;
+    canvas.style.height = `${size}px`;
+
+    const base = document.createElement('canvas');
+    base.width = canvas.width;
+    base.height = canvas.height;
+    const bctx = base.getContext('2d')!;
+    bctx.scale(dpr, dpr);
+    const mm = new Minimap(canvas, base, size, detailed, world, getSource, onStopPick);
+    mm.paintBase(bctx, size);
+    mount.appendChild(canvas);
+    return mm;
   }
 
   private toMap(x: number, z: number): [number, number] {
     return [this.pad + (x + WORLD.half) * this.scale, this.pad + (z + WORLD.half) * this.scale];
   }
 
+  private paintBase(ctx: CanvasRenderingContext2D, size: number) {
+    const detailed = this.detailed;
+    ctx.beginPath();
+    ctx.roundRect(0, 0, size, size, 14);
+    ctx.fillStyle = css(0x0b1220, 0.88);
+    ctx.fill();
+    ctx.strokeStyle = css(0x334155, 0.9);
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    for (const b of this.blocks) {
+      const [x0, y0] = this.toMap(b.x0, b.z0);
+      const [x1, y1] = this.toMap(b.x1, b.z1);
+      ctx.fillStyle = css(BLOCK_COLORS[b.kind], 0.95);
+      ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+    }
+
+    ctx.lineJoin = 'round';
+    for (const line of LINES) {
+      ctx.beginPath();
+      line.pts.forEach(([px, pz], i) => {
+        const [mx, my] = this.toMap(px, pz);
+        if (i === 0) ctx.moveTo(mx, my);
+        else ctx.lineTo(mx, my);
+      });
+      ctx.closePath();
+      ctx.strokeStyle = css(line.colorHex, 0.95);
+      ctx.lineWidth = detailed ? 3 : 2.2;
+      ctx.stroke();
+    }
+
+    for (const line of LINES) {
+      for (const st of line.stops) {
+        const [sx, sy] = this.toMap(st.x, st.z);
+        ctx.beginPath();
+        ctx.arc(sx, sy, detailed ? 3 : 1.9, 0, Math.PI * 2);
+        ctx.fillStyle = css(line.colorHex);
+        ctx.fill();
+        ctx.strokeStyle = css(0xffffff, 0.9);
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+    }
+
+    if (detailed) {
+      const seen = new Set<string>();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.font = '600 10px Inter, system-ui, sans-serif';
+      for (const line of LINES) {
+        for (const st of line.stops) {
+          if (seen.has(st.name)) continue;
+          seen.add(st.name);
+          const [sx, sy] = this.toMap(st.x, st.z);
+          ctx.strokeStyle = css(0x0b1220);
+          ctx.lineWidth = 3;
+          ctx.strokeText(st.name, sx, sy - 6);
+          ctx.fillStyle = css(0xf8fafc);
+          ctx.fillText(st.name, sx, sy - 6);
+        }
+      }
+      ctx.textBaseline = 'middle';
+      ctx.font = '800 12px Inter, system-ui, sans-serif';
+      for (const lm of this.landmarks) {
+        const [lx, ly] = this.toMap(lm.x, lm.z);
+        ctx.strokeStyle = css(0x0b1220);
+        ctx.lineWidth = 3.5;
+        ctx.strokeText(lm.name, lx, ly);
+        ctx.fillStyle = css(lm.kind === 'tower' ? 0x7dd3fc : 0xfde68a);
+        ctx.fillText(lm.name, lx, ly);
+      }
+    }
+  }
+
   private drawDynamic() {
+    const ctx = this.ctx;
     const src = this.getSource();
-    const rg = this.routeG;
-    rg.clear();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+    ctx.drawImage(this.base, 0, 0);
+    const dpr = this.canvas.width / this.size;
+    ctx.scale(dpr, dpr);
+
+    ctx.lineCap = 'round';
     for (let i = 0; i + 1 < src.route.length; i += 2) {
       const a = src.route[i];
       const b = src.route[i + 1];
       const [ax, ay] = this.toMap(a.x, a.z);
       const [bx, by] = this.toMap(b.x, b.z);
-      rg.moveTo(ax, ay).lineTo(bx, by).stroke({ width: 7, color: 0xffffff, alpha: 0.22, cap: 'round' });
-      rg.moveTo(ax, ay).lineTo(bx, by).stroke({ width: 3, color: a.color, alpha: 1, cap: 'round' });
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.strokeStyle = css(0xffffff, 0.22);
+      ctx.lineWidth = 7;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.strokeStyle = css(a.color);
+      ctx.lineWidth = 3;
+      ctx.stroke();
     }
-    const vg = this.vehiclesG;
-    vg.clear();
+
     for (const v of src.vehicles) {
       const [mx, my] = this.toMap(v.x, v.z);
-      vg.circle(mx, my, this.vehR).fill({ color: v.color, alpha: 1 }).stroke({ width: 1, color: 0xffffff, alpha: 0.9 });
+      ctx.beginPath();
+      ctx.arc(mx, my, this.vehR, 0, Math.PI * 2);
+      ctx.fillStyle = css(v.color);
+      ctx.fill();
+      ctx.strokeStyle = css(0xffffff, 0.9);
+      ctx.lineWidth = 1;
+      ctx.stroke();
     }
+
     const [px, py] = this.toMap(src.x, src.z);
-    this.playerG.position.set(px, py);
-    this.playerG.rotation = Math.PI - src.yaw;
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(Math.PI - src.yaw);
+    ctx.beginPath();
+    ctx.moveTo(0, -8);
+    ctx.lineTo(5.5, 6);
+    ctx.lineTo(0, 3);
+    ctx.lineTo(-5.5, 6);
+    ctx.closePath();
+    ctx.fillStyle = css(0x38bdf8);
+    ctx.fill();
+    ctx.strokeStyle = css(0xffffff);
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.restore();
   }
 
   destroy() {
     this.destroyed = true;
     cancelAnimationFrame(this.raf);
-    this.app.destroy(true, { children: true });
+    this.canvas.removeEventListener('click', this.onClick);
+    this.canvas.remove();
   }
 }
+
