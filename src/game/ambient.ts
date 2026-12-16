@@ -1,5 +1,7 @@
 import { Mat4, Quat, Transform, Vec3, type Mesh } from 'ogl';
-import { WORLD, type WorldData } from './layout';
+import { WORLD, getGroundY, type WorldData } from './layout';
+import { LINES, type VehicleSim } from './transit';
+import { stopPeopleSpots } from './models';
 import { instancedMesh, makeInstanced, setLitMaterial, type Gfx, type InstancedData, type RawGeo } from './render';
 import { buildCyclistGeometry, buildPedArm, buildPedHead, buildPedLeg, buildPedTorso } from './npc';
 
@@ -82,7 +84,40 @@ interface Cyclist {
   hidden: boolean;
 }
 
-export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData): Ambient {
+type CommuterState = 'wait' | 'board' | 'arrive' | 'alight' | 'inside' | 'gone';
+
+interface Commuter {
+  stopId: string;
+  kind: 'waiter' | 'alighter';
+  state: CommuterState;
+  y: number;
+  homeX: number;
+  homeZ: number;
+  homeYaw: number;
+  exitX: number;
+  exitZ: number;
+  x: number;
+  z: number;
+  yaw: number;
+  tx: number;
+  tz: number;
+  speed: number;
+  phase: number;
+  timer: number;
+  zeroed: boolean;
+}
+
+interface StopCrowd {
+  waiters: number[];
+  alighter: number;
+  prevAt: boolean;
+  doorX: number;
+  doorZ: number;
+  exitX: number;
+  exitZ: number;
+}
+
+export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims: VehicleSim[] = []): Ambient {
   const gl = gfx.gl;
   const rng = mulberry32(20261216);
   const pickHex = (palette: number[]) => palette[Math.floor(rng() * palette.length) % palette.length];
@@ -136,6 +171,71 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData): Ambi
   }
   const NP = peds.length;
 
+  // ---------- commuters waiting on platforms and stepping on / off vehicles ----------
+  const commuters: Commuter[] = [];
+  const crowds = new Map<string, StopCrowd>();
+  for (const line of LINES) {
+    for (const stop of line.stops) {
+      const spots = stopPeopleSpots(stop);
+      const y = getGroundY(world, stop.x, stop.z) + 0.12;
+      const waiters: number[] = [];
+      for (const spot of spots.wait) {
+        commuters.push({
+          stopId: stop.id,
+          kind: 'waiter',
+          state: 'wait',
+          y,
+          homeX: spot.x,
+          homeZ: spot.z,
+          homeYaw: spot.yaw,
+          exitX: spots.exit.x,
+          exitZ: spots.exit.z,
+          x: spot.x,
+          z: spot.z,
+          yaw: spot.yaw,
+          tx: spot.x,
+          tz: spot.z,
+          speed: 1.85 + rng() * 0.4,
+          phase: rng() * Math.PI * 2,
+          timer: 0,
+          zeroed: false,
+        });
+        waiters.push(commuters.length - 1);
+      }
+      commuters.push({
+        stopId: stop.id,
+        kind: 'alighter',
+        state: 'gone',
+        y,
+        homeX: spots.exit.x,
+        homeZ: spots.exit.z,
+        homeYaw: spots.wait[0].yaw,
+        exitX: spots.exit.x,
+        exitZ: spots.exit.z,
+        x: spots.exit.x,
+        z: spots.exit.z,
+        yaw: 0,
+        tx: spots.exit.x,
+        tz: spots.exit.z,
+        speed: 1.7 + rng() * 0.3,
+        phase: rng() * Math.PI * 2,
+        timer: 0,
+        zeroed: true,
+      });
+      crowds.set(stop.id, {
+        waiters,
+        alighter: commuters.length - 1,
+        prevAt: false,
+        doorX: spots.door.x,
+        doorZ: spots.door.z,
+        exitX: spots.exit.x,
+        exitZ: spots.exit.z,
+      });
+    }
+  }
+  const NC = commuters.length;
+  const TOTAL = NP + NC;
+
   // Pedestrians: every body region is one merged geometry per part. Tinted vertices take the
   // per-person instance colour (jacket / trousers / sleeve / hair) while baked vertices keep
   // their own colours (skin, face, shoes, trim, hats) via aTint.a = 1. Six head variants vary
@@ -153,23 +253,23 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData): Ambi
     return d;
   };
 
-  const torsoD = addLayer(torsoPart, NP);
-  const legLD = addLayer(legPart, NP);
-  const legRD = addLayer(legPart, NP);
-  const armLD = addLayer(armPart, NP);
-  const armRD = addLayer(armPart, NP);
-  const pedHead = new Array<number>(NP).fill(0);
-  const pedHeadSlot = new Array<number>(NP).fill(0);
+  const torsoD = addLayer(torsoPart, TOTAL);
+  const legLD = addLayer(legPart, TOTAL);
+  const legRD = addLayer(legPart, TOTAL);
+  const armLD = addLayer(armPart, TOTAL);
+  const armRD = addLayer(armPart, TOTAL);
+  const pedHead = new Array<number>(TOTAL).fill(0);
+  const pedHeadSlot = new Array<number>(TOTAL).fill(0);
   const pedHeadCounts = HAIR_KINDS.map(() => 0);
-  peds.forEach((_, i) => {
+  for (let i = 0; i < TOTAL; i++) {
     const variant = i % HAIR_KINDS.length;
     pedHead[i] = variant;
     pedHeadSlot[i] = pedHeadCounts[variant]++;
-  });
+  }
   const headDs = headParts.map((p, v) => addLayer(p, pedHeadCounts[v]));
   const pedBodyData: InstancedData[] = [torsoD, legLD, legRD, armLD, armRD];
 
-  peds.forEach((_, i) => {
+  for (let i = 0; i < TOTAL; i++) {
     const jacket = pickHex(JACKETS);
     const pants = pickHex(PANTS);
     const variant = pedHead[i];
@@ -180,7 +280,7 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData): Ambi
     legLD.setColor(i, pants);
     legRD.setColor(i, pants);
     headDs[variant].setColor(pedHeadSlot[i], hair);
-  });
+  }
 
   // ---------- cyclists on the boulevard bike lanes ----------
   const cycGeo = buildCyclistGeometry();
@@ -228,6 +328,7 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData): Ambi
   const pos = new Vec3();
   const quat = new Quat();
   const qLocal = new Quat();
+  const qTilt = new Quat();
   const scl = new Vec3();
   const posL = new Vec3();
   const up = new Vec3(0, 1, 0);
@@ -346,13 +447,159 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData): Ambi
     for (const d of riderHeadDs) d.flush();
   };
 
+  const arrivedStops = new Set<string>();
+  let clock = 0;
+
+  const updateCommuters = (dt: number, camX: number, camZ: number) => {
+    // rising edge: a vehicle just pulled in at this stop
+    for (const sim of sims) {
+      if (sim.atStop) arrivedStops.add(sim.atStop.id);
+    }
+    for (const [stopId, grp] of crowds) {
+      const at = arrivedStops.has(stopId);
+      if (at && !grp.prevAt) {
+        const waiting = grp.waiters.filter((w) => commuters[w].state === 'wait');
+        const want = grp.waiters.length >= 3 ? 2 : rng() < 0.55 ? 2 : 1;
+        const take = Math.min(waiting.length, want);
+        for (let k = 0; k < take; k++) {
+          const pick = waiting.splice(Math.floor(rng() * waiting.length), 1)[0];
+          const c = commuters[pick];
+          c.state = 'board';
+          c.tx = grp.doorX;
+          c.tz = grp.doorZ;
+        }
+        const a = commuters[grp.alighter];
+        if (a.state === 'gone') {
+          a.state = 'alight';
+          a.x = grp.doorX;
+          a.z = grp.doorZ;
+          a.tx = grp.exitX;
+          a.tz = grp.exitZ;
+          a.yaw = Math.atan2(grp.exitX - grp.doorX, grp.exitZ - grp.doorZ);
+        }
+      }
+      grp.prevAt = at;
+    }
+    arrivedStops.clear();
+
+    for (let j = 0; j < NC; j++) {
+      const c = commuters[j];
+      const idx = NP + j;
+      let visible = true;
+      if (c.state === 'board' || c.state === 'arrive' || c.state === 'alight') {
+        const dx = c.tx - c.x;
+        const dz = c.tz - c.z;
+        const dist = Math.hypot(dx, dz);
+        const step = c.speed * dt;
+        if (dist <= step + 1e-4) {
+          c.x = c.tx;
+          c.z = c.tz;
+          if (c.state === 'board') {
+            c.state = 'inside';
+            c.timer = 13 + rng() * 19;
+            visible = false;
+          } else if (c.state === 'arrive') {
+            c.state = 'wait';
+            c.yaw = c.homeYaw;
+          } else {
+            c.state = 'gone';
+            visible = false;
+          }
+        } else {
+          c.x += (dx / dist) * step;
+          c.z += (dz / dist) * step;
+          const ty = Math.atan2(dx, dz);
+          let d = ty - c.yaw;
+          while (d > Math.PI) d -= Math.PI * 2;
+          while (d < -Math.PI) d += Math.PI * 2;
+          c.yaw += d * (1 - Math.exp(-8 * dt));
+          c.phase += dt * c.speed * 4.1;
+        }
+      } else if (c.state === 'inside') {
+        c.timer -= dt;
+        if (c.timer <= 0) {
+          c.state = 'arrive';
+          c.x = c.exitX;
+          c.z = c.exitZ;
+          c.tx = c.homeX;
+          c.tz = c.homeZ;
+          c.yaw = Math.atan2(c.homeX - c.exitX, c.homeZ - c.exitZ);
+        } else {
+          visible = false;
+        }
+      } else if (c.state === 'gone') {
+        visible = false;
+      }
+
+      const variant = pedHead[idx];
+      const slot = pedHeadSlot[idx];
+      c.y = getGroundY(world, c.x, c.z) + 0.12;
+      const inRange = visible && Math.abs(c.x - camX) <= RANGE && Math.abs(c.z - camZ) <= RANGE;
+      if (!inRange) {
+        if (!c.zeroed) {
+          c.zeroed = true;
+          for (const d of pedBodyData) d.setMatrix(idx, zero);
+          headDs[variant].setMatrix(slot, zero);
+        }
+        continue;
+      }
+      c.zeroed = false;
+
+      const walking = c.state === 'board' || c.state === 'arrive' || c.state === 'alight';
+      let swing = 0;
+      let armSwing = 0;
+      let bob = 0;
+      let headYaw = 0;
+      let headTilt = 0;
+      if (walking) {
+        swing = Math.sin(c.phase) * 0.62;
+        armSwing = swing * 0.72;
+        bob = Math.abs(Math.sin(c.phase)) * 0.018;
+      } else {
+        const t = clock + c.phase;
+        bob = Math.sin(t * 1.4) * 0.005;
+        armSwing = Math.sin(t * 0.8) * 0.05;
+        headYaw = Math.sin(t * 0.55) * 0.36;
+        headTilt = Math.sin(t * 0.9) * 0.03;
+      }
+
+      pos.set(c.x, c.y, c.z);
+      quat.fromAxisAngle(up, c.yaw);
+      root.compose(quat, pos, one);
+
+      qLocal.identity();
+      posL.set(0, 0.76 + bob, 0);
+      torsoLocal.compose(qLocal, posL, one);
+      torsoLocal.multiply(root, torsoLocal);
+      torsoD.setMatrix(idx, torsoLocal);
+
+      qLocal.fromAxisAngle(up, headYaw);
+      qTilt.fromAxisAngle(xAxis, headTilt);
+      qLocal.multiply(qLocal, qTilt);
+      posL.set(0, bob, 0);
+      headLocal.compose(qLocal, posL, one);
+      headLocal.multiply(root, headLocal);
+      headDs[variant].setMatrix(slot, headLocal);
+
+      setSwing(legLD, idx, -0.105, 0.78, 0, swing);
+      setSwing(legRD, idx, 0.105, 0.78, 0, -swing);
+      setSwing(armLD, idx, -0.265, 1.38 + bob, 0, -armSwing);
+      setSwing(armRD, idx, 0.265, 1.38 + bob, 0, armSwing);
+    }
+    for (const d of pedBodyData) d.flush();
+    for (const d of headDs) d.flush();
+  };
+
   updatePeds(0, 0, 0);
+  updateCommuters(0, 0, 0);
   updateCyclists(0, 0, 0);
 
   return {
     update(dt, camX, camZ) {
       if (dt <= 0) return;
+      clock += dt;
       updatePeds(dt, camX, camZ);
+      updateCommuters(dt, camX, camZ);
       updateCyclists(dt, camX, camZ);
     },
   };

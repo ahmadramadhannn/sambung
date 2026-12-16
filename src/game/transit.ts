@@ -220,18 +220,19 @@ function buildMrt(): LineDef {
   ];
   const LF = 720;
   const specs: StopSpec[] = [
-    { name: 'Stasiun Utara', x: 4.6, z: -360, dir: 0, toward: 'Stasiun Utara', sFixed: 0, canopy: true },
+    { name: 'Stasiun Utara', x: 3.2, z: -360, dir: 0, toward: 'Stasiun Utara', sFixed: 0, canopy: true },
   ];
-  const mid: { name: string; z: number }[] = [
+  // the Persatuan platforms step off the LRT crossing: southbound stops before it, northbound after it
+  const mid: { name: string; z: number; zPos?: number; zNeg?: number }[] = [
     { name: 'Alun-Alun Utara', z: -120 },
-    { name: 'Persatuan', z: 0 },
+    { name: 'Persatuan', z: 0, zPos: -16, zNeg: 16 },
     { name: 'Stasiun Selatan', z: 120 },
   ];
   for (const st of mid) {
-    specs.push({ name: st.name, x: 4.6, z: st.z, dir: 1, toward: 'Selatan Permai', sRange: [0, LF], canopy: true });
-    specs.push({ name: st.name, x: -4.6, z: st.z, dir: -1, toward: 'Stasiun Utara', sRange: [LF, LF * 2], canopy: true });
+    specs.push({ name: st.name, x: 3.2, z: st.zPos ?? st.z, dir: 1, toward: 'Selatan Permai', sRange: [0, LF], canopy: true });
+    specs.push({ name: st.name, x: -3.2, z: st.zNeg ?? st.z, dir: -1, toward: 'Stasiun Utara', sRange: [LF, LF * 2], canopy: true });
   }
-  specs.push({ name: 'Selatan Permai', x: 4.6, z: 360, dir: 0, toward: 'Selatan Permai', sFixed: LF, canopy: true });
+  specs.push({ name: 'Selatan Permai', x: 3.2, z: 360, dir: 0, toward: 'Selatan Permai', sFixed: LF, canopy: true });
   return buildLine({
     id: 'mrt',
     code: 'M1',
@@ -259,17 +260,18 @@ function buildLrt(): LineDef {
     [360, 0],
   ];
   const LF = 720;
-  const stations: { name: string; x: number }[] = [
+  // at Persatuan the two platforms slide to either side of the MRT corridor
+  const stations: { name: string; x: number; xPos?: number; xNeg?: number }[] = [
     { name: 'Harapan Barat', x: -300 },
     { name: 'Kampus Utara', x: -180 },
-    { name: 'Persatuan', x: 0 },
+    { name: 'Persatuan', x: 0, xPos: -16, xNeg: 16 },
     { name: 'Pusat Kota', x: 180 },
     { name: 'Harapan Timur', x: 300 },
   ];
   const specs: StopSpec[] = [];
   for (const st of stations) {
-    specs.push({ name: st.name, x: st.x, z: -3.2, dir: 1, toward: 'Harapan Timur', sRange: [0, LF], canopy: true });
-    specs.push({ name: st.name, x: st.x, z: 3.2, dir: -1, toward: 'Harapan Barat', sRange: [LF, LF * 2], canopy: true });
+    specs.push({ name: st.name, x: st.xPos ?? st.x, z: -3.2, dir: 1, toward: 'Harapan Timur', sRange: [0, LF], canopy: true });
+    specs.push({ name: st.name, x: st.xNeg ?? st.x, z: 3.2, dir: -1, toward: 'Harapan Barat', sRange: [LF, LF * 2], canopy: true });
   }
   return buildLine({
     id: 'lrt',

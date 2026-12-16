@@ -1,7 +1,7 @@
 import { Mat4, Mesh, Vec3, type Camera, type Transform } from 'ogl';
 import { WORLD, getGroundY, TOWER_CENTER, type BlockKind, type LabelTone, type WorldData } from './layout';
 import type { LineDef } from './transit';
-import { LABEL_ASPECT, SpriteAtlas, dockPropParts, stopPropParts, warungPropParts, type SignSpec } from './models';
+import { LABEL_ASPECT, SpriteAtlas, StopArtAtlas, dockPropParts, stopPropParts, warungPropParts, type ArtSpec, type SignSpec } from './models';
 import {
   GeoBuilder,
   boxGeo,
@@ -469,6 +469,7 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
   // ---------- static props (merged per chunk) ----------
 
   const signs: SignSpec[] = [];
+  const artSpecs: ArtSpec[] = [];
   const staticGlass = new GeoBuilder();
 
   for (const l of world.lamps) {
@@ -493,14 +494,23 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
   for (const sz of [-450, 450]) chunkAt(0, sz).detail.add(boxGeo(900, 1.1, 1.3), trs(0, 0.55, sz), 0x4e7c39);
   for (const sx of [-450, 450]) chunkAt(sx, 0).detail.add(boxGeo(1.3, 1.1, 900), trs(sx, 0.55, 0), 0x4e7c39);
 
-  const mergeProps = (x: number, z: number, parts: { solid: GeoBuilder; glass: GeoBuilder; signs: SignSpec[] }) => {
+  const mergeProps = (
+    x: number,
+    z: number,
+    parts: { solid: GeoBuilder; glass: GeoBuilder; signs: SignSpec[]; art: ArtSpec[] },
+  ) => {
     const c = chunkAt(x, z);
     c.detail.add(parts.solid.build());
     if (!parts.glass.empty) staticGlass.add(parts.glass.build());
     for (const s of parts.signs) signs.push(s);
+    for (const a of parts.art) artSpecs.push(a);
   };
   for (const line of lines) {
-    for (const stop of line.stops) mergeProps(stop.x, stop.z, stopPropParts(stop, getGroundY(world, stop.x, stop.z)));
+    const route: string[] = [];
+    for (const stop of line.stops) if (!route.includes(stop.name)) route.push(stop.name);
+    for (const stop of line.stops) {
+      mergeProps(stop.x, stop.z, stopPropParts(stop, getGroundY(world, stop.x, stop.z), line.name, route));
+    }
   }
   for (const dock of world.docks) mergeProps(dock.x, dock.z, dockPropParts(dock, getGroundY(world, dock.x, dock.z)));
   for (const w of world.warungs) mergeProps(w.x, w.z, warungPropParts(w, getGroundY(world, w.x, w.z)));
@@ -555,6 +565,17 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
     const mesh = new Mesh(gl, { geometry: makeGeometry(gl, gb.build()), program: gfx.unlitTex, frustumCulled: false });
     mesh.onBeforeRender(() => {
       gfx.unlitTex.uniforms.uTex.value = atlas.texture();
+    });
+    scene.addChild(mesh);
+  }
+
+  if (artSpecs.length) {
+    const artAtlas = new StopArtAtlas(gl, artSpecs);
+    const gb = new GeoBuilder();
+    for (const spec of artSpecs) gb.add(artAtlas.quad(spec));
+    const mesh = new Mesh(gl, { geometry: makeGeometry(gl, gb.build()), program: gfx.unlitTex, frustumCulled: false });
+    mesh.onBeforeRender(() => {
+      gfx.unlitTex.uniforms.uTex.value = artAtlas.texture();
     });
     scene.addChild(mesh);
   }

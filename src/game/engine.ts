@@ -28,7 +28,7 @@ import {
 import { buildCity, type CityVisuals } from './cityView';
 import { buildAmbient, type Ambient } from './ambient';
 import { buildCharacter, buildVehicle, RIDE_FLOOR_Y, type CharacterModel } from './models';
-import { createGfx, lin3, makeGeometry, ringGeo, type GameMesh, type Gfx, type GL } from './render';
+import { createGfx, cylGeo, lin3, makeGeometry, ringGeo, type GameMesh, type Gfx, type GL } from './render';
 import { useGame, type PromptState, type RideState } from './store';
 import type { MapSource } from './minimap';
 
@@ -120,6 +120,11 @@ export class GameEngine {
   private readonly stopViews: StopView[] = [];
   private readonly dockViews: RingView[] = [];
   private readonly warungViews: RingView[] = [];
+  // in-world waypoint: a light column and bobbing arrow over the platform to walk to next
+  private readonly guideGroup = new Transform();
+  private readonly guideColor = [0.22, 0.74, 0.97];
+  private guideArrow!: Mesh;
+  private guideStopId: string | null = null;
   private readonly keys = new Set<string>();
   private readonly lookVec = new Vec3();
   private lastFrame = 0;
@@ -193,7 +198,6 @@ export class GameEngine {
     this.world = generateWorld(avoid);
     this.collision = createCollision(this.world.colliders);
     this.visuals = buildCity(this.gfx, this.scene, this.world, LINES);
-    this.ambient = buildAmbient(this.gfx, this.scene, this.world);
 
     for (const line of LINES) {
       for (let i = 0; i < line.vehicleCount; i++) {
@@ -204,6 +208,8 @@ export class GameEngine {
         this.vehicles.push({ sim, group, glass });
       }
     }
+
+    this.ambient = buildAmbient(this.gfx, this.scene, this.world, this.vehicles.map((v) => v.sim));
 
     const savedPlayer = useGame.getState().savedPlayer;
     if (savedPlayer) {
@@ -220,6 +226,7 @@ export class GameEngine {
     this.player.footY = getGroundY(this.world, this.player.x, this.player.z);
 
     this.buildRings();
+    this.buildGuideMarker();
     this.collectShadowCasters();
     this.bindEvents();
     this.onResize();
@@ -254,6 +261,47 @@ export class GameEngine {
     for (const w of this.world.warungs) {
       this.warungViews.push({ x: w.x, z: w.z, ring: makeRing(w.x, w.z, 0xf59e0b) });
     }
+  }
+
+  private buildGuideMarker() {
+    const gl = this.gl;
+    const pillar = new Mesh(gl, { geometry: makeGeometry(gl, cylGeo(0.12, 0.12, 9, 10)), program: this.gfx.unlit, renderOrder: 3 });
+    pillar.position.y = 4.5;
+    pillar.onBeforeRender(() => {
+      this.gfx.unlit.uniforms.uColor.value = this.guideColor;
+      this.gfx.unlit.uniforms.uOpacity.value = 0.28;
+    });
+    const arrow = new Mesh(gl, { geometry: makeGeometry(gl, cylGeo(0.85, 0, 1.5, 4)), program: this.gfx.unlit, renderOrder: 4 });
+    arrow.onBeforeRender(() => {
+      this.gfx.unlit.uniforms.uColor.value = this.guideColor;
+      this.gfx.unlit.uniforms.uOpacity.value = 0.95;
+    });
+    this.guideArrow = arrow;
+    this.guideGroup.addChild(pillar);
+    this.guideGroup.addChild(arrow);
+    this.guideGroup.visible = false;
+    this.scene.addChild(this.guideGroup);
+  }
+
+  private updateGuideMarker() {
+    const leg = this.activeJourney && !this.riding && !this.waitingStop ? this.activeJourney.plan.legs[this.activeJourney.legIndex] : null;
+    const stop = leg?.fromStop ?? null;
+    if (!stop) {
+      if (this.guideGroup.visible) this.guideGroup.visible = false;
+      this.guideStopId = null;
+      return;
+    }
+    if (this.guideStopId !== stop.id) {
+      this.guideStopId = stop.id;
+      this.guideGroup.position.set(stop.x, getGroundY(this.world, stop.x, stop.z), stop.z);
+      const c = lin3(parseInt(stop.lineColor.slice(1), 16));
+      this.guideColor[0] = c[0];
+      this.guideColor[1] = c[1];
+      this.guideColor[2] = c[2];
+    }
+    this.guideGroup.visible = true;
+    this.guideArrow.position.y = 9.9 + Math.sin(this.time * 2.6) * 0.35;
+    this.guideArrow.rotation.y = this.time * 1.5;
   }
 
   private collectShadowCasters() {
@@ -731,6 +779,7 @@ export class GameEngine {
     if (playing && !uiBlocked && !this.riding) this.updateInteractions();
     else if (playing && !uiBlocked && this.riding) this.updateRidingInteraction();
 
+    this.updateGuideMarker();
     this.updateModel(dt, st.perspective === 'first');
     this.updateCamera(dt, playing);
     this.visuals.update(this.camera, this.player.x, this.player.z, this.camYaw);
@@ -1235,6 +1284,7 @@ export class GameEngine {
     const activeJourney = journey && journeyLeg
       ? {
           destinationName: journey.plan.destinationName,
+          boardStop: journeyLeg.fromStop.name,
           legIndex: journey.legIndex,
           legCount: journey.plan.legs.length,
           nextStop: journeyLeg.toStop.name,
@@ -1243,7 +1293,7 @@ export class GameEngine {
         }
       : null;
     const jKey = activeJourney
-      ? `${activeJourney.destinationName}|${activeJourney.legIndex}|${activeJourney.nextStop}|${activeJourney.lineCode}`
+      ? `${activeJourney.destinationName}|${activeJourney.boardStop}|${activeJourney.legIndex}|${activeJourney.nextStop}|${activeJourney.lineCode}`
       : '';
     if (jKey !== this.lastJourneyKey) {
       this.lastJourneyKey = jKey;
