@@ -279,7 +279,9 @@ export function buildVehicle(gfx: Gfx, line: LineDef): Transform {
     }
   }
 
-  addChildren(group, solid(gfx, solidB.build(), 0xffffff, { castShadow: true }), glassMesh(gfx, glass.build(), 0x1f3147, 0.66));
+  const glassShell = glassMesh(gfx, glass.build(), 0x1f3147, 0.66);
+  glassShell.name = 'glass';
+  addChildren(group, solid(gfx, solidB.build(), 0xffffff, { castShadow: true }), glassShell);
   return group;
 }
 

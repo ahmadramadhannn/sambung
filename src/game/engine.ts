@@ -114,7 +114,7 @@ export class GameEngine {
   private readonly collision: ReturnType<typeof createCollision>;
   private readonly visuals: CityVisuals;
   private readonly ambient: Ambient;
-  private readonly vehicles: { sim: VehicleSim; group: Transform }[] = [];
+  private readonly vehicles: { sim: VehicleSim; group: Transform; glass: Transform | null }[] = [];
   private readonly shadowCasters: GameMesh[] = [];
   private readonly charModel: CharacterModel;
   private readonly stopViews: StopView[] = [];
@@ -199,8 +199,9 @@ export class GameEngine {
       for (let i = 0; i < line.vehicleCount; i++) {
         const sim = new VehicleSim(line, line.phases[i % line.phases.length]);
         const group = buildVehicle(this.gfx, line);
+        const glass = group.children.find((child) => child.name === 'glass') ?? null;
         this.scene.addChild(group);
-        this.vehicles.push({ sim, group });
+        this.vehicles.push({ sim, group, glass });
       }
     }
 
@@ -701,11 +702,14 @@ export class GameEngine {
     const playing = st.phase === 'playing';
     const uiBlocked = st.showMap || st.showHelp || !!st.journeyPicker;
 
-    for (const v of this.vehicles) {
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const v = this.vehicles[i];
       v.sim.update(dt);
       const p = v.sim.nosePose();
       v.group.position.set(p.x, 0, p.z);
       v.group.rotation.y = p.yaw;
+      // the sky-reflecting glass shell turns the inside view milky, so hide it while riding along
+      if (v.glass) v.glass.visible = this.riding?.vehicleIdx !== i;
     }
 
     this.ambient.update(dt, this.camera.position.x, this.camera.position.z);
@@ -1158,7 +1162,7 @@ export class GameEngine {
       const line = this.vehicles[this.riding.vehicleIdx].sim.line;
       const fx = Math.sin(this.player.yaw);
       const fz = Math.cos(this.player.yaw);
-      const eyeOff = Math.min(2.05, line.carH - 0.16 - 0.25 - RIDE_FLOOR_Y);
+      const eyeOff = Math.min(1.55, line.carH - 0.6 - RIDE_FLOOR_Y);
       this.camera.position.set(px - fx * 3.7, py + eyeOff, pz - fz * 3.7);
       this.camera.lookAt(this.lookVec.set(px + fx * 7, py + 1.3, pz + fz * 7));
       return;
