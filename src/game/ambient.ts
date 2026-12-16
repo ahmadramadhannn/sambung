@@ -1,7 +1,7 @@
 import { Mat4, Quat, Transform, Vec3, type Mesh } from 'ogl';
 import { WORLD, type WorldData } from './layout';
 import { instancedMesh, makeInstanced, setLitMaterial, type Gfx, type InstancedData, type RawGeo } from './render';
-import { buildCyclistGeometry, buildPedArm, buildPedHead, buildPedLeg, buildPedTorso, type PedPart } from './npc';
+import { buildCyclistGeometry, buildPedArm, buildPedHead, buildPedLeg, buildPedTorso } from './npc';
 
 export interface Ambient {
   update(dt: number, camX: number, camZ: number): void;
@@ -58,7 +58,7 @@ function loopPoint(loop: PedLoop, s: number): LoopPoint {
   if (t < loop.h) return { x: loop.x1, z: loop.z0 + t, dx: 0, dz: 1 };
   t -= loop.h;
   if (t < loop.w) return { x: loop.x1 - t, z: loop.z1, dx: -1, dz: 0 };
-  t -= loop.w;
+  t -= loop.h;
   return { x: loop.x0, z: loop.z1 - t, dx: 0, dz: -1 };
 }
 
@@ -92,13 +92,10 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData): Ambi
   zero[10] = 0;
 
   // ---------- pedestrians on block sidewalks ----------
-  const pedLoops: PedLoop[] = [];
   const makeLoop = (x0: number, z0: number, x1: number, z1: number): PedLoop => {
     const w = x1 - x0;
     const h = z1 - z0;
-    const loop = { x0, z0, x1, z1, w, h, perim: 2 * (w + h) };
-    pedLoops.push(loop);
-    return loop;
+    return { x0, z0, x1, z1, w, h, perim: 2 * (w + h) };
   };
 
   const peds: Ped[] = [];
@@ -139,40 +136,28 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData): Ambi
   }
   const NP = peds.length;
 
-  // Pedestrians: every body region is split into a tinted layer (jacket / trousers / sleeve /
-  // hair, multiplied by the per-person instance colour) and a baked layer (skin, face, shoes,
-  // shirt trim, hat colours) so fixed colours survive the crowd tint. Six head variants vary
-  // hair and headwear while all 135 walkers share the same core geometry.
+  // Pedestrians: every body region is one merged geometry per part. Tinted vertices take the
+  // per-person instance colour (jacket / trousers / sleeve / hair) while baked vertices keep
+  // their own colours (skin, face, shoes, trim, hats) via aTint.a = 1. Six head variants vary
+  // hair and headwear while all walkers share the same core geometry.
   const torsoPart = buildPedTorso();
   const legPart = buildPedLeg();
   const armPart = buildPedArm();
   const headParts = HAIR_KINDS.map((v) => buildPedHead(v));
 
-  const white = (d: InstancedData, count: number) => {
-    for (let i = 0; i < count; i++) d.setColor(i, 0xffffff);
-  };
-  const addLayer = (raw: RawGeo, count: number, baked: boolean): InstancedData => {
+  const addLayer = (raw: RawGeo, count: number): InstancedData => {
     const d = makeInstanced(gl, raw, count, true);
-    if (baked) white(d, count);
     const mesh: Mesh = instancedMesh(gfx, d, gfx.litInstColor, false);
     setLitMaterial(mesh, gfx.litInstColor, [1, 1, 1]);
     scene.addChild(mesh);
     return d;
   };
-  interface PedLayers {
-    tint: InstancedData;
-    fixed: InstancedData;
-  }
-  const addPart = (part: PedPart, count: number): PedLayers => ({
-    tint: addLayer(part.tint, count, false),
-    fixed: addLayer(part.fixed, count, true),
-  });
 
-  const torsoD = addPart(torsoPart, NP);
-  const legLD = addPart(legPart, NP);
-  const legRD = addPart(legPart, NP);
-  const armLD = addPart(armPart, NP);
-  const armRD = addPart(armPart, NP);
+  const torsoD = addLayer(torsoPart, NP);
+  const legLD = addLayer(legPart, NP);
+  const legRD = addLayer(legPart, NP);
+  const armLD = addLayer(armPart, NP);
+  const armRD = addLayer(armPart, NP);
   const pedHead = new Array<number>(NP).fill(0);
   const pedHeadSlot = new Array<number>(NP).fill(0);
   const pedHeadCounts = HAIR_KINDS.map(() => 0);
@@ -181,45 +166,35 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData): Ambi
     pedHead[i] = variant;
     pedHeadSlot[i] = pedHeadCounts[variant]++;
   });
-  const headDs = headParts.map((p, v) => addPart(p, pedHeadCounts[v]));
-  const pedBodyData: InstancedData[] = [
-    torsoD.tint, torsoD.fixed,
-    legLD.tint, legLD.fixed, legRD.tint, legRD.fixed,
-    armLD.tint, armLD.fixed, armRD.tint, armRD.fixed,
-  ];
-  const pedData: InstancedData[] = [...pedBodyData, ...headDs.flatMap((p) => [p.tint, p.fixed])];
+  const headDs = headParts.map((p, v) => addLayer(p, pedHeadCounts[v]));
+  const pedBodyData: InstancedData[] = [torsoD, legLD, legRD, armLD, armRD];
 
   peds.forEach((_, i) => {
     const jacket = pickHex(JACKETS);
     const pants = pickHex(PANTS);
     const variant = pedHead[i];
     const hair = HAIR_COLORS[i % HAIR_COLORS.length];
-    torsoD.tint.setColor(i, jacket);
-    armLD.tint.setColor(i, jacket);
-    armRD.tint.setColor(i, jacket);
-    legLD.tint.setColor(i, pants);
-    legRD.tint.setColor(i, pants);
-    headDs[variant].tint.setColor(pedHeadSlot[i], hair);
+    torsoD.setColor(i, jacket);
+    armLD.setColor(i, jacket);
+    armRD.setColor(i, jacket);
+    legLD.setColor(i, pants);
+    legRD.setColor(i, pants);
+    headDs[variant].setColor(pedHeadSlot[i], hair);
   });
 
   // ---------- cyclists on the boulevard bike lanes ----------
   const cycGeo = buildCyclistGeometry();
-  const wheelD = addLayer(cycGeo.wheel, CYCLISTS, true);
-  const frameD = addPart(cycGeo.frame, CYCLISTS);
-  const upperD = addPart(cycGeo.torso, CYCLISTS);
-  const riderLegD = addPart(cycGeo.legs, CYCLISTS);
-  const riderArmD = addPart(cycGeo.arms, CYCLISTS);
+  const wheelD = addLayer(cycGeo.wheel, CYCLISTS);
+  // the wheel geometry is fully baked, so its instance tint stays white
+  for (let i = 0; i < CYCLISTS; i++) wheelD.setColor(i, 0xffffff);
+  const frameD = addLayer(cycGeo.frame, CYCLISTS);
+  const upperD = addLayer(cycGeo.torso, CYCLISTS);
+  const riderLegD = addLayer(cycGeo.legs, CYCLISTS);
+  const riderArmD = addLayer(cycGeo.arms, CYCLISTS);
   const cycHeadCounts = HAIR_KINDS.map(() => 0);
   for (let i = 0; i < CYCLISTS; i++) cycHeadCounts[(i + 2) % HAIR_KINDS.length]++;
-  const riderHeadDs = HAIR_KINDS.map((v) => addPart(buildPedHead(v), cycHeadCounts[v]));
-  const bikeBodyData: InstancedData[] = [
-    wheelD,
-    frameD.tint, frameD.fixed,
-    upperD.tint, upperD.fixed,
-    riderLegD.tint, riderLegD.fixed,
-    riderArmD.tint, riderArmD.fixed,
-  ];
-  const bikeData: InstancedData[] = [...bikeBodyData, ...riderHeadDs.flatMap((p) => [p.tint, p.fixed])];
+  const riderHeadDs = HAIR_KINDS.map((v) => addLayer(buildPedHead(v), cycHeadCounts[v]));
+  const bikeBodyData: InstancedData[] = [wheelD, frameD, upperD, riderLegD, riderArmD];
 
   const cyclists: Cyclist[] = [];
   for (let i = 0; i < CYCLISTS; i++) {
@@ -240,11 +215,11 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData): Ambi
     const variant = (i + 2) % HAIR_KINDS.length;
     cycHead[i] = variant;
     cycHeadSlot[i] = cycSlotCounters[variant]++;
-    frameD.tint.setColor(i, pickHex(FRAMES));
-    upperD.tint.setColor(i, pickHex(JACKETS));
-    riderLegD.tint.setColor(i, pickHex(PANTS));
-    riderArmD.tint.setColor(i, pickHex(JACKETS));
-    riderHeadDs[variant].tint.setColor(cycHeadSlot[i], pickHex(HAIR_COLORS));
+    frameD.setColor(i, pickHex(FRAMES));
+    upperD.setColor(i, pickHex(JACKETS));
+    riderLegD.setColor(i, pickHex(PANTS));
+    riderArmD.setColor(i, pickHex(JACKETS));
+    riderHeadDs[variant].setColor(cycHeadSlot[i], pickHex(HAIR_COLORS));
   });
 
   // ---------- per-frame transforms ----------
@@ -267,18 +242,10 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData): Ambi
     local.multiply(root, local);
     d.setMatrix(i, local);
   };
-  const setSwingPart = (layers: PedLayers, i: number, px: number, py: number, pz: number, rx: number) => {
-    setSwing(layers.tint, i, px, py, pz, rx);
-    layers.fixed.setMatrix(i, local);
-  };
 
   const torsoLocal = new Mat4();
   const headLocal = new Mat4();
   const bodyLocal = new Mat4();
-  const setPart = (layers: PedLayers, i: number, m: Mat4) => {
-    layers.tint.setMatrix(i, m);
-    layers.fixed.setMatrix(i, m);
-  };
 
   const updatePeds = (dt: number, camX: number, camZ: number) => {
     for (let i = 0; i < NP; i++) {
@@ -289,9 +256,7 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData): Ambi
         if (!p.hidden) {
           p.hidden = true;
           for (const d of pedBodyData) d.setMatrix(i, zero);
-          const hl = headDs[pedHead[i]];
-          hl.tint.setMatrix(pedHeadSlot[i], zero);
-          hl.fixed.setMatrix(pedHeadSlot[i], zero);
+          headDs[pedHead[i]].setMatrix(pedHeadSlot[i], zero);
         }
         continue;
       }
@@ -312,26 +277,25 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData): Ambi
       posL.set(0, 0.76 + bob, 0);
       torsoLocal.compose(qLocal, posL, one);
       torsoLocal.multiply(root, torsoLocal);
-      setPart(torsoD, i, torsoLocal);
+      torsoD.setMatrix(i, torsoLocal);
 
       // head carries the same bob plus a subtle stride sway
       qLocal.fromAxisAngle(xAxis, Math.sin(p.phase * 2) * 0.012);
       posL.set(0, bob, 0);
       headLocal.compose(qLocal, posL, one);
       headLocal.multiply(root, headLocal);
-      const head = headDs[pedHead[i]];
-      head.tint.setMatrix(pedHeadSlot[i], headLocal);
-      head.fixed.setMatrix(pedHeadSlot[i], headLocal);
+      headDs[pedHead[i]].setMatrix(pedHeadSlot[i], headLocal);
 
       const swing = Math.sin(p.phase) * 0.62;
       const armSwing = swing * 0.72;
       qLocal.identity();
-      setSwingPart(legLD, i, -0.105, 0.78, 0, swing);
-      setSwingPart(legRD, i, 0.105, 0.78, 0, -swing);
-      setSwingPart(armLD, i, -0.265, 1.38 + bob, 0, -armSwing);
-      setSwingPart(armRD, i, 0.265, 1.38 + bob, 0, armSwing);
+      setSwing(legLD, i, -0.105, 0.78, 0, swing);
+      setSwing(legRD, i, 0.105, 0.78, 0, -swing);
+      setSwing(armLD, i, -0.265, 1.38 + bob, 0, -armSwing);
+      setSwing(armRD, i, 0.265, 1.38 + bob, 0, armSwing);
     }
-    for (const d of pedData) d.flush();
+    for (const d of pedBodyData) d.flush();
+    for (const d of headDs) d.flush();
   };
 
   const updateCyclists = (dt: number, camX: number, camZ: number) => {
@@ -344,9 +308,7 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData): Ambi
         if (!c.hidden) {
           c.hidden = true;
           for (const d of bikeBodyData) d.setMatrix(i, zero);
-          const hl = riderHeadDs[cycHead[i]];
-          hl.tint.setMatrix(cycHeadSlot[i], zero);
-          hl.fixed.setMatrix(cycHeadSlot[i], zero);
+          riderHeadDs[cycHead[i]].setMatrix(cycHeadSlot[i], zero);
         }
         continue;
       }
@@ -364,26 +326,24 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData): Ambi
       bodyLocal.compose(qLocal, posL, one);
       bodyLocal.multiply(root, bodyLocal);
       wheelD.setMatrix(i, bodyLocal);
-      setPart(frameD, i, bodyLocal);
-      setPart(riderLegD, i, bodyLocal);
-      setPart(riderArmD, i, bodyLocal);
+      frameD.setMatrix(i, bodyLocal);
+      riderLegD.setMatrix(i, bodyLocal);
+      riderArmD.setMatrix(i, bodyLocal);
       // torso + head share a tiny pedal bob
-      const cycBob = Math.sin(c.phase * 2) * 0.012;
       torsoLocal.copy(bodyLocal);
       qLocal.identity();
-      posL.set(0, cycBob, 0);
+      posL.set(0, Math.sin(c.phase * 2) * 0.012, 0);
       const off = local.compose(qLocal, posL, one);
       torsoLocal.multiply(bodyLocal, off);
-      setPart(upperD, i, torsoLocal);
+      upperD.setMatrix(i, torsoLocal);
       qLocal.fromAxisAngle(xAxis, -0.04 + Math.sin(c.phase) * 0.015);
-      posL.set(0, -0.06 + cycBob, 0.03);
+      posL.set(0, -0.06 + Math.sin(c.phase * 2) * 0.012, 0.03);
       headLocal.compose(qLocal, posL, one);
       headLocal.multiply(bodyLocal, headLocal);
-      const head = riderHeadDs[cycHead[i]];
-      head.tint.setMatrix(cycHeadSlot[i], headLocal);
-      head.fixed.setMatrix(cycHeadSlot[i], headLocal);
+      riderHeadDs[cycHead[i]].setMatrix(cycHeadSlot[i], headLocal);
     }
-    for (const d of bikeData) d.flush();
+    for (const d of bikeBodyData) d.flush();
+    for (const d of riderHeadDs) d.flush();
   };
 
   updatePeds(0, 0, 0);

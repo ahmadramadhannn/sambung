@@ -691,9 +691,9 @@ float shadowFactor(vec3 world, vec3 n) {
 }
 `;
 
-function litVertex(opts: { inst?: boolean; instColor?: boolean; vcolor?: boolean; wind?: boolean; param?: boolean }): string {
-  const { inst, instColor, vcolor, wind, param } = opts;
-  return `${inst ? '#define INSTANCED\n' : ''}${instColor ? '#define INSTANCED_COLOR\n' : ''}${vcolor ? '#define VCOLOR\n' : ''}${wind ? '#define WIND\n' : ''}${param ? '#define PARAM\n' : ''}
+function litVertex(opts: { inst?: boolean; instColor?: boolean; vcolor?: boolean; wind?: boolean; param?: boolean; tintMask?: boolean }): string {
+  const { inst, instColor, vcolor, wind, param, tintMask } = opts;
+  return `${inst ? '#define INSTANCED\n' : ''}${instColor ? '#define INSTANCED_COLOR\n' : ''}${vcolor ? '#define VCOLOR\n' : ''}${wind ? '#define WIND\n' : ''}${param ? '#define PARAM\n' : ''}${tintMask ? '#define TINT_MASK\n' : ''}
 attribute vec3 position;
 attribute vec3 normal;
 #ifdef VCOLOR
@@ -746,6 +746,11 @@ void main() {
   inst = instanceColor;
 #endif
   vBase = vec4(uColor * tint.rgb * inst, tint.a);
+#ifdef TINT_MASK
+  // crowd layers: aTint.a marks baked vertices (1) that keep their colour, while tinted ones (0)
+  // still pick up the per-person instance colour. These meshes are unlit-emissive free.
+  vBase = vec4(uColor * tint.rgb * mix(inst, vec3(1.0), tint.a), 0.0);
+#endif
 #ifdef PARAM
   vParam = instanceParam;
   vSize = vec3(length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz), length(instanceMatrix[2].xyz));
@@ -1259,8 +1264,8 @@ export function createGfx(gl: GL): Gfx {
     }),
     litInstColor: new Program(gl, {
       // vertex colours let baked details (faces, hands, shoes) share an instanced draw with
-      // tinted clothing, while white-tinted layers still pick up the per-instance colour
-      vertex: litVertex({ inst: true, instColor: true, vcolor: true }),
+      // tinted clothing: aTint.a = 1 marks baked vertices, aTint.a = 0 picks up instanceColor
+      vertex: litVertex({ inst: true, instColor: true, vcolor: true, tintMask: true }),
       fragment: litFragment(''),
       uniforms: litUniforms(env),
     }),
