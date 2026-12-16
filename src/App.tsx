@@ -327,9 +327,9 @@ function JourneyOverlay({ engine, onClose }: { engine: GameEngine; onClose: () =
       <div className="overlay-card journey-card" onClick={(event) => event.stopPropagation()}>
         <div className="overlay-head">
           <div>
-            <div className="journey-eyebrow">Rencana perjalanan · {picker.lineCode}</div>
+            <div className="journey-eyebrow">Rencana perjalanan</div>
             <h2>Mau ke mana?</h2>
-            <p>Berangkat dari {picker.stopName}</p>
+            <p>Berangkat dari {picker.stopName} · halte {picker.lineCode}</p>
           </div>
           <div className="journey-head-actions">
             <div className="journey-wallet">Saldo <b>{formatRupiah(wallet)}</b></div>
@@ -348,14 +348,17 @@ function JourneyOverlay({ engine, onClose }: { engine: GameEngine; onClose: () =
               >
                 <span className="journey-route-dot" style={{ background: option.plan.legs[0].color }} />
                 <span className="journey-option-main">
-                  <b>{option.destinationName}</b>
-                  <span>{route}{option.plan.transfers > 0 ? ` · ${option.plan.transfers} transfer` : ' · langsung'}</span>
+                  <span className="journey-option-top">
+                    <b>{option.destinationName}</b>
+                    <span className="journey-fare">{formatRupiah(option.plan.totalFare)}</span>
+                  </span>
+                  <span className="journey-option-route">
+                    {route}{option.plan.transfers > 0 ? ` · ${option.plan.transfers} transfer` : ' · langsung'}
+                  </span>
+                  <span className="journey-option-meta">
+                    {formatDuration(option.plan.totalDuration)} · Kendaraan {formatEta(option.eta)}
+                  </span>
                 </span>
-                <span className="journey-option-stats">
-                  <b>{formatDuration(option.plan.totalDuration)}</b>
-                  <span>Kendaraan {formatEta(option.eta)}</span>
-                </span>
-                <span className="journey-fare">{formatRupiah(option.plan.totalFare)}</span>
               </button>
             );
           })}
