@@ -507,7 +507,7 @@ export function getLocation(world: WorldData, x: number, z: number): LocationInf
       return { city: b.city === 'utara' ? 'Kota Utara' : 'Kota Selatan', area: b.name };
     }
   }
-  if (Math.abs(z) <= WORLD.roadHalf) return { city: 'Provinsi Banten', area: 'Boulevard Persatuan' };
+  if (Math.abs(z) <= WORLD.roadHalf) return { city: 'Kota Utara & Kota Selatan', area: 'Boulevard Persatuan' };
   const city = z < 0 ? 'Kota Utara' : 'Kota Selatan';
   if (Math.abs(x) <= WORLD.roadHalf) return { city, area: 'Koridor MRT' };
   if (Math.abs(x) > 360 || Math.abs(z) > 360) return { city, area: 'Pinggiran Kota' };
