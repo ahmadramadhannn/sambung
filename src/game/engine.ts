@@ -987,37 +987,125 @@ export class GameEngine {
         k.has('ArrowDown') ||
         k.has('ArrowLeft') ||
         k.has('ArrowRight'));
-
-    let legSwing = 0;
-    let armSwing = 0;
     const biking = this.onBike && !this.riding;
-    m.body.position.y = damp(m.body.position.y, biking ? 0.1 : 0, 10, dt);
+    const sprinting = k.has('ShiftLeft') || k.has('ShiftRight');
+    const air = this.player.air && !this.riding && !this.onBike;
+    const phase = this.animPhase;
+    const time = this.time;
+
+    let bodyY = 0;
+    let bodyRx = 0;
+    let bodyRz = 0;
+    let upperY = 0;
+    let upperRx = 0;
+    let upperRy = 0;
+    let upperRz = 0;
+    let headRx = 0;
+    let headRy = 0;
+    let lHip = 0;
+    let rHip = 0;
+    let lKnee = 0;
+    let rKnee = 0;
+    let lArm = 0.03;
+    let rArm = 0.03;
+    let lArmZ = -0.07;
+    let rArmZ = 0.07;
+    let lFore = -0.22;
+    let rFore = -0.22;
+    let limbRate = 16;
+
     if (biking) {
-      legSwing = Math.sin(this.animPhase) * 0.36;
-      m.leftLeg.rotation.x = -0.35 + legSwing;
-      m.rightLeg.rotation.x = -0.35 - legSwing;
-      m.leftArm.rotation.x = damp(m.leftArm.rotation.x, -0.62, 12, dt);
-      m.rightArm.rotation.x = damp(m.rightArm.rotation.x, -0.62, 12, dt);
-      m.leftArm.rotation.z = damp(m.leftArm.rotation.z, 0.22, 12, dt);
-      m.rightArm.rotation.z = damp(m.rightArm.rotation.z, -0.22, 12, dt);
-      m.body.rotation.x = damp(m.body.rotation.x, 0.14, 8, dt);
+      bodyY = 0.1;
+      bodyRx = 0.11;
       const ix = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
-      m.body.rotation.z = damp(m.body.rotation.z, -ix * 0.14 * Math.min(1, Math.abs(this.bikeSpeed) / 6), 8, dt);
+      bodyRz = -ix * 0.15 * Math.min(1, Math.abs(this.bikeSpeed) / 6);
+      const pedal = Math.sin(phase);
+      lHip = -0.36 + pedal * 0.4;
+      rHip = -0.36 - pedal * 0.4;
+      lKnee = 0.82 - pedal * 0.3;
+      rKnee = 0.82 + pedal * 0.3;
+      lArm = -0.72;
+      rArm = -0.72;
+      lArmZ = -0.04;
+      rArmZ = 0.04;
+      lFore = -0.24;
+      rFore = -0.24;
+      headRx = -0.06;
+      limbRate = 14;
+    } else if (air) {
+      lHip = 0.42;
+      rHip = -0.3;
+      lKnee = 0.82;
+      rKnee = 0.52;
+      lArm = -0.92;
+      rArm = -0.62;
+      lArmZ = -0.5;
+      rArmZ = 0.5;
+      lFore = -0.48;
+      rFore = -0.38;
+      upperRx = 0.04;
+      headRx = -0.04;
+      limbRate = 12;
+    } else if (moving) {
+      const stride = Math.sin(phase);
+      const amp = sprinting ? 0.86 : 0.58;
+      const armAmp = sprinting ? 0.82 : 0.48;
+      lHip = stride * amp;
+      rHip = -stride * amp;
+      lKnee = Math.max(0, -Math.cos(phase)) * (sprinting ? 1.08 : 0.74);
+      rKnee = Math.max(0, Math.cos(phase)) * (sprinting ? 1.08 : 0.74);
+      lArm = -stride * armAmp;
+      rArm = stride * armAmp;
+      lArmZ = -0.06;
+      rArmZ = 0.06;
+      lFore = -(sprinting ? 1.22 : 0.64) - Math.max(0, stride) * 0.18;
+      rFore = -(sprinting ? 1.22 : 0.64) - Math.max(0, -stride) * 0.18;
+      upperY = Math.abs(Math.cos(phase)) * (sprinting ? 0.036 : 0.022);
+      upperRx = sprinting ? 0.15 : 0.06;
+      upperRy = stride * 0.055;
+      headRx = -upperRx * 0.55;
+      headRy = -stride * 0.03;
     } else {
-      if (moving) {
-        legSwing = Math.sin(this.animPhase) * 0.62;
-        armSwing = Math.sin(this.animPhase) * 0.5;
-      }
-      const air = this.player.air;
-      m.leftLeg.rotation.x = damp(m.leftLeg.rotation.x, air ? 0.45 : legSwing, 16, dt);
-      m.rightLeg.rotation.x = damp(m.rightLeg.rotation.x, air ? -0.3 : -legSwing, 16, dt);
-      m.leftArm.rotation.x = damp(m.leftArm.rotation.x, air ? -0.7 : -armSwing, 14, dt);
-      m.rightArm.rotation.x = damp(m.rightArm.rotation.x, air ? -0.7 : armSwing, 14, dt);
-      m.leftArm.rotation.z = damp(m.leftArm.rotation.z, 0, 12, dt);
-      m.rightArm.rotation.z = damp(m.rightArm.rotation.z, 0, 12, dt);
-      m.body.rotation.x = damp(m.body.rotation.x, moving ? 0.06 : 0, 10, dt);
-      m.body.rotation.z = damp(m.body.rotation.z, 0, 10, dt);
+      // idle: relaxed shoulders, slow breathing and a tiny weight shift
+      const breathe = Math.sin(time * 2.05);
+      lArmZ = -0.075;
+      rArmZ = 0.075;
+      lFore = -0.24;
+      rFore = -0.24;
+      lHip = 0.015;
+      rHip = -0.015;
+      lKnee = 0.03;
+      rKnee = 0.03;
+      upperY = breathe * 0.007;
+      upperRx = Math.sin(time * 0.9) * 0.012;
+      upperRy = Math.sin(time * 0.45) * 0.025;
+      headRx = Math.sin(time * 1.15) * 0.022;
+      headRy = Math.sin(time * 0.62) * 0.07;
     }
+
+    const ease = (cur: number, target: number, rate: number) => damp(cur, target, rate, dt);
+    m.body.position.y = ease(m.body.position.y, bodyY, 10);
+    m.body.rotation.x = ease(m.body.rotation.x, bodyRx, 10);
+    m.body.rotation.z = ease(m.body.rotation.z, bodyRz, 10);
+
+    m.upper.position.y = ease(m.upper.position.y, upperY, biking ? 10 : 14);
+    m.upper.rotation.x = ease(m.upper.rotation.x, upperRx, 12);
+    m.upper.rotation.y = ease(m.upper.rotation.y, upperRy, 12);
+    m.upper.rotation.z = ease(m.upper.rotation.z, upperRz, 12);
+    m.head.rotation.x = ease(m.head.rotation.x, headRx, 12);
+    m.head.rotation.y = ease(m.head.rotation.y, headRy, 12);
+
+    m.leftLeg.rotation.x = ease(m.leftLeg.rotation.x, lHip, limbRate);
+    m.rightLeg.rotation.x = ease(m.rightLeg.rotation.x, rHip, limbRate);
+    m.leftKnee.rotation.x = ease(m.leftKnee.rotation.x, lKnee, limbRate + 2);
+    m.rightKnee.rotation.x = ease(m.rightKnee.rotation.x, rKnee, limbRate + 2);
+
+    m.leftArm.rotation.x = ease(m.leftArm.rotation.x, lArm, 14);
+    m.rightArm.rotation.x = ease(m.rightArm.rotation.x, rArm, 14);
+    m.leftArm.rotation.z = ease(m.leftArm.rotation.z, lArmZ, 12);
+    m.rightArm.rotation.z = ease(m.rightArm.rotation.z, rArmZ, 12);
+    m.leftForearm.rotation.x = ease(m.leftForearm.rotation.x, lFore, 14);
+    m.rightForearm.rotation.x = ease(m.rightForearm.rotation.x, rFore, 14);
   }
 
   private updateCamera(dt: number, playing: boolean) {

@@ -189,10 +189,22 @@ export function addBikeGeos(frame: GeoBuilder, dark: GeoBuilder, m?: Mat4) {
   const wheel = torusGeo(0.33, 0.05, 8, 20);
   add(dark, wheel, tire, at(0, 0.34, -0.56, 0, Math.PI / 2));
   add(dark, wheel, tire, at(0, 0.34, 0.56, 0, Math.PI / 2));
-  // handlebar, saddle, pedals and crank
-  add(dark, boxGeo(0.52, 0.06, 0.07), tire, at(0, 1.04, 0.42));
-  add(dark, boxGeo(0.17, 0.07, 0.3), tire, at(0, 0.97, -0.3));
-  add(dark, boxGeo(0.22, 0.045, 0.09), 0x334155, at(0, 0.42, -0.08));
+  // hubs, spokes, fork and crank
+  for (const wz of [-0.56, 0.56]) {
+    add(frame, torusGeo(0.065, 0.028, 8, 14), 0xcbd5e1, at(0, 0.34, wz, 0, 0, Math.PI / 2));
+    for (let k = 0; k < 3; k++) {
+      const a = (k / 3) * Math.PI;
+      add(frame, boxGeo(0.016, 0.6, 0.014), 0x64748b, at(0, 0.34, wz, 0, 0, a));
+    }
+  }
+  add(frame, tubeGeo([0, 0.36, 0.56], [0, 0.62, 0.56], 0.024, 6), frameCol, at(0, 0, 0));
+  add(frame, tubeGeo([0, 0.62, 0.56], [0, 0.98, 0.42], 0.024, 6), frameCol, at(0, 0, 0));
+  add(frame, torusGeo(0.085, 0.018, 6, 14), 0x94a3b8, at(0, 0.36, -0.08, 0, 0, 0));
+  // handlebar, saddle and pedals
+  add(dark, boxGeo(0.52, 0.055, 0.065), tire, at(0, 1.04, 0.42));
+  add(dark, boxGeo(0.1, 0.04, 0.12), 0x334155, at(0, 1.0, 0.42));
+  add(dark, boxGeo(0.13, 0.055, 0.27), tire, at(0, 0.975, -0.29));
+  add(dark, boxGeo(0.21, 0.045, 0.07), 0x334155, at(0, 0.42, -0.08));
 }
 
 export function buildBikeMesh(gfx: Gfx): Transform {
