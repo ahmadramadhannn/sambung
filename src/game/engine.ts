@@ -15,6 +15,16 @@ import {
   type WarungDef,
 } from './layout';
 import { LINES, VehicleSim, isBoardable, type StopInfo } from './transit';
+import {
+  clusterId,
+  destinationOptions,
+  formatDuration,
+  formatEta,
+  formatRupiah,
+  planJourney,
+  type JourneyOption,
+  type JourneyPlan,
+} from './journey';
 import { buildCity, type CityVisuals } from './cityView';
 import { buildAmbient, type Ambient } from './ambient';
 import { buildCharacter, buildVehicle, RIDE_FLOOR_Y, type CharacterModel } from './models';
@@ -126,16 +136,20 @@ export class GameEngine {
   private camDistTarget = CAM.dist;
 
   private riding: { vehicleIdx: number } | null = null;
+  private activeJourney: { plan: JourneyPlan; legIndex: number } | null = null;
   private rideAlign = false;
   private waitingStop: StopInfo | null = null;
   private onBike = false;
   private bikeSpeed = 0;
+  private lastSafe = { x: SPAWN.x, z: SPAWN.z, yaw: SPAWN.yaw };
+  private saveTimer = 0;
 
   private targetNow: Target | null = null;
   private promptNow: PromptState | null = null;
 
   private lastPromptKey = '';
   private lastRideKey = '';
+  private lastJourneyKey = '';
   private lastWaitingKey = '';
   private lastLocKey = '';
   private lastBike: boolean | null = null;
@@ -188,6 +202,15 @@ export class GameEngine {
         this.scene.addChild(group);
         this.vehicles.push({ sim, group });
       }
+    }
+
+    const savedPlayer = useGame.getState().savedPlayer;
+    if (savedPlayer) {
+      this.player.x = savedPlayer.x;
+      this.player.z = savedPlayer.z;
+      this.player.yaw = savedPlayer.yaw;
+      this.camYaw = savedPlayer.yaw;
+      this.lastSafe = { ...savedPlayer };
     }
 
     this.charModel = buildCharacter(this.gfx);
@@ -253,11 +276,52 @@ export class GameEngine {
     const hasProgress = Object.values(st.tasks).some(Boolean);
     st.pushToast(
       hasProgress
-        ? 'Selamat datang kembali! Progres tugasmu tersimpan.'
-        : 'Selamat datang di Sambung! Ikuti cincin bercahaya untuk mulai naik transit.',
+        ? 'Selamat datang kembali! Progres dan posisi tersimpan.'
+        : 'Selamat datang di Sambung! Dekati halte, lalu pilih tujuan perjalananmu.',
       'info',
     );
     this.requestLock();
+  }
+
+  private etaToStop(lineId: string, stop: StopInfo): number {
+    let best = Number.POSITIVE_INFINITY;
+    for (const { sim } of this.vehicles) {
+      if (sim.line.id !== lineId) continue;
+      if (sim.atStop?.id === stop.id) return 0;
+      const distance = (stop.s - sim.s + sim.line.length) % sim.line.length;
+      let dwellTime = 0;
+      for (const candidate of sim.line.stops) {
+        const ahead = (candidate.s - sim.s + sim.line.length) % sim.line.length;
+        if (ahead > 0.1 && ahead < distance) dwellTime += sim.line.dwell;
+      }
+      best = Math.min(best, distance / sim.line.speed + dwellTime);
+    }
+    return best;
+  }
+
+  getJourneyOptions(stopId: string): JourneyOption[] {
+    return destinationOptions(stopId).flatMap((destination) => {
+      const plan = planJourney(stopId, destination.id);
+      if (!plan) return [];
+      return [{ destinationId: destination.id, destinationName: destination.name, plan, eta: this.etaToStop(plan.legs[0].lineId, plan.legs[0].fromStop) }];
+    });
+  }
+
+  selectJourney(stopId: string, destinationId: string) {
+    const plan = planJourney(stopId, destinationId);
+    if (!plan || plan.legs[0].fromStop.id !== stopId) return;
+    this.activeJourney = { plan, legIndex: 0 };
+    this.waitingStop = null;
+    const state = useGame.getState();
+    state.closeJourneyPicker();
+    state.pushToast(`Tujuan: ${plan.destinationName} · ${formatRupiah(plan.totalFare)} · ${formatDuration(plan.totalDuration)}`, 'info');
+    this.requestLock();
+  }
+
+  cancelJourney(silent = false) {
+    if (!this.activeJourney) return;
+    this.activeJourney = null;
+    if (!silent) useGame.getState().pushToast('Rencana perjalanan dibatalkan.', 'info');
   }
 
   requestLock() {
@@ -292,6 +356,7 @@ export class GameEngine {
     document.removeEventListener('mousemove', this.onMouseMove);
     this.canvas.removeEventListener('click', this.onCanvasClick);
     this.canvas.removeEventListener('wheel', this.onWheel);
+    useGame.getState().savePlayer(this.lastSafe);
     this.gl.getExtension('WEBGL_lose_context')?.loseContext();
     this.canvas.remove();
     if (document.pointerLockElement === this.canvas) document.exitPointerLock();
@@ -348,12 +413,12 @@ export class GameEngine {
 
   private onCanvasClick = () => {
     const st = useGame.getState();
-    if (st.phase === 'playing' && !st.showMap && !st.showHelp) this.requestLock();
+    if (st.phase === 'playing' && !st.showMap && !st.showHelp && !st.journeyPicker) this.requestLock();
   };
 
   private onMouseMove = (e: MouseEvent) => {
     const st = useGame.getState();
-    if (document.pointerLockElement !== this.canvas || st.phase !== 'playing' || st.showMap || st.showHelp) return;
+    if (document.pointerLockElement !== this.canvas || st.phase !== 'playing' || st.showMap || st.showHelp || st.journeyPicker) return;
     this.camYaw -= e.movementX * CAM.sens;
     this.camPitch += e.movementY * CAM.sens;
     this.camPitch = Math.max(CAM.minPitch, Math.min(CAM.maxPitch, this.camPitch));
@@ -392,7 +457,7 @@ export class GameEngine {
       st.closeOverlays();
       return;
     }
-    if (st.showMap || st.showHelp) return;
+    if (st.showMap || st.showHelp || st.journeyPicker) return;
     if (e.code === 'KeyE') this.onInteract();
   };
 
@@ -411,7 +476,14 @@ export class GameEngine {
   }
 
   private board(vi: number) {
-    const line = this.vehicles[vi].sim.line;
+    const sim = this.vehicles[vi].sim;
+    const stop = sim.atStop;
+    const journey = this.activeJourney;
+    const leg = journey?.plan.legs[journey.legIndex];
+    if (!journey || !leg || !stop || leg.fromStop.id !== stop.id) return;
+    const state = useGame.getState();
+    if (!state.spend(leg.fare)) return;
+
     this.riding = { vehicleIdx: vi };
     this.rideAlign = true;
     this.waitingStop = null;
@@ -420,11 +492,7 @@ export class GameEngine {
     this.player.air = false;
     this.player.yOff = 0;
     this.player.vy = 0;
-    const g = useGame.getState();
-    g.completeTask(line.mode === 'mrt' ? 'mrt' : line.mode === 'lrt' ? 'lrt' : line.mode === 'tram' ? 'tram' : 'bus');
-    this.modesTried.add(line.mode);
-    if (this.modesTried.size >= 3) g.completeTask('moda3');
-    g.pushToast(`Naik ${line.name} (${line.code})`, 'info');
+    state.pushToast(`Naik ${leg.code} menuju ${leg.toStop.name} · −${formatRupiah(leg.fare)}`, 'info');
   }
 
   private alight() {
@@ -432,6 +500,8 @@ export class GameEngine {
     const sim = this.vehicles[this.riding.vehicleIdx].sim;
     const stop = sim.atStop;
     if (!stop) return;
+    const journey = this.activeJourney;
+    const leg = journey?.plan.legs[journey.legIndex];
     this.riding = null;
     this.player.x = stop.x;
     this.player.z = stop.z;
@@ -441,8 +511,29 @@ export class GameEngine {
     this.player.footY = getGroundY(this.world, stop.x, stop.z);
     this.player.yaw = Math.atan2(stop.x - stop.px, stop.z - stop.pz);
     this.camYaw = this.player.yaw;
+    this.lastSafe = { x: this.player.x, z: this.player.z, yaw: this.player.yaw };
     this.promptNow = null;
     this.targetNow = null;
+
+    if (!journey || !leg || stop.id !== leg.toStop.id) {
+      this.cancelJourney(true);
+      useGame.getState().pushToast('Turun lebih awal. Rencana perjalanan dibatalkan.', 'info');
+      return;
+    }
+
+    const state = useGame.getState();
+    state.completeTask(leg.mode === 'mrt' ? 'mrt' : leg.mode === 'lrt' ? 'lrt' : leg.mode === 'tram' ? 'tram' : 'bus');
+    this.modesTried.add(leg.mode);
+    if (this.modesTried.size >= 3) state.completeTask('moda3');
+
+    if (journey.legIndex === journey.plan.legs.length - 1) {
+      state.completeJourney(journey.plan);
+      this.activeJourney = null;
+    } else {
+      journey.legIndex++;
+      const next = journey.plan.legs[journey.legIndex];
+      state.pushToast(`Transfer di ${stop.name}: lanjut ${next.code} dari ${next.fromStop.name}.`, 'info');
+    }
   }
 
   private startWaiting(stop: StopInfo) {
@@ -478,9 +569,20 @@ export class GameEngine {
     g.completeTask('kopi');
   }
 
+  private openJourneyPicker(stop: StopInfo) {
+    const state = useGame.getState();
+    state.openJourneyPicker({
+      stopId: stop.id,
+      stopName: stop.name,
+      lineCode: stop.lineCode,
+      options: this.getJourneyOptions(stop.id),
+    });
+    if (document.pointerLockElement === this.canvas) document.exitPointerLock();
+  }
+
   private onInteract() {
     const st = useGame.getState();
-    if (st.showMap || st.showHelp) return;
+    if (st.showMap || st.showHelp || st.journeyPicker) return;
     if (this.riding) {
       const sim = this.vehicles[this.riding.vehicleIdx].sim;
       if (sim.atStop) this.alight();
@@ -491,20 +593,26 @@ export class GameEngine {
       this.cancelWaiting();
       return;
     }
-    const t = this.targetNow;
-    if (!t) {
+    const target = this.targetNow;
+    if (!target) {
       if (this.onBike) this.returnBike();
       return;
     }
-    if (t.kind === 'stop') {
-      const vi = this.findVehicleAtStop(t.stop);
+    if (target.kind === 'stop') {
+      const journey = this.activeJourney;
+      const leg = journey?.plan.legs[journey.legIndex];
+      if (!leg || leg.fromStop.id !== target.stop.id) {
+        this.openJourneyPicker(target.stop);
+        return;
+      }
+      const vi = this.findVehicleAtStop(target.stop);
       if (vi >= 0) this.board(vi);
-      else this.startWaiting(t.stop);
-    } else if (t.kind === 'dock') {
+      else this.startWaiting(target.stop);
+    } else if (target.kind === 'dock') {
       if (this.onBike) this.returnBike();
       else this.rentBike();
     } else {
-      this.buyCoffee(t.warung);
+      this.buyCoffee(target.warung);
     }
   }
 
@@ -552,7 +660,7 @@ export class GameEngine {
   private update(dt: number) {
     const st = useGame.getState();
     const playing = st.phase === 'playing';
-    const uiBlocked = st.showMap || st.showHelp;
+    const uiBlocked = st.showMap || st.showHelp || !!st.journeyPicker;
 
     for (const v of this.vehicles) {
       v.sim.update(dt);
@@ -565,6 +673,7 @@ export class GameEngine {
 
     if (playing && !uiBlocked) {
       this.updatePlayer(dt);
+      if (!this.riding) this.lastSafe = { x: this.player.x, z: this.player.z, yaw: this.player.yaw };
     } else {
       if (this.riding) this.followVehicle();
       this.promptNow = null;
@@ -584,6 +693,11 @@ export class GameEngine {
     this.visuals.update(this.camera, this.player.x, this.player.z, this.camYaw);
 
     if (playing) {
+      this.saveTimer -= dt;
+      if (this.saveTimer <= 0) {
+        this.saveTimer = 5;
+        st.savePlayer(this.lastSafe);
+      }
       this.taskTimer -= dt;
       if (this.taskTimer <= 0) {
         this.taskTimer = 0.2;
@@ -729,6 +843,15 @@ export class GameEngine {
       }
     }
 
+    if (this.activeJourney) {
+      const leg = this.activeJourney.plan.legs[this.activeJourney.legIndex];
+      const distance = Math.hypot(px - leg.fromStop.x, pz - leg.fromStop.z);
+      if (distance < INTERACT_R.stop + 2) {
+        target = { kind: 'stop', stop: leg.fromStop };
+        targetRing = this.stopViews.find((view) => view.stop.id === leg.fromStop.id)?.ring ?? null;
+      }
+    }
+
     // pulse rings near the player
     const pulse = 1 + 0.07 * Math.sin(this.time * 4.2);
     const setRing = (ring: Mesh, s: number) => ring.scale.set(s, s, s);
@@ -751,19 +874,28 @@ export class GameEngine {
     this.targetNow = target;
     let prompt: PromptState | null = null;
     if (this.waitingStop) {
+      const eta = this.etaToStop(this.waitingStop.lineId, this.waitingStop);
       prompt = {
         tone: 'cancel',
         text: 'Batalkan menunggu',
-        sub: `${MODE_WORD[this.waitingStop.mode]} ${this.waitingStop.lineCode} di ${this.waitingStop.name}`,
+        sub: `${MODE_WORD[this.waitingStop.mode]} ${this.waitingStop.lineCode} · ${eta < 1 ? 'tiba di halte' : `±${formatEta(eta)}`}`,
       };
     } else if (target?.kind === 'stop') {
       const stop = target.stop;
-      const vi = this.findVehicleAtStop(stop);
-      const sub = `${stop.name}${stop.dir !== 0 ? ` · arah ${stop.toward}` : ''}`;
-      if (vi >= 0) {
-        prompt = { tone: 'board', text: `Naik ${MODE_WORD[stop.mode]} ${stop.lineCode}`, sub };
+      const journey = this.activeJourney;
+      const leg = journey?.plan.legs[journey.legIndex];
+      if (!leg || leg.fromStop.id !== stop.id) {
+        const transfer = leg && clusterId(stop) === clusterId(leg.fromStop);
+        prompt = transfer
+          ? { tone: 'plan', text: `Pindah ke platform ${leg.code}`, sub: `${leg.fromStop.name} · menuju ${leg.toStop.name}` }
+          : { tone: 'plan', text: 'Pilih tujuan perjalanan', sub: `${stop.name} · ${MODE_WORD[stop.mode]} ${stop.lineCode}` };
       } else {
-        prompt = { tone: 'wait', text: `Tunggu ${MODE_WORD[stop.mode]} ${stop.lineCode}`, sub };
+        const vi = this.findVehicleAtStop(stop);
+        const eta = this.etaToStop(stop.lineId, stop);
+        const sub = `${stop.name} → ${leg.toStop.name} · ${formatRupiah(leg.fare)}`;
+        prompt = vi >= 0
+          ? { tone: 'board', text: `Naik ${MODE_WORD[stop.mode]} ${stop.lineCode}`, sub }
+          : { tone: 'wait', text: `Tunggu ${MODE_WORD[stop.mode]} ${stop.lineCode}`, sub: `${sub} · ±${formatEta(eta)}` };
       }
     } else if (target?.kind === 'dock') {
       prompt = this.onBike
@@ -787,11 +919,16 @@ export class GameEngine {
       return;
     }
     const sim = this.vehicles[this.riding.vehicleIdx].sim;
+    const journey = this.activeJourney;
+    const leg = journey?.plan.legs[journey.legIndex];
     if (sim.atStop) {
+      const atDestination = leg?.toStop.id === sim.atStop.id;
       this.promptNow = {
         tone: 'alight',
-        text: `Turun di ${sim.atStop.name}`,
-        sub: `${MODE_WORD[sim.line.mode]} ${sim.line.code} · ${sim.line.name}`,
+        text: atDestination ? `Turun di tujuan ${sim.atStop.name}` : `Turun di ${sim.atStop.name}`,
+        sub: atDestination
+          ? `${sim.line.code} · perjalanan selesai`
+          : `${sim.line.code} · turun di sini akan membatalkan sisa perjalanan`,
       };
     } else {
       this.promptNow = null;
@@ -919,6 +1056,7 @@ export class GameEngine {
     if (key !== this.lastLocKey) {
       this.lastLocKey = key;
       useGame.setState({ city: loc.city, area: loc.area });
+      useGame.getState().discover(loc.area);
     }
   }
 
@@ -931,6 +1069,8 @@ export class GameEngine {
     }
 
     let ride: RideState | null = null;
+    const journey = this.activeJourney;
+    const journeyLeg = journey?.plan.legs[journey.legIndex];
     if (this.riding) {
       const sim = this.vehicles[this.riding.vehicleIdx].sim;
       const stops = sim.line.stops;
@@ -942,12 +1082,33 @@ export class GameEngine {
         modeLabel: MODE_LABEL[sim.line.mode],
         nextStop: next.name,
         atStop: sim.atStop ? sim.atStop.name : null,
+        destinationName: journey?.plan.destinationName ?? sim.line.stops[sim.nextIdx].name,
+        legIndex: journey?.legIndex ?? 0,
+        legCount: journey?.plan.legs.length ?? 1,
       };
     }
-    const rKey = ride ? `${ride.code}|${ride.nextStop}|${ride.atStop ?? ''}` : '';
+    const rKey = ride ? `${ride.code}|${ride.nextStop}|${ride.atStop ?? ''}|${ride.destinationName}|${ride.legIndex}` : '';
     if (rKey !== this.lastRideKey) {
       this.lastRideKey = rKey;
       useGame.setState({ riding: ride });
+    }
+
+    const activeJourney = journey && journeyLeg
+      ? {
+          destinationName: journey.plan.destinationName,
+          legIndex: journey.legIndex,
+          legCount: journey.plan.legs.length,
+          nextStop: journeyLeg.toStop.name,
+          lineCode: journeyLeg.code,
+          color: journeyLeg.color,
+        }
+      : null;
+    const jKey = activeJourney
+      ? `${activeJourney.destinationName}|${activeJourney.legIndex}|${activeJourney.nextStop}|${activeJourney.lineCode}`
+      : '';
+    if (jKey !== this.lastJourneyKey) {
+      this.lastJourneyKey = jKey;
+      useGame.setState({ activeJourney });
     }
 
     const wKey = this.waitingStop ? `${this.waitingStop.lineCode}|${this.waitingStop.name}` : '';

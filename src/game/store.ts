@@ -1,24 +1,30 @@
 import { create } from 'zustand';
+import type { JourneyOption, JourneyPlan } from './journey';
 
 export interface TaskDef {
   id: string;
   title: string;
   hint: string;
   points: number;
+  reward: number;
 }
 
 export const TASKS: TaskDef[] = [
-  { id: 'taman', title: 'Jalan sore di Taman Kota Selatan', hint: 'Taman di dalam loop Trem Selatan', points: 50 },
-  { id: 'tram', title: 'Naik Trem Selatan (T1)', hint: 'Trem lingkar pusat kota Selatan', points: 75 },
-  { id: 'mrt', title: 'Naik MRT (M1)', hint: 'Lintas cepat utara–selatan', points: 75 },
-  { id: 'bus', title: 'Jajal bus TransKota', hint: 'Bus lingkar B1 (Utara) atau B2 (Selatan)', points: 75 },
-  { id: 'lrt', title: 'Jajal LRT (L1)', hint: 'Lin timur–barat di Boulevard Persatuan', points: 75 },
-  { id: 'alun', title: 'Mampir ke Alun-Alun Utara', hint: 'Plaza dengan air mancur di Kota Utara', points: 50 },
-  { id: 'kampus', title: 'Kunjungi Kampus Utara', hint: 'Di sisi barat Stasiun Persatuan', points: 75 },
-  { id: 'sepeda', title: 'Pinjam sepeda bersama', hint: 'Dock sepeda hijau tersebar di dua kota', points: 50 },
-  { id: 'kopi', title: 'Ngopi di warung', hint: 'Warung di Pasar Lama, Taman Kota, atau Alun-Alun', points: 25 },
-  { id: 'gudang', title: 'Intip Kawasan Gudang', hint: 'Sudut timur laut Kota Utara', points: 50 },
-  { id: 'moda3', title: 'Coba 3 moda transportasi berbeda', hint: 'Trem, MRT, LRT, atau TransKota', points: 150 },
+  { id: 'taman', title: 'Jalan sore di Taman Kota Selatan', hint: 'Taman di dalam loop Trem Selatan', points: 50, reward: 0 },
+  { id: 'tram', title: 'Selesaikan perjalanan Trem (T1)', hint: 'Naik T1 lalu turun di halte tujuan', points: 75, reward: 0 },
+  { id: 'mrt', title: 'Selesaikan perjalanan MRT (M1)', hint: 'Lintas cepat utara–selatan', points: 75, reward: 0 },
+  { id: 'bus', title: 'Jajal bus TransKota', hint: 'Tiba di tujuan dengan B1 atau B2', points: 75, reward: 0 },
+  { id: 'lrt', title: 'Jajal LRT (L1)', hint: 'Lin timur–barat di Boulevard Persatuan', points: 75, reward: 0 },
+  { id: 'alun', title: 'Mampir ke Alun-Alun Utara', hint: 'Plaza dengan air mancur di Kota Utara', points: 50, reward: 0 },
+  { id: 'kampus', title: 'Kunjungi Kampus Utara', hint: 'Di sisi barat Stasiun Persatuan', points: 75, reward: 0 },
+  { id: 'sepeda', title: 'Pinjam sepeda bersama', hint: 'Dock sepeda hijau tersebar di dua kota', points: 50, reward: 0 },
+  { id: 'kopi', title: 'Ngopi di warung', hint: 'Warung di Pasar Lama, Taman Kota, atau Alun-Alun', points: 25, reward: 0 },
+  { id: 'gudang', title: 'Intip Kawasan Gudang', hint: 'Sudut timur laut Kota Utara', points: 50, reward: 0 },
+  { id: 'moda3', title: 'Coba 3 moda transportasi berbeda', hint: 'Selesaikan perjalanan Trem, MRT, LRT, atau bus', points: 150, reward: 0 },
+  { id: 'first-ride', title: 'Perjalanan pertama', hint: 'Pilih tujuan di halte dan tiba di stasiun tujuan', points: 100, reward: 10000 },
+  { id: 'transfer', title: 'Pindah tanpa tersesat', hint: 'Selesaikan perjalanan dengan minimal satu transfer', points: 150, reward: 15000 },
+  { id: 'explorer', title: 'Penjelajah dua kota', hint: 'Kunjungi 5 area berbeda', points: 200, reward: 20000 },
+  { id: 'regular', title: 'Pelanggan setia', hint: 'Selesaikan 10 perjalanan transit', points: 250, reward: 25000 },
 ];
 
 export type ToastKind = 'info' | 'success' | 'warn';
@@ -29,7 +35,7 @@ export interface Toast {
   kind: ToastKind;
 }
 
-export type PromptTone = 'board' | 'wait' | 'dock' | 'coffee' | 'alight' | 'cancel';
+export type PromptTone = 'board' | 'wait' | 'dock' | 'coffee' | 'alight' | 'cancel' | 'plan';
 
 export interface PromptState {
   text: string;
@@ -44,6 +50,31 @@ export interface RideState {
   modeLabel: string;
   nextStop: string;
   atStop: string | null;
+  destinationName: string;
+  legIndex: number;
+  legCount: number;
+}
+
+export interface ActiveJourneyHud {
+  destinationName: string;
+  legIndex: number;
+  legCount: number;
+  nextStop: string;
+  lineCode: string;
+  color: string;
+}
+
+export interface JourneyPickerState {
+  stopId: string;
+  stopName: string;
+  lineCode: string;
+  options: JourneyOption[];
+}
+
+export interface PlayerSnapshot {
+  x: number;
+  z: number;
+  yaw: number;
 }
 
 interface GameState {
@@ -54,10 +85,17 @@ interface GameState {
   prompt: PromptState | null;
   waiting: string | null;
   riding: RideState | null;
+  activeJourney: ActiveJourneyHud | null;
+  journeyPicker: JourneyPickerState | null;
   onBike: boolean;
   toasts: Toast[];
   tasks: Record<string, boolean>;
   points: number;
+  wallet: number;
+  journeyCount: number;
+  distanceKm: number;
+  discovered: string[];
+  savedPlayer: PlayerSnapshot | null;
   showMap: boolean;
   showHelp: boolean;
   locked: boolean;
@@ -68,107 +106,222 @@ interface GameState {
   setLocked: (v: boolean) => void;
   togglePerspective: () => void;
   completeTask: (id: string) => void;
+  addPoints: (amount: number) => void;
+  spend: (amount: number) => boolean;
+  completeJourney: (plan: JourneyPlan) => void;
+  discover: (area: string) => void;
+  savePlayer: (player: PlayerSnapshot) => void;
+  openJourneyPicker: (picker: JourneyPickerState) => void;
+  closeJourneyPicker: () => void;
   resetProgress: () => void;
   pushToast: (text: string, kind?: ToastKind) => void;
   dismissToast: (id: number) => void;
 }
 
-const PROGRESS_KEY = 'sambung-progress-v1';
+const PROGRESS_KEY = 'sambung-progress-v2';
+const OLD_PROGRESS_KEY = 'sambung-progress-v1';
 
 function emptyTasks(): Record<string, boolean> {
-  return Object.fromEntries(TASKS.map((t) => [t.id, false]));
+  return Object.fromEntries(TASKS.map((task) => [task.id, false]));
 }
 
-function loadProgress(): { tasks: Record<string, boolean>; points: number } {
-  const tasks = emptyTasks();
+interface SavedProgress {
+  tasks: Record<string, boolean>;
+  points: number;
+  wallet: number;
+  journeyCount: number;
+  distanceKm: number;
+  discovered: string[];
+  player: PlayerSnapshot | null;
+}
+
+function loadProgress(): SavedProgress {
+  const empty: SavedProgress = {
+    tasks: emptyTasks(),
+    points: 0,
+    wallet: 50000,
+    journeyCount: 0,
+    distanceKm: 0,
+    discovered: [],
+    player: null,
+  };
   try {
-    const raw = localStorage.getItem(PROGRESS_KEY);
-    if (!raw) return { tasks, points: 0 };
-    const data = JSON.parse(raw) as { tasks?: Record<string, unknown> } | null;
-    if (!data || typeof data !== 'object' || !data.tasks) return { tasks, points: 0 };
+    const raw = localStorage.getItem(PROGRESS_KEY) ?? localStorage.getItem(OLD_PROGRESS_KEY);
+    if (!raw) return empty;
+    const data = JSON.parse(raw) as Partial<SavedProgress> | null;
+    if (!data || typeof data !== 'object') return empty;
+    const tasks = emptyTasks();
     let points = 0;
-    for (const t of TASKS) {
-      if (data.tasks[t.id]) {
-        tasks[t.id] = true;
-        points += t.points;
+    for (const task of TASKS) {
+      if (data.tasks?.[task.id]) {
+        tasks[task.id] = true;
+        points += task.points;
       }
     }
-    return { tasks, points };
+    return {
+      tasks,
+      points,
+      wallet: typeof data.wallet === 'number' ? data.wallet : 50000,
+      journeyCount: typeof data.journeyCount === 'number' ? data.journeyCount : 0,
+      distanceKm: typeof data.distanceKm === 'number' ? data.distanceKm : 0,
+      discovered: Array.isArray(data.discovered) ? data.discovered.filter((v): v is string => typeof v === 'string') : [],
+      player:
+        data.player && Number.isFinite(data.player.x) && Number.isFinite(data.player.z) && Number.isFinite(data.player.yaw)
+          ? data.player
+          : null,
+    };
   } catch {
-    return { tasks, points: 0 };
-  }
-}
-
-function saveProgress(tasks: Record<string, boolean>, points: number) {
-  try {
-    localStorage.setItem(PROGRESS_KEY, JSON.stringify({ tasks, points }));
-  } catch {
-    /* storage unavailable */
+    return empty;
   }
 }
 
 let toastSeq = 1;
 const initial = loadProgress();
 
-export const useGame = create<GameState>((set, get) => ({
-  phase: 'title',
-  perspective: 'third',
-  city: 'Provinsi Banten',
-  area: 'Kota Selatan',
-  prompt: null,
-  waiting: null,
-  riding: null,
-  onBike: false,
-  toasts: [],
-  tasks: initial.tasks,
-  points: initial.points,
-  showMap: false,
-  showHelp: false,
-  locked: false,
-
-  start: () => set({ phase: 'playing' }),
-  toggleMap: () => set((s) => ({ showMap: !s.showMap, showHelp: false })),
-  toggleHelp: () => set((s) => ({ showHelp: !s.showHelp, showMap: false })),
-  closeOverlays: () => set({ showMap: false, showHelp: false }),
-  setLocked: (v) => set({ locked: v }),
-  togglePerspective: () => set((s) => ({ perspective: s.perspective === 'third' ? 'first' : 'third' })),
-
-  completeTask: (id) => {
-    const st = get();
-    if (st.tasks[id]) return;
-    const def = TASKS.find((t) => t.id === id);
-    if (!def) return;
-    set({ tasks: { ...st.tasks, [id]: true }, points: st.points + def.points });
-    saveProgress(get().tasks, get().points);
-    get().pushToast(`Tugas selesai: ${def.title} (+${def.points} poin)`, 'success');
-    const allDone = TASKS.every((t) => t.id === id || get().tasks[t.id]);
-    if (allDone) {
-      window.setTimeout(() => {
-        get().pushToast('Semua tugas selesai — kamu Juara Mobilitas Sambung!', 'success');
-      }, 700);
-    }
-  },
-
-  resetProgress: () => {
+export const useGame = create<GameState>((set, get) => {
+  const persist = () => {
+    const state = get();
     try {
-      localStorage.removeItem(PROGRESS_KEY);
+      localStorage.setItem(
+        PROGRESS_KEY,
+        JSON.stringify({
+          tasks: state.tasks,
+          points: state.points,
+          wallet: state.wallet,
+          journeyCount: state.journeyCount,
+          distanceKm: state.distanceKm,
+          discovered: state.discovered,
+          player: state.savedPlayer,
+        } satisfies SavedProgress),
+      );
     } catch {
       /* storage unavailable */
     }
-    set({ tasks: emptyTasks(), points: 0 });
-    get().pushToast('Progres tugas direset — mulai lagi dari nol.', 'info');
-  },
+  };
 
-  pushToast: (text, kind = 'info') => {
-    const id = toastSeq++;
-    set((s) => ({ toasts: [...s.toasts.slice(-3), { id, text, kind }] }));
-    window.setTimeout(() => {
-      const cur = get();
-      if (cur.toasts.some((t) => t.id === id)) {
-        set({ toasts: cur.toasts.filter((t) => t.id !== id) });
+  return {
+    phase: 'title',
+    perspective: 'third',
+    city: 'Provinsi Banten',
+    area: 'Kota Selatan',
+    prompt: null,
+    waiting: null,
+    riding: null,
+    activeJourney: null,
+    journeyPicker: null,
+    onBike: false,
+    toasts: [],
+    tasks: initial.tasks,
+    points: initial.points,
+    wallet: initial.wallet,
+    journeyCount: initial.journeyCount,
+    distanceKm: initial.distanceKm,
+    discovered: initial.discovered,
+    savedPlayer: initial.player,
+    showMap: false,
+    showHelp: false,
+    locked: false,
+
+    start: () => set({ phase: 'playing' }),
+    toggleMap: () => set((state) => ({ showMap: !state.showMap, showHelp: false, journeyPicker: null })),
+    toggleHelp: () => set((state) => ({ showHelp: !state.showHelp, showMap: false, journeyPicker: null })),
+    closeOverlays: () => set({ showMap: false, showHelp: false, journeyPicker: null }),
+    setLocked: (locked) => set({ locked }),
+    togglePerspective: () => set((state) => ({ perspective: state.perspective === 'third' ? 'first' : 'third' })),
+
+    completeTask: (id) => {
+      const state = get();
+      if (state.tasks[id]) return;
+      const def = TASKS.find((task) => task.id === id);
+      if (!def) return;
+      set({
+        tasks: { ...state.tasks, [id]: true },
+        points: state.points + def.points,
+        wallet: state.wallet + def.reward,
+      });
+      persist();
+      const reward = def.reward ? ` · +Rp${def.reward.toLocaleString('id-ID')}` : '';
+      get().pushToast(`Tugas selesai: ${def.title} (+${def.points} poin${reward})`, 'success');
+      if (TASKS.every((task) => get().tasks[task.id])) {
+        window.setTimeout(() => get().pushToast('Semua tugas selesai — kamu Juara Mobilitas Sambung!', 'success'), 700);
       }
-    }, 4200);
-  },
+    },
 
-  dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
-}));
+    addPoints: (amount) => {
+      if (amount <= 0) return;
+      set((state) => ({ points: state.points + amount }));
+      persist();
+    },
+
+    spend: (amount) => {
+      const state = get();
+      if (state.wallet < amount) {
+        state.pushToast(`Saldo kurang. Butuh Rp${amount.toLocaleString('id-ID')}.`, 'warn');
+        return false;
+      }
+      set({ wallet: state.wallet - amount });
+      persist();
+      return true;
+    },
+
+    completeJourney: (plan) => {
+      const state = get();
+      const journeys = state.journeyCount + 1;
+      const distanceKm = state.distanceKm + (plan.totalDistance * 5) / 1000;
+      set({ journeyCount: journeys, distanceKm, points: state.points + 20 });
+      persist();
+      if (journeys === 1) get().completeTask('first-ride');
+      if (plan.transfers > 0) get().completeTask('transfer');
+      if (journeys >= 10) get().completeTask('regular');
+      get().pushToast(`Tiba di ${plan.destinationName}. +20 poin perjalanan!`, 'success');
+    },
+
+    discover: (area) => {
+      const state = get();
+      if (state.discovered.includes(area)) return;
+      set({ discovered: [...state.discovered, area] });
+      persist();
+      if (get().discovered.length >= 5) get().completeTask('explorer');
+    },
+
+    savePlayer: (player) => {
+      set({ savedPlayer: player });
+      persist();
+    },
+
+    openJourneyPicker: (journeyPicker) => set({ journeyPicker, showMap: false, showHelp: false }),
+    closeJourneyPicker: () => set({ journeyPicker: null }),
+
+    resetProgress: () => {
+      try {
+        localStorage.removeItem(PROGRESS_KEY);
+        localStorage.removeItem(OLD_PROGRESS_KEY);
+      } catch {
+        /* storage unavailable */
+      }
+      set({
+        tasks: emptyTasks(),
+        points: 0,
+        wallet: 50000,
+        journeyCount: 0,
+        distanceKm: 0,
+        discovered: [],
+        savedPlayer: null,
+      });
+      get().pushToast('Progres direset — mulai lagi dari nol.', 'info');
+    },
+
+    pushToast: (text, kind = 'info') => {
+      const id = toastSeq++;
+      set((state) => ({ toasts: [...state.toasts.slice(-3), { id, text, kind }] }));
+      window.setTimeout(() => {
+        const current = get();
+        if (current.toasts.some((toast) => toast.id === id)) {
+          set({ toasts: current.toasts.filter((toast) => toast.id !== id) });
+        }
+      }, 4200);
+    },
+
+    dismissToast: (id) => set((state) => ({ toasts: state.toasts.filter((toast) => toast.id !== id) })),
+  };
+});

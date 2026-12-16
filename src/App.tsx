@@ -3,11 +3,20 @@ import { useGame, TASKS } from './game/store';
 import { GameEngine } from './game/engine';
 import { Minimap } from './game/minimap';
 import { LINES } from './game/transit';
+import { formatDuration, formatEta, formatRupiah } from './game/journey';
 import { WORLD } from './game/layout';
 
 const TOTAL_POINTS = TASKS.reduce((a, t) => a + t.points, 0);
 
 const MODE_TEXT: Record<string, string> = { mrt: 'MRT', lrt: 'LRT', tram: 'Trem', bus: 'Bus' };
+
+function rankFor(points: number): string {
+  if (points >= 900) return 'Juara Mobilitas';
+  if (points >= 600) return 'Penjelajah Kota';
+  if (points >= 350) return 'Kommuter Andal';
+  if (points >= 150) return 'Penumpang Baru';
+  return 'Warga Sambung';
+}
 
 export default function App() {
   const mountRef = useRef<HTMLDivElement>(null);
@@ -123,12 +132,17 @@ function Hud({ engine }: { engine: GameEngine }) {
   const showMap = useGame((s) => s.showMap);
   const showHelp = useGame((s) => s.showHelp);
   const riding = useGame((s) => s.riding);
+  const activeJourney = useGame((s) => s.activeJourney);
+  const journeyPicker = useGame((s) => s.journeyPicker);
   const waiting = useGame((s) => s.waiting);
   const prompt = useGame((s) => s.prompt);
   const onBike = useGame((s) => s.onBike);
   const toasts = useGame((s) => s.toasts);
   const tasks = useGame((s) => s.tasks);
   const points = useGame((s) => s.points);
+  const wallet = useGame((s) => s.wallet);
+  const journeyCount = useGame((s) => s.journeyCount);
+  const distanceKm = useGame((s) => s.distanceKm);
   const closeOverlays = useGame((s) => s.closeOverlays);
   const toggleMap = useGame((s) => s.toggleMap);
   const toggleHelp = useGame((s) => s.toggleHelp);
@@ -178,6 +192,17 @@ function Hud({ engine }: { engine: GameEngine }) {
                 Dalam {riding.modeLabel} {riding.code}
               </div>
             )}
+            {activeJourney && !riding && (
+              <div className="journey-chip" style={{ borderColor: activeJourney.color }}>
+                <span className="journey-chip-label">Tujuan</span>
+                <b>{activeJourney.destinationName}</b>
+                <span>{activeJourney.lineCode} → {activeJourney.nextStop}</span>
+              </div>
+            )}
+            <div className="wallet-chip">
+              <span>Saldo</span>
+              <b>{formatRupiah(wallet)}</b>
+            </div>
           </div>
 
           <div className="hud-top-right">
@@ -219,6 +244,9 @@ function Hud({ engine }: { engine: GameEngine }) {
                   <div className="ride-next">
                     {riding.atStop ? `Berhenti di ${riding.atStop}` : `Stasiun berikutnya: ${riding.nextStop}`}
                   </div>
+                  <div className="ride-destination">
+                    Tujuan {riding.destinationName} · leg {riding.legIndex + 1}/{riding.legCount}
+                  </div>
                 </div>
               </div>
             )}
@@ -243,6 +271,10 @@ function Hud({ engine }: { engine: GameEngine }) {
             <div className="task-progress">
               <div className="task-progress-fill" style={{ width: `${(points / TOTAL_POINTS) * 100}%` }} />
             </div>
+            <div className="task-meta">
+              <span>{rankFor(points)}</span>
+              <span>{journeyCount} perjalanan · {distanceKm.toFixed(1)} km</span>
+            </div>
             {tasksOpen && (
               <ul className="task-list">
                 {TASKS.map((t) => (
@@ -251,7 +283,7 @@ function Hud({ engine }: { engine: GameEngine }) {
                     <div>
                       <div className="task-title">{t.title}</div>
                       <div className="task-hint">
-                        {t.hint} · +{t.points}
+                        {t.hint} · +{t.points} poin{t.reward > 0 ? ` · ${formatRupiah(t.reward)}` : ''}
                       </div>
                     </div>
                   </li>
@@ -269,13 +301,68 @@ function Hud({ engine }: { engine: GameEngine }) {
             </div>
           </div>
 
-          {!locked && !showMap && !showHelp && <div className="lock-hint">Klik di layar untuk mengunci kursor &amp; melanjutkan</div>}
+          {!locked && !showMap && !showHelp && !journeyPicker && <div className="lock-hint">Klik di layar untuk mengunci kursor &amp; melanjutkan</div>}
         </div>
       )}
 
       {playing && showMap && <MapOverlay engine={engine} onClose={closeOverlays} />}
       {playing && showHelp && <HelpOverlay onClose={closeOverlays} />}
+      {playing && journeyPicker && <JourneyOverlay engine={engine} onClose={closeOverlays} />}
     </>
+  );
+}
+
+function JourneyOverlay({ engine, onClose }: { engine: GameEngine; onClose: () => void }) {
+  const picker = useGame((s) => s.journeyPicker);
+  const wallet = useGame((s) => s.wallet);
+  const [, refresh] = useState(0);
+  useEffect(() => {
+    const timer = window.setInterval(() => refresh((value) => value + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+  if (!picker) return null;
+  const options = engine.getJourneyOptions(picker.stopId);
+  return (
+    <div className="overlay-backdrop" onClick={onClose}>
+      <div className="overlay-card journey-card" onClick={(event) => event.stopPropagation()}>
+        <div className="overlay-head">
+          <div>
+            <div className="journey-eyebrow">Rencana perjalanan · {picker.lineCode}</div>
+            <h2>Mau ke mana?</h2>
+            <p>Berangkat dari {picker.stopName}</p>
+          </div>
+          <div className="journey-head-actions">
+            <div className="journey-wallet">Saldo <b>{formatRupiah(wallet)}</b></div>
+            <button className="overlay-close" onClick={onClose}>Tutup <kbd>Esc</kbd></button>
+          </div>
+        </div>
+        <div className="journey-options">
+          {options.map((option) => {
+            const route = option.plan.legs.map((leg) => leg.code).join(' → ');
+            const affordable = option.plan.totalFare <= wallet;
+            return (
+              <button
+                key={option.destinationId}
+                className={`journey-option ${affordable ? '' : 'unaffordable'}`}
+                onClick={() => engine.selectJourney(picker.stopId, option.destinationId)}
+              >
+                <span className="journey-route-dot" style={{ background: option.plan.legs[0].color }} />
+                <span className="journey-option-main">
+                  <b>{option.destinationName}</b>
+                  <span>{route}{option.plan.transfers > 0 ? ` · ${option.plan.transfers} transfer` : ' · langsung'}</span>
+                </span>
+                <span className="journey-option-stats">
+                  <b>{formatDuration(option.plan.totalDuration)}</b>
+                  <span>Kendaraan ±{formatEta(option.eta)}</span>
+                </span>
+                <span className="journey-fare">{formatRupiah(option.plan.totalFare)}</span>
+              </button>
+            );
+          })}
+        </div>
+        <div className="journey-footer">Tarif dibayar saat naik. Turun di halte lain akan membatalkan sisa perjalanan.</div>
+      </div>
+    </div>
   );
 }
 
@@ -419,15 +506,13 @@ function HelpOverlay({ onClose }: { onClose: () => void }) {
             <ol className="help-steps">
               <li>Dekati halte atau stasiun — tandai lingkaran berwarna di lantai.</li>
               <li>
-                Tekan <kbd>E</kbd>. Kalau kendaraan sedang berhenti, kamu langsung naik. Kalau belum, kamu menunggu
-                di halte itu.
+                Tekan <kbd>E</kbd>, pilih tujuan, lalu periksa rute, transfer, perkiraan kedatangan, dan tarif.
               </li>
               <li>
-                Saat kendaraan tiba, kamu naik otomatis. Sedikit bergerak atau tekan <kbd>E</kbd> untuk batal
-                menunggu.
+                Tekan <kbd>E</kbd> lagi untuk menunggu atau naik. Tarif terpotong saldo saat kamu naik.
               </li>
               <li>
-                Saat kendaraan berhenti di halte tujuan, tekan <kbd>E</kbd> untuk turun.
+                Tekan <kbd>E</kbd> saat berhenti di halte tujuan. Untuk transfer, ikuti petunjuk platform berikutnya.
               </li>
             </ol>
             <h3>Sepeda Bersama</h3>
@@ -453,7 +538,7 @@ function HelpOverlay({ onClose }: { onClose: () => void }) {
           </section>
         </div>
         <div className="help-footer">
-          <span>Progres tugas tersimpan otomatis di peramban ini.</span>
+          <span>Progres, saldo, dan posisi terakhir tersimpan otomatis di peramban ini.</span>
           <button className="help-reset" onClick={() => resetProgress()}>
             Reset progres
           </button>

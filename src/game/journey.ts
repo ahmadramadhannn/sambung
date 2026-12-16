@@ -1,0 +1,190 @@
+import { LINES, type LineMode, type StopInfo } from './transit';
+
+export interface JourneyLeg {
+  lineId: string;
+  code: string;
+  name: string;
+  color: string;
+  mode: LineMode;
+  fromStop: StopInfo;
+  toStop: StopInfo;
+  stopCount: number;
+  distance: number;
+  duration: number;
+  fare: number;
+}
+
+export interface JourneyPlan {
+  destinationId: string;
+  destinationName: string;
+  legs: JourneyLeg[];
+  totalFare: number;
+  totalDistance: number;
+  totalDuration: number;
+  transfers: number;
+}
+
+export interface JourneyOption {
+  destinationId: string;
+  destinationName: string;
+  plan: JourneyPlan;
+  eta: number;
+}
+
+export const MODE_FARE: Record<LineMode, number> = { mrt: 8000, lrt: 6000, tram: 3000, bus: 4000 };
+
+const STOPS = LINES.flatMap((line) => line.stops);
+const STOP_BY_ID = new Map(STOPS.map((stop) => [stop.id, stop]));
+const CLUSTERS = new Map<string, StopInfo[]>();
+for (const stop of STOPS) {
+  const key = stop.name.toLowerCase();
+  const list = CLUSTERS.get(key);
+  if (list) list.push(stop);
+  else CLUSTERS.set(key, [stop]);
+}
+
+export function clusterId(stop: StopInfo): string {
+  return stop.name.toLowerCase();
+}
+
+export function getStop(id: string): StopInfo | undefined {
+  return STOP_BY_ID.get(id);
+}
+
+function rideLeg(lineId: string, from: StopInfo, to: StopInfo): JourneyLeg | null {
+  const line = LINES.find((candidate) => candidate.id === lineId);
+  if (!line || from.lineId !== lineId || to.lineId !== lineId) return null;
+  const fromIdx = line.stops.findIndex((stop) => stop.id === from.id);
+  const toIdx = line.stops.findIndex((stop) => stop.id === to.id);
+  if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return null;
+  const stopCount = (toIdx - fromIdx + line.stops.length) % line.stops.length;
+  const distance = (to.s - from.s + line.length) % line.length;
+  return {
+    lineId,
+    code: line.code,
+    name: line.name,
+    color: line.color,
+    mode: line.mode,
+    fromStop: from,
+    toStop: to,
+    stopCount,
+    distance,
+    duration: distance / line.speed + Math.max(0, stopCount - 1) * line.dwell,
+    fare: MODE_FARE[line.mode],
+  };
+}
+
+export function planJourney(fromId: string, destinationId: string): JourneyPlan | null {
+  const from = STOP_BY_ID.get(fromId);
+  const destination = STOP_BY_ID.get(destinationId);
+  if (!from || !destination || clusterId(from) === clusterId(destination)) return null;
+
+  interface Node {
+    id: string;
+    cost: number;
+  }
+  const costs = new Map<string, number>([[from.id, 0]]);
+  const previous = new Map<string, { id: string; leg: JourneyLeg | null }>();
+  const queue: Node[] = [{ id: from.id, cost: 0 }];
+  const goalCluster = clusterId(destination);
+  let goalId: string | null = null;
+
+  while (queue.length) {
+    queue.sort((a, b) => a.cost - b.cost);
+    const current = queue.shift()!;
+    if (current.cost !== costs.get(current.id)) continue;
+    const stop = STOP_BY_ID.get(current.id)!;
+    if (clusterId(stop) === goalCluster) {
+      goalId = current.id;
+      break;
+    }
+
+    const push = (id: string, cost: number, leg: JourneyLeg | null) => {
+      if (cost >= (costs.get(id) ?? Number.POSITIVE_INFINITY)) return;
+      costs.set(id, cost);
+      previous.set(id, { id: current.id, leg });
+      queue.push({ id, cost });
+    };
+
+    const line = LINES.find((candidate) => candidate.id === stop.lineId)!;
+    const fromIdx = line.stops.findIndex((candidate) => candidate.id === stop.id);
+    for (let step = 1; step < line.stops.length; step++) {
+      const to = line.stops[(fromIdx + step) % line.stops.length];
+      const leg = rideLeg(line.id, stop, to);
+      if (leg) push(to.id, current.cost + leg.duration, leg);
+    }
+
+    for (const transfer of CLUSTERS.get(clusterId(stop)) ?? []) {
+      if (transfer.id !== stop.id) push(transfer.id, current.cost + 35, null);
+    }
+  }
+
+  if (!goalId) return null;
+  const legs: JourneyLeg[] = [];
+  let cursor = goalId;
+  while (cursor !== from.id) {
+    const prev = previous.get(cursor);
+    if (!prev) return null;
+    if (prev.leg) legs.push(prev.leg);
+    cursor = prev.id;
+  }
+  legs.reverse();
+  if (!legs.length) return null;
+
+  const merged: JourneyLeg[] = [];
+  for (const leg of legs) {
+    const last = merged[merged.length - 1];
+    if (last && last.lineId === leg.lineId && last.toStop.id === leg.fromStop.id) {
+      last.toStop = leg.toStop;
+      last.stopCount += leg.stopCount;
+      last.distance += leg.distance;
+      last.duration += leg.duration;
+    } else {
+      merged.push({ ...leg });
+    }
+  }
+
+  return {
+    destinationId,
+    destinationName: destination.name,
+    legs: merged,
+    totalFare: merged.reduce((sum, leg) => sum + leg.fare, 0),
+    totalDistance: merged.reduce((sum, leg) => sum + leg.distance, 0),
+    totalDuration: merged.reduce((sum, leg) => sum + leg.duration, 0),
+    transfers: Math.max(0, merged.length - 1),
+  };
+}
+
+export function destinationOptions(fromId: string): { id: string; name: string }[] {
+  const from = STOP_BY_ID.get(fromId);
+  if (!from) return [];
+  const seen = new Set<string>();
+  const options: { id: string; name: string }[] = [];
+  for (const stop of STOPS) {
+    const cluster = clusterId(stop);
+    if (cluster === clusterId(from) || seen.has(cluster)) continue;
+    seen.add(cluster);
+    options.push({ id: stop.id, name: stop.name });
+  }
+  return options.sort((a, b) => {
+    const pa = planJourney(fromId, a.id);
+    const pb = planJourney(fromId, b.id);
+    return (pa?.totalDuration ?? Infinity) - (pb?.totalDuration ?? Infinity);
+  });
+}
+
+export function formatDuration(seconds: number): string {
+  const mins = Math.max(1, Math.round(seconds / 60));
+  return `${mins} mnt`;
+}
+
+export function formatEta(seconds: number): string {
+  if (!Number.isFinite(seconds)) return '—';
+  if (seconds < 15) return 'sebentar';
+  if (seconds < 60) return `${Math.round(seconds)} d`;
+  return formatDuration(seconds);
+}
+
+export function formatRupiah(value: number): string {
+  return `Rp${value.toLocaleString('id-ID')}`;
+}
