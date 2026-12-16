@@ -1,6 +1,20 @@
-import * as THREE from 'three';
-import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { Mat4, Quat, Transform, Vec3, type Mesh } from 'ogl';
 import { WORLD, getGroundY, type WorldData } from './layout';
+import {
+  GeoBuilder,
+  boxGeo,
+  instancedMesh,
+  makeInstanced,
+  setLitMaterial,
+  sphereGeo,
+  torusGeo,
+  trs,
+  tubeGeo,
+  xformGeo,
+  type Gfx,
+  type InstancedData,
+  type RawGeo,
+} from './render';
 
 export interface Ambient {
   update(dt: number): void;
@@ -57,20 +71,12 @@ function loopPoint(loop: PedLoop, s: number): LoopPoint {
   return { x: loop.x0, z: loop.z1 - t, dx: 0, dz: -1 };
 }
 
-function tube(r: number, a: [number, number, number], b: [number, number, number]): THREE.BufferGeometry {
-  const va = new THREE.Vector3(a[0], a[1], a[2]);
-  const vb = new THREE.Vector3(b[0], b[1], b[2]);
-  const geo = new THREE.CylinderGeometry(r, r, va.distanceTo(vb), 6);
-  const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), vb.clone().sub(va).normalize());
-  geo.applyMatrix4(new THREE.Matrix4().compose(va.add(vb).multiplyScalar(0.5), q, new THREE.Vector3(1, 1, 1)));
-  return geo;
+function moved(g: RawGeo, x: number, y: number, z: number): RawGeo {
+  return xformGeo(g, trs(x, y, z));
 }
 
-function box(w: number, h: number, d: number, x: number, y: number, z: number, rx = 0): THREE.BufferGeometry {
-  const geo = new THREE.BoxGeometry(w, h, d);
-  if (rx !== 0) geo.rotateX(rx);
-  geo.translate(x, y, z);
-  return geo;
+function rotatedX(g: RawGeo, rx: number): RawGeo {
+  return xformGeo(g, trs(0, 0, 0, 0, 1, rx));
 }
 
 interface Ped {
@@ -92,21 +98,10 @@ interface Cyclist {
   speed: number;
 }
 
-export function buildAmbient(scene: THREE.Scene, world: WorldData): Ambient {
+export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData): Ambient {
+  const gl = gfx.gl;
   const rng = mulberry32(20261216);
   const pickHex = (palette: number[]) => palette[Math.floor(rng() * palette.length) % palette.length];
-
-  const paint = new THREE.MeshStandardMaterial({ roughness: 0.85 });
-  const rubber = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.8 });
-  const color = new THREE.Color();
-
-  const instanced = (geo: THREE.BufferGeometry, mat: THREE.Material, count: number) => {
-    const mesh = new THREE.InstancedMesh(geo, mat, count);
-    mesh.castShadow = true;
-    mesh.frustumCulled = false;
-    scene.add(mesh);
-    return mesh;
-  };
 
   // ---------- pedestrians on block sidewalks ----------
   const pedLoops: PedLoop[] = [];
@@ -146,78 +141,66 @@ export function buildAmbient(scene: THREE.Scene, world: WorldData): Ambient {
   }
   const NP = peds.length;
 
-  const torsoGeo = new THREE.BoxGeometry(0.42, 0.6, 0.26);
-  torsoGeo.translate(0, 1.16, 0);
-  const headGeo = new THREE.SphereGeometry(0.19, 10, 8);
-  headGeo.translate(0, 1.66, 0);
-  const legGeo = mergeGeometries(
-    [
-      new THREE.BoxGeometry(0.17, 0.7, 0.2).translate(0, -0.35, 0),
-      new THREE.BoxGeometry(0.18, 0.12, 0.32).translate(0, -0.72, 0.05),
-    ],
-    false,
-  )!;
-  const armGeo = new THREE.BoxGeometry(0.13, 0.54, 0.15);
-  armGeo.translate(0, -0.27, 0);
+  const torsoRaw = new GeoBuilder().add(boxGeo(0.42, 0.6, 0.26), trs(0, 1.16, 0)).build();
+  const headRaw = new GeoBuilder().add(sphereGeo(0.19, 10, 8), trs(0, 1.66, 0)).build();
+  const legRaw = new GeoBuilder()
+    .add(boxGeo(0.17, 0.7, 0.2), trs(0, -0.35, 0))
+    .add(boxGeo(0.18, 0.12, 0.32), trs(0, -0.72, 0.05))
+    .build();
+  const armRaw = new GeoBuilder().add(boxGeo(0.13, 0.54, 0.15), trs(0, -0.27, 0)).build();
 
-  const torsoM = instanced(torsoGeo, paint, NP);
-  const headM = instanced(headGeo, paint, NP);
-  const legLM = instanced(legGeo, paint, NP);
-  const legRM = instanced(legGeo, paint, NP);
-  const armLM = instanced(armGeo, paint, NP);
-  const armRM = instanced(armGeo, paint, NP);
-  const pedMeshes = [torsoM, headM, legLM, legRM, armLM, armRM];
+  const torsoD = makeInstanced(gl, torsoRaw, NP, true);
+  const headD = makeInstanced(gl, headRaw, NP, true);
+  const legLD = makeInstanced(gl, legRaw, NP, true);
+  const legRD = makeInstanced(gl, legRaw, NP, true);
+  const armLD = makeInstanced(gl, armRaw, NP, true);
+  const armRD = makeInstanced(gl, armRaw, NP, true);
+  const pedData = [torsoD, headD, legLD, legRD, armLD, armRD];
+  for (const d of pedData) {
+    const mesh: Mesh = instancedMesh(gfx, d, gfx.litInstColor, true);
+    setLitMaterial(mesh, gfx.litInstColor, [1, 1, 1]);
+    scene.addChild(mesh);
+  }
 
   peds.forEach((_, i) => {
     const jacket = pickHex(JACKETS);
     const pants = pickHex(PANTS);
     const skin = pickHex(SKINS);
-    torsoM.setColorAt(i, color.setHex(jacket));
-    armLM.setColorAt(i, color);
-    armRM.setColorAt(i, color);
-    legLM.setColorAt(i, color.setHex(pants));
-    legRM.setColorAt(i, color);
-    headM.setColorAt(i, color.setHex(skin));
+    torsoD.setColor(i, jacket);
+    armLD.setColor(i, jacket);
+    armRD.setColor(i, jacket);
+    legLD.setColor(i, pants);
+    legRD.setColor(i, pants);
+    headD.setColor(i, skin);
   });
-  for (const m of pedMeshes) if (m.instanceColor) m.instanceColor.needsUpdate = true;
 
   // ---------- cyclists on the boulevard bike lanes ----------
-  const wheelGeo = mergeGeometries(
-    [-0.56, 0.56].map((wz) => new THREE.TorusGeometry(0.33, 0.045, 6, 16).rotateY(Math.PI / 2).translate(0, 0.34, wz)),
-    false,
-  )!;
-  const frameGeo = mergeGeometries(
-    [
-      tube(0.035, [0, 0.34, -0.56], [0, 0.36, -0.08]),
-      tube(0.035, [0, 0.36, -0.08], [0, 0.93, -0.28]),
-      tube(0.04, [0, 0.36, -0.08], [0, 0.98, 0.42]),
-      tube(0.035, [0, 0.88, -0.26], [0, 0.95, 0.4]),
-      tube(0.035, [0, 0.34, 0.56], [0, 0.86, 0.62]),
-      tube(0.035, [0, 0.86, 0.62], [0, 1.02, 0.42]),
-      box(0.52, 0.06, 0.07, 0, 1.04, 0.42),
-      box(0.17, 0.07, 0.3, 0, 0.97, -0.3),
-      box(0.32, 0.22, 0.24, 0, 0.86, 0.64),
-    ],
-    false,
-  )!;
-  const upperParts: THREE.BufferGeometry[] = [box(0.4, 0.58, 0.28, 0, 1.28, 0.02, 0.22)];
-  const riderLegParts: THREE.BufferGeometry[] = [];
+  const wheelGeo = new GeoBuilder()
+    .add(torusGeo(0.33, 0.045, 6, 16), trs(0, 0.34, -0.56, Math.PI / 2))
+    .add(torusGeo(0.33, 0.045, 6, 16), trs(0, 0.34, 0.56, Math.PI / 2))
+    .build();
+  const frameGeo = new GeoBuilder()
+    .add(tubeGeo([0, 0.34, -0.56], [0, 0.36, -0.08], 0.035, 6))
+    .add(tubeGeo([0, 0.36, -0.08], [0, 0.93, -0.28], 0.035, 6))
+    .add(tubeGeo([0, 0.36, -0.08], [0, 0.98, 0.42], 0.04, 6))
+    .add(tubeGeo([0, 0.88, -0.26], [0, 0.95, 0.4], 0.035, 6))
+    .add(tubeGeo([0, 0.34, 0.56], [0, 0.86, 0.62], 0.035, 6))
+    .add(tubeGeo([0, 0.86, 0.62], [0, 1.02, 0.42], 0.035, 6))
+    .add(boxGeo(0.52, 0.06, 0.07), trs(0, 1.04, 0.42))
+    .add(boxGeo(0.17, 0.07, 0.3), trs(0, 0.97, -0.3))
+    .add(boxGeo(0.32, 0.22, 0.24), trs(0, 0.86, 0.64))
+    .build();
+
+  const upperB = new GeoBuilder();
+  upperB.add(boxGeo(0.4, 0.58, 0.28), trs(0, 1.28, 0.02, 0, 1, 0.22));
+  const riderLegB = new GeoBuilder();
   for (const sx of [-1, 1]) {
-    const arm = new THREE.BoxGeometry(0.13, 0.52, 0.15);
-    arm.translate(0, -0.26, 0);
-    arm.rotateX(-0.65);
-    arm.translate(sx * 0.27, 1.52, 0.06);
-    upperParts.push(arm);
-    const leg = new THREE.BoxGeometry(0.16, 0.62, 0.2);
-    leg.translate(0, -0.31, 0);
-    leg.rotateX(-0.6);
-    leg.translate(sx * 0.13, 1.02, 0);
-    riderLegParts.push(leg);
+    upperB.add(moved(rotatedX(moved(boxGeo(0.13, 0.52, 0.15), 0, -0.26, 0), -0.65), sx * 0.27, 1.52, 0.06));
+    riderLegB.add(moved(rotatedX(moved(boxGeo(0.16, 0.62, 0.2), 0, -0.31, 0), -0.6), sx * 0.13, 1.02, 0));
   }
-  const upperGeo = mergeGeometries(upperParts, false)!;
-  const riderLegGeo = mergeGeometries(riderLegParts, false)!;
-  const riderHeadGeo = new THREE.SphereGeometry(0.2, 10, 8);
-  riderHeadGeo.translate(0, 1.8, 0.16);
+  const upperGeo = upperB.build();
+  const riderLegGeo = riderLegB.build();
+  const riderHeadGeo = new GeoBuilder().add(sphereGeo(0.2, 10, 8), trs(0, 1.8, 0.16)).build();
 
   const cyclists: Cyclist[] = [];
   for (let i = 0; i < CYCLISTS; i++) {
@@ -229,37 +212,47 @@ export function buildAmbient(scene: THREE.Scene, world: WorldData): Ambient {
       speed: 5.2 + rng() * 2.2,
     });
   }
-  const wheelM = instanced(wheelGeo, rubber, CYCLISTS);
-  const frameM = instanced(frameGeo, paint, CYCLISTS);
-  const upperM = instanced(upperGeo, paint, CYCLISTS);
-  const riderLegM = instanced(riderLegGeo, paint, CYCLISTS);
-  const riderHeadM = instanced(riderHeadGeo, paint, CYCLISTS);
-  const bikeMeshes = [wheelM, frameM, upperM, riderLegM, riderHeadM];
+  const wheelD = makeInstanced(gl, wheelGeo, CYCLISTS, false);
+  const frameD = makeInstanced(gl, frameGeo, CYCLISTS, true);
+  const upperD = makeInstanced(gl, upperGeo, CYCLISTS, true);
+  const riderLegD = makeInstanced(gl, riderLegGeo, CYCLISTS, true);
+  const riderHeadD = makeInstanced(gl, riderHeadGeo, CYCLISTS, true);
+  const bikeData = [wheelD, frameD, upperD, riderLegD, riderHeadD];
+
+  const wheelMesh = instancedMesh(gfx, wheelD, gfx.litInst, true);
+  setLitMaterial(wheelMesh, gfx.litInst, 0x1f2937);
+  scene.addChild(wheelMesh);
+  for (const d of [frameD, upperD, riderLegD, riderHeadD]) {
+    const mesh: Mesh = instancedMesh(gfx, d, gfx.litInstColor, true);
+    setLitMaterial(mesh, gfx.litInstColor, [1, 1, 1]);
+    scene.addChild(mesh);
+  }
 
   cyclists.forEach((_, i) => {
-    frameM.setColorAt(i, color.setHex(pickHex(FRAMES)));
-    upperM.setColorAt(i, color.setHex(pickHex(JACKETS)));
-    riderLegM.setColorAt(i, color.setHex(pickHex(PANTS)));
-    riderHeadM.setColorAt(i, color.setHex(pickHex(SKINS)));
+    frameD.setColor(i, pickHex(FRAMES));
+    upperD.setColor(i, pickHex(JACKETS));
+    riderLegD.setColor(i, pickHex(PANTS));
+    riderHeadD.setColor(i, pickHex(SKINS));
   });
-  for (const m of bikeMeshes) if (m.instanceColor) m.instanceColor.needsUpdate = true;
 
   // ---------- per-frame transforms ----------
-  const root = new THREE.Matrix4();
-  const local = new THREE.Matrix4();
-  const pos = new THREE.Vector3();
-  const quat = new THREE.Quaternion();
-  const scl = new THREE.Vector3();
-  const up = new THREE.Vector3(0, 1, 0);
-  const euler = new THREE.Euler();
-  const one = new THREE.Vector3(1, 1, 1);
+  const root = new Mat4();
+  const local = new Mat4();
+  const pos = new Vec3();
+  const quat = new Quat();
+  const qLocal = new Quat();
+  const scl = new Vec3();
+  const posL = new Vec3();
+  const up = new Vec3(0, 1, 0);
+  const xAxis = new Vec3(1, 0, 0);
+  const one = new Vec3(1, 1, 1);
 
-  const setSwing = (mesh: THREE.InstancedMesh, i: number, px: number, py: number, pz: number, rx: number) => {
-    euler.set(rx, 0, 0);
-    local.makeRotationFromEuler(euler);
-    local.setPosition(px, py, pz);
-    local.premultiply(root);
-    mesh.setMatrixAt(i, local);
+  const setSwing = (d: InstancedData, i: number, px: number, py: number, pz: number, rx: number) => {
+    qLocal.fromAxisAngle(xAxis, rx);
+    posL.set(px, py, pz);
+    local.compose(qLocal, posL, one);
+    local.multiply(root, local);
+    d.setMatrix(i, local);
   };
 
   const updatePeds = (dt: number) => {
@@ -277,17 +270,17 @@ export function buildAmbient(scene: THREE.Scene, world: WorldData): Ambient {
       p.y = getGroundY(world, pt.x, pt.z);
       p.phase += dt * p.speed * 3.9;
       pos.set(p.x, p.y, p.z);
-      quat.setFromAxisAngle(up, p.yaw);
-      root.compose(pos, quat, one);
-      torsoM.setMatrixAt(i, root);
-      headM.setMatrixAt(i, root);
+      quat.fromAxisAngle(up, p.yaw);
+      root.compose(quat, pos, one);
+      torsoD.setMatrix(i, root);
+      headD.setMatrix(i, root);
       const swing = Math.sin(p.phase) * 0.55;
-      setSwing(legLM, i, -0.11, 0.86, 0, swing);
-      setSwing(legRM, i, 0.11, 0.86, 0, -swing);
-      setSwing(armLM, i, -0.28, 1.4, 0, -swing * 0.7);
-      setSwing(armRM, i, 0.28, 1.4, 0, swing * 0.7);
+      setSwing(legLD, i, -0.11, 0.86, 0, swing);
+      setSwing(legRD, i, 0.11, 0.86, 0, -swing);
+      setSwing(armLD, i, -0.28, 1.4, 0, -swing * 0.7);
+      setSwing(armRD, i, 0.28, 1.4, 0, swing * 0.7);
     }
-    for (const m of pedMeshes) m.instanceMatrix.needsUpdate = true;
+    for (const d of pedData) d.flush();
   };
 
   const updateCyclists = (dt: number) => {
@@ -298,12 +291,12 @@ export function buildAmbient(scene: THREE.Scene, world: WorldData): Ambient {
       if (c.x < -BIKE_END) c.x += BIKE_END * 2;
       const s = Math.min(1, Math.max(0, (BIKE_END - Math.abs(c.x)) / 14));
       pos.set(c.x, 0.03, c.z);
-      quat.setFromAxisAngle(up, c.dir > 0 ? Math.PI / 2 : -Math.PI / 2);
+      quat.fromAxisAngle(up, c.dir > 0 ? Math.PI / 2 : -Math.PI / 2);
       scl.set(s, s, s);
-      root.compose(pos, quat, scl);
-      for (const m of bikeMeshes) m.setMatrixAt(i, root);
+      root.compose(quat, pos, scl);
+      for (const d of bikeData) d.setMatrix(i, root);
     }
-    for (const m of bikeMeshes) m.instanceMatrix.needsUpdate = true;
+    for (const d of bikeData) d.flush();
   };
 
   updatePeds(0);

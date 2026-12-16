@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import { Camera, Mesh, Renderer, Transform, Vec3 } from 'ogl';
 import {
   WORLD,
   generateWorld,
@@ -18,6 +18,7 @@ import { LINES, VehicleSim, isBoardable, type StopInfo } from './transit';
 import { buildCity, type CityVisuals } from './cityView';
 import { buildAmbient, type Ambient } from './ambient';
 import { buildCharacter, buildVehicle, RIDE_FLOOR_Y, type CharacterModel } from './models';
+import { createGfx, lin3, makeGeometry, ringGeo, type GameMesh, type Gfx, type GL } from './render';
 import { useGame, type PromptState, type RideState } from './store';
 import type { MapSource } from './minimap';
 
@@ -57,13 +58,13 @@ type Target =
 
 interface StopView {
   stop: StopInfo;
-  ring: THREE.Mesh;
+  ring: Mesh;
 }
 
 interface RingView {
   x: number;
   z: number;
-  ring: THREE.Mesh;
+  ring: Mesh;
 }
 
 function damp(cur: number, target: number, lambda: number, dt: number): number {
@@ -82,21 +83,35 @@ function approach(cur: number, target: number, maxDelta: number): number {
   return cur + Math.sign(target - cur) * maxDelta;
 }
 
+function chainVisible(node: Transform): boolean {
+  if (!node.visible) return false;
+  let n = node.parent;
+  while (n) {
+    if (!n.visible) return false;
+    n = n.parent;
+  }
+  return true;
+}
+
 export class GameEngine {
   private readonly canvas: HTMLCanvasElement;
-  private readonly renderer: THREE.WebGLRenderer;
-  private readonly scene: THREE.Scene;
-  private readonly camera: THREE.PerspectiveCamera;
+  private readonly renderer: Renderer;
+  private readonly gl: GL;
+  private readonly gfx: Gfx;
+  private readonly scene: Transform;
+  private readonly camera: Camera;
   private readonly world: WorldData;
   private readonly collision: ReturnType<typeof createCollision>;
   private readonly visuals: CityVisuals;
   private readonly ambient: Ambient;
-  private readonly vehicles: { sim: VehicleSim; group: THREE.Group }[] = [];
+  private readonly vehicles: { sim: VehicleSim; group: Transform }[] = [];
+  private readonly shadowCasters: GameMesh[] = [];
   private readonly charModel: CharacterModel;
   private readonly stopViews: StopView[] = [];
   private readonly dockViews: RingView[] = [];
   private readonly warungViews: RingView[] = [];
   private readonly keys = new Set<string>();
+  private readonly lookVec = new Vec3();
   private lastFrame = 0;
   private resizeObs: ResizeObserver | null = null;
 
@@ -133,16 +148,23 @@ export class GameEngine {
     this.canvas.className = 'game-canvas';
     mount.appendChild(this.canvas);
 
-    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    this.renderer.setSize(window.innerWidth, window.innerHeight, false);
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
-
-    this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.2, 2600);
+    this.renderer = new Renderer({
+      canvas: this.canvas,
+      width: window.innerWidth,
+      height: window.innerHeight,
+      dpr: Math.min(window.devicePixelRatio || 1, 2),
+      antialias: true,
+      powerPreference: 'high-performance',
+    });
+    this.gl = this.renderer.gl;
+    this.gfx = createGfx(this.gl);
+    this.scene = new Transform();
+    this.camera = new Camera(this.gl, {
+      fov: 62,
+      aspect: window.innerWidth / window.innerHeight,
+      near: 0.2,
+      far: 2600,
+    });
 
     const avoid: AvoidPoint[] = [];
     for (const line of LINES) for (const st of line.stops) avoid.push({ x: st.x, z: st.z, r: 4.5 });
@@ -152,24 +174,25 @@ export class GameEngine {
     avoid.push({ x: TOWER_CENTER.x, z: TOWER_CENTER.z, r: 22 });
     this.world = generateWorld(avoid);
     this.collision = createCollision(this.world.colliders);
-    this.visuals = buildCity(this.scene, this.world, LINES);
-    this.ambient = buildAmbient(this.scene, this.world);
+    this.visuals = buildCity(this.gfx, this.scene, this.world, LINES);
+    this.ambient = buildAmbient(this.gfx, this.scene, this.world);
 
     for (const line of LINES) {
       for (let i = 0; i < line.vehicleCount; i++) {
         const sim = new VehicleSim(line, line.phases[i % line.phases.length]);
-        const group = buildVehicle(line);
-        this.scene.add(group);
+        const group = buildVehicle(this.gfx, line);
+        this.scene.addChild(group);
         this.vehicles.push({ sim, group });
       }
     }
 
-    this.charModel = buildCharacter();
+    this.charModel = buildCharacter(this.gfx);
     this.charModel.group.position.set(this.player.x, 0, this.player.z);
-    this.scene.add(this.charModel.group);
+    this.scene.addChild(this.charModel.group);
     this.player.footY = getGroundY(this.world, this.player.x, this.player.z);
 
     this.buildRings();
+    this.collectShadowCasters();
     this.bindEvents();
     this.onResize();
 
@@ -178,16 +201,18 @@ export class GameEngine {
   }
 
   private buildRings() {
-    const ringGeo = new THREE.RingGeometry(1.25, 1.62, 30);
-    ringGeo.rotateX(-Math.PI / 2);
+    const geo = makeGeometry(this.gl, ringGeo(1.25, 1.62, 30));
     const makeRing = (x: number, z: number, color: number) => {
       const gy = getGroundY(this.world, x, z);
-      const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, depthWrite: false });
-      const ring = new THREE.Mesh(ringGeo, mat);
+      const ring = new Mesh(this.gl, { geometry: geo, program: this.gfx.unlit, renderOrder: 2 });
+      const col = lin3(color);
+      ring.onBeforeRender(() => {
+        this.gfx.unlit.uniforms.uColor.value = col;
+        this.gfx.unlit.uniforms.uOpacity.value = 0.85;
+      });
       ring.position.set(x, gy + 0.07, z);
       ring.visible = false;
-      ring.renderOrder = 2;
-      this.scene.add(ring);
+      this.scene.addChild(ring);
       return ring;
     };
     for (const line of LINES) {
@@ -201,6 +226,15 @@ export class GameEngine {
     for (const w of this.world.warungs) {
       this.warungViews.push({ x: w.x, z: w.z, ring: makeRing(w.x, w.z, 0xf59e0b) });
     }
+  }
+
+  private collectShadowCasters() {
+    this.shadowCasters.length = 0;
+    this.scene.traverse((node) => {
+      if (!(node instanceof Mesh)) return;
+      const mesh = node as GameMesh;
+      if (mesh.castShadow) this.shadowCasters.push(mesh);
+    });
   }
 
   // ---------- public API ----------
@@ -254,7 +288,7 @@ export class GameEngine {
     document.removeEventListener('mousemove', this.onMouseMove);
     this.canvas.removeEventListener('click', this.onCanvasClick);
     this.canvas.removeEventListener('wheel', this.onWheel);
-    this.renderer.dispose();
+    this.gl.getExtension('WEBGL_lose_context')?.loseContext();
     this.canvas.remove();
     if (document.pointerLockElement === this.canvas) document.exitPointerLock();
   }
@@ -280,8 +314,8 @@ export class GameEngine {
     if (w < 2 || h < 2) return;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    this.renderer.setSize(w, h, false);
+    this.renderer.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    this.renderer.setSize(w, h);
   };
 
   private onBlur = () => {
@@ -464,8 +498,32 @@ export class GameEngine {
     this.lastFrame = now;
     this.time += dt;
     this.update(dt);
-    this.renderer.render(this.scene, this.camera);
+    this.renderFrame();
   };
+
+  private renderFrame() {
+    const gl = this.gl;
+    const gfx = this.gfx;
+    this.scene.updateMatrixWorld();
+
+    this.renderer.bindFramebuffer(gfx.shadowTarget);
+    this.renderer.setViewport(gfx.shadowSize, gfx.shadowSize);
+    this.renderer.enable(gl.DEPTH_TEST);
+    this.renderer.setDepthMask(true);
+    gl.clearColor(1, 1, 1, 1);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    for (const mesh of this.shadowCasters) {
+      if (!chainVisible(mesh)) continue;
+      const orig = mesh.program;
+      mesh.program = (mesh.geometry.attributes as Record<string, unknown>).instanceMatrix ? gfx.depthInst : gfx.depthPlain;
+      mesh.draw({ camera: gfx.shadowCam });
+      mesh.program = orig;
+    }
+
+    this.renderer.bindFramebuffer();
+    gl.clearColor(0.86, 0.85, 0.82, 1);
+    this.renderer.render({ scene: this.scene, camera: this.camera, update: false });
+  }
 
   private update(dt: number) {
     const st = useGame.getState();
@@ -499,7 +557,7 @@ export class GameEngine {
 
     this.updateModel(dt, st.perspective === 'first');
     this.updateCamera(dt, playing);
-    this.visuals.update(this.camera.position, this.player.x, this.player.z);
+    this.visuals.update(this.camera, this.player.x, this.player.z);
 
     if (playing) {
       this.taskTimer -= dt;
@@ -618,7 +676,7 @@ export class GameEngine {
     const pz = this.player.z;
     let bestD = Number.POSITIVE_INFINITY;
     let target: Target | null = null;
-    let targetRing: THREE.Mesh | null = null;
+    let targetRing: Mesh | null = null;
 
     for (const sv of this.stopViews) {
       const d = Math.hypot(px - sv.stop.x, pz - sv.stop.z);
@@ -649,20 +707,21 @@ export class GameEngine {
 
     // pulse rings near the player
     const pulse = 1 + 0.07 * Math.sin(this.time * 4.2);
+    const setRing = (ring: Mesh, s: number) => ring.scale.set(s, s, s);
     for (const sv of this.stopViews) {
       const near = Math.hypot(px - sv.stop.x, pz - sv.stop.z) < 9;
       sv.ring.visible = near;
-      if (near) sv.ring.scale.setScalar(sv.ring === targetRing ? pulse * 1.08 : pulse);
+      if (near) setRing(sv.ring, sv.ring === targetRing ? pulse * 1.08 : pulse);
     }
     for (const dv of this.dockViews) {
       const near = Math.hypot(px - dv.x, pz - dv.z) < 8;
       dv.ring.visible = near;
-      if (near) dv.ring.scale.setScalar(dv.ring === targetRing ? pulse * 1.08 : pulse);
+      if (near) setRing(dv.ring, dv.ring === targetRing ? pulse * 1.08 : pulse);
     }
     for (const wv of this.warungViews) {
       const near = Math.hypot(px - wv.x, pz - wv.z) < 8;
       wv.ring.visible = near;
-      if (near) wv.ring.scale.setScalar(wv.ring === targetRing ? pulse * 1.08 : pulse);
+      if (near) setRing(wv.ring, wv.ring === targetRing ? pulse * 1.08 : pulse);
     }
 
     this.targetNow = target;
@@ -724,7 +783,17 @@ export class GameEngine {
     m.bike.visible = this.onBike && !this.riding;
 
     const k = this.keys;
-    const moving = !this.riding && !this.onBike && (k.has('KeyW') || k.has('KeyA') || k.has('KeyS') || k.has('KeyD') || k.has('ArrowUp') || k.has('ArrowDown') || k.has('ArrowLeft') || k.has('ArrowRight'));
+    const moving =
+      !this.riding &&
+      !this.onBike &&
+      (k.has('KeyW') ||
+        k.has('KeyA') ||
+        k.has('KeyS') ||
+        k.has('KeyD') ||
+        k.has('ArrowUp') ||
+        k.has('ArrowDown') ||
+        k.has('ArrowLeft') ||
+        k.has('ArrowRight'));
 
     let legSwing = 0;
     let armSwing = 0;
@@ -784,7 +853,7 @@ export class GameEngine {
     if (first) {
       const ey = py + CAM.eye;
       this.camera.position.set(px, ey, pz);
-      this.camera.lookAt(px + lookX, ey + lookY, pz + lookZ);
+      this.camera.lookAt(this.lookVec.set(px + lookX, ey + lookY, pz + lookZ));
       return;
     }
 
@@ -795,7 +864,7 @@ export class GameEngine {
       const fz = Math.cos(this.player.yaw);
       const eyeOff = Math.min(2.05, line.carH - 0.16 - 0.25 - RIDE_FLOOR_Y);
       this.camera.position.set(px - fx * 3.7, py + eyeOff, pz - fz * 3.7);
-      this.camera.lookAt(px + fx * 7, py + 1.3, pz + fz * 7);
+      this.camera.lookAt(this.lookVec.set(px + fx * 7, py + 1.3, pz + fz * 7));
       return;
     }
 
@@ -806,7 +875,7 @@ export class GameEngine {
     this.camera.position.set(tx - lookX * this.camDist, ty - lookY * this.camDist, tz - lookZ * this.camDist);
     const minY = getGroundY(this.world, this.camera.position.x, this.camera.position.z) + 0.4;
     if (this.camera.position.y < minY) this.camera.position.y = minY;
-    this.camera.lookAt(tx, ty, tz);
+    this.camera.lookAt(this.lookVec.set(tx, ty, tz));
   }
 
   private checkLocationTasks() {
@@ -860,7 +929,11 @@ export class GameEngine {
     const wKey = this.waitingStop ? `${this.waitingStop.lineCode}|${this.waitingStop.name}` : '';
     if (wKey !== this.lastWaitingKey) {
       this.lastWaitingKey = wKey;
-      useGame.setState({ waiting: this.waitingStop ? `Menunggu ${MODE_WORD[this.waitingStop.mode]} ${this.waitingStop.lineCode} di ${this.waitingStop.name}` : null });
+      useGame.setState({
+        waiting: this.waitingStop
+          ? `Menunggu ${MODE_WORD[this.waitingStop.mode]} ${this.waitingStop.lineCode} di ${this.waitingStop.name}`
+          : null,
+      });
     }
 
     if (this.lastBike !== this.onBike) {
