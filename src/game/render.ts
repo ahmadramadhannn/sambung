@@ -758,10 +758,10 @@ float gridLine(vec2 p, float cell, float px) {
 vec3 groundDetail(vec3 base, vec3 world, float px) {
   vec2 p = world.xz;
   if (uDetail < 1.5) {
-    // asphalt: broad wear patches plus fine speckle that fades out with distance
-    base *= 0.88 + 0.24 * vnoise(p * 0.21);
-    float sp = hash21(floor(p * 4.5)) - 0.5;
-    base *= 1.0 + sp * 0.14 * (1.0 - smoothstep(0.03, 0.16, px));
+    // asphalt: broad wear patches plus a fine aggregate speckle that only survives close to the camera
+    base *= 0.93 + 0.14 * vnoise(p * 0.21);
+    float sp = hash21(floor(p * 18.0)) - 0.5;
+    base *= 1.0 + sp * 0.06 * (1.0 - smoothstep(0.012, 0.06, px));
   } else if (uDetail < 2.5) {
     // sidewalk paving
     float l = gridLine(p, 1.6, px);

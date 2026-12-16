@@ -238,7 +238,7 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
       addRect(roads, ROADS[6] + 6, 454, rz - 6, rz + 6, Y_ROAD);
       for (let i = 0; i < ROADS.length - 1; i++) addRect(roads, ROADS[i] + 6, ROADS[i + 1] - 6, rz - 6, rz + 6, Y_ROAD);
     }
-    const mesh = solid(gfx, roads.build(), 0x3a3f47);
+    const mesh = solid(gfx, roads.build(), 0x4d535d);
     mesh.renderOrder = 1;
     setDetail(mesh, gfx.lit, 1);
     scene.addChild(mesh);
@@ -248,7 +248,7 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
     const corridors = new GeoBuilder();
     addRect(corridors, -2.5, 2.5, -366, 366, Y_CORRIDOR);
     addRect(corridors, -366, 366, -2.5, 2.5, Y_CORRIDOR);
-    const mesh = solid(gfx, corridors.build(), 0x2e333a);
+    const mesh = solid(gfx, corridors.build(), 0x434952);
     mesh.renderOrder = 2;
     setDetail(mesh, gfx.lit, 1);
     scene.addChild(mesh);
