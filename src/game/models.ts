@@ -13,16 +13,14 @@ import {
   planeXY,
   scale3,
   solid,
-  sphereGeo,
   texturedQuad,
-  torusGeo,
   trs,
-  tubeGeo,
   xformGeo,
   type Gfx,
   type GL,
   type RawGeo,
 } from './render';
+import { addBikeGeos } from './characters';
 
 export const RIDE_FLOOR_Y = 0.86;
 
@@ -189,96 +187,7 @@ export function makeLabelSprite(gfx: Gfx, text: string, bg: string, fg: string, 
 
 // ---------- character ----------
 
-export interface CharacterModel {
-  group: Transform;
-  body: Transform;
-  leftLeg: Transform;
-  rightLeg: Transform;
-  leftArm: Transform;
-  rightArm: Transform;
-  bike: Transform;
-}
-
-function addBikeGeos(frame: GeoBuilder, dark: GeoBuilder, m?: Mat4) {
-  const add = (b: GeoBuilder, g: RawGeo, lm?: Mat4) => {
-    if (m && lm) b.add(g, new Mat4().copy(m).multiply(lm));
-    else b.add(g, m ?? lm);
-  };
-  add(frame, tubeGeo([0, 0.34, -0.56], [0, 0.36, -0.08], 0.035));
-  add(frame, tubeGeo([0, 0.36, -0.08], [0, 0.93, -0.28], 0.035));
-  add(frame, tubeGeo([0, 0.36, -0.08], [0, 0.98, 0.42], 0.04));
-  add(frame, tubeGeo([0, 0.88, -0.26], [0, 0.95, 0.4], 0.035));
-  add(frame, tubeGeo([0, 0.34, 0.56], [0, 0.86, 0.62], 0.035));
-  add(frame, tubeGeo([0, 0.86, 0.62], [0, 1.02, 0.42], 0.035));
-  add(frame, boxGeo(0.34, 0.24, 0.26), trs(0, 0.86, 0.66));
-  const wheel = torusGeo(0.33, 0.05, 8, 20);
-  add(dark, wheel, trs(0, 0.34, -0.56, Math.PI / 2));
-  add(dark, wheel, trs(0, 0.34, 0.56, Math.PI / 2));
-  add(dark, boxGeo(0.52, 0.06, 0.07), trs(0, 1.04, 0.42));
-  add(dark, boxGeo(0.17, 0.07, 0.3), trs(0, 0.97, -0.3));
-}
-
-export function buildBikeMesh(gfx: Gfx): Transform {
-  const g = new Transform();
-  const frame = new GeoBuilder();
-  const dark = new GeoBuilder();
-  addBikeGeos(frame, dark);
-  const merged = new GeoBuilder();
-  merged.add(frame.build(), undefined, 0x22c55e);
-  merged.add(dark.build(), undefined, 0x1f2937);
-  addChildren(g, solid(gfx, merged.build(), 0xffffff, { castShadow: true }));
-  return g;
-}
-
-export function buildCharacter(gfx: Gfx): CharacterModel {
-  const group = new Transform();
-  const body = new Transform();
-  group.addChild(body);
-
-  const part = (parent: Transform, raw: RawGeo, color: number, x: number, y: number, z: number): Mesh => {
-    const mesh = solid(gfx, raw, color, { castShadow: true });
-    mesh.position.set(x, y, z);
-    parent.addChild(mesh);
-    return mesh;
-  };
-
-  const mkLeg = (side: number): Transform => {
-    const pivot = new Transform();
-    pivot.position.set(side * 0.16, 0.92, 0);
-    part(pivot, boxGeo(0.26, 0.82, 0.28), 0x27324a, 0, -0.41, 0);
-    part(pivot, boxGeo(0.26, 0.14, 0.4), 0xe8e8e8, 0, -0.84, 0.06);
-    body.addChild(pivot);
-    return pivot;
-  };
-  const leftLeg = mkLeg(-1);
-  const rightLeg = mkLeg(1);
-
-  part(body, boxGeo(0.52, 0.22, 0.33), 0x27324a, 0, 0.98, 0);
-  part(body, boxGeo(0.62, 0.74, 0.36), 0xff7a2f, 0, 1.32, 0);
-
-  const mkArm = (side: number): Transform => {
-    const pivot = new Transform();
-    pivot.position.set(side * 0.41, 1.58, 0);
-    part(pivot, boxGeo(0.18, 0.62, 0.22), 0xff7a2f, 0, -0.31, 0);
-    part(pivot, boxGeo(0.15, 0.16, 0.16), 0xf2c79b, 0, -0.69, 0);
-    body.addChild(pivot);
-    return pivot;
-  };
-  const leftArm = mkArm(-1);
-  const rightArm = mkArm(1);
-
-  part(body, cylGeo(0.08, 0.09, 0.12, 8), 0xf2c79b, 0, 1.72, 0);
-  part(body, sphereGeo(0.22, 16, 12), 0xf2c79b, 0, 1.92, 0);
-  const hair = part(body, sphereGeo(0.238, 16, 12), 0x1f1f24, 0, 1.975, -0.035);
-  hair.scale.set(1.02, 0.92, 1.02);
-  part(body, boxGeo(0.44, 0.5, 0.2), 0x2b3a55, 0, 1.34, -0.3);
-
-  const bike = buildBikeMesh(gfx);
-  bike.visible = false;
-  group.addChild(bike);
-
-  return { group, body, leftLeg, rightLeg, leftArm, rightArm, bike };
-}
+export { buildCharacter, buildBikeMesh, type CharacterModel } from './characters';
 
 // ---------- transit vehicles ----------
 
@@ -414,8 +323,9 @@ export function dockPropParts(dock: DockDef, groundY: number): PropParts {
     [1.25, -0.2, 1.62],
   ];
   for (const [bx, bz, rot] of bikeSpots) addBikeGeos(frame, dark, trs(bx, 0.08, bz, rot));
-  parts.solid.add(frame.build(), base, 0x22c55e);
-  parts.solid.add(dark.build(), base, 0x1f2937);
+  // dock bikes keep the leaning/rotation passed above; colours are baked per part below
+  parts.solid.add(frame.build(), base);
+  parts.solid.add(dark.build(), base);
 
   parts.solid.add(cylGeo(0.055, 0.065, 2.9, 8), local(-1.95, 1.45, -1.0), 0x334155);
   const p = new Mat4().copy(base).multiply(trs(-1.95, 3.05, -1.0));
