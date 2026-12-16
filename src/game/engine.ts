@@ -170,7 +170,7 @@ export class GameEngine {
       canvas: this.canvas,
       width: window.innerWidth,
       height: window.innerHeight,
-      dpr: Math.min(window.devicePixelRatio || 1, 2),
+      dpr: Math.min(window.devicePixelRatio || 1, 1.5),
       antialias: true,
       powerPreference: 'high-performance',
     });
@@ -415,7 +415,7 @@ export class GameEngine {
     if (w < 2 || h < 2) return;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.renderer.dpr = Math.min(window.devicePixelRatio || 1, 2) * this.dprScale;
+    this.renderer.dpr = Math.min(window.devicePixelRatio || 1, 1.5) * this.dprScale;
     this.renderer.setSize(w, h);
     // world size of one device pixel at unit distance, used by the shaders to fade detail before it aliases
     this.gfx.env.pixelAngle.value = (2 * Math.tan((this.camera.fov * Math.PI) / 360)) / (h * this.renderer.dpr);

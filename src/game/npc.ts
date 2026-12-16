@@ -59,12 +59,12 @@ function ell(
   ryRot = 0,
   rxRot = 0,
   rzRot = 0,
-  seg: [number, number] = [10, 7],
+  seg: [number, number] = [6, 4],
 ): void {
   b.add(ellipsoidGeo(rx, ry, rz, seg[0], seg[1]), trs(x, y, z, ryRot, 1, rxRot, rzRot), col);
 }
 
-function loft(b: GeoBuilder, col: number, sections: LoftSection[], seg = 14, power = 2.4): void {
+function loft(b: GeoBuilder, col: number, sections: LoftSection[], seg = 10, power = 2.4): void {
   b.add(loftGeo(sections, seg, power), undefined, col);
 }
 
@@ -81,54 +81,54 @@ export function buildPedHead(variant: number): PedPart {
   const SH = PED_PAL.skinShade;
 
   // head volumes + neck
-  hf(PED_PAL.skin, 0, 1.72, 0, 0.118, 0.132, 0.12, 0, 0, 0, [14, 10]);
-  hf(PED_PAL.skin, 0, 1.675, 0.016, 0.096, 0.088, 0.1, 0, 0, 0, [12, 8]);
+  hf(PED_PAL.skin, 0, 1.72, 0, 0.118, 0.132, 0.12, 0, 0, 0, [10, 7]);
+  hf(PED_PAL.skin, 0, 1.675, 0.016, 0.096, 0.088, 0.1, 0, 0, 0, [9, 6]);
   loft(f, PED_PAL.skin, [{ y: 1.44, rx: 0.054, rz: 0.054 }, { y: 1.52, rx: 0.052, rz: 0.052 }, { y: 1.62, rx: 0.054, rz: 0.052 }], 10, 2);
-  for (const sx of [-1, 1]) hf(SH, sx * 0.118, 1.725, 0.008, 0.023, 0.034, 0.026, 0, 0, sx * -0.12, [8, 6]);
-  hf(SH, 0, 1.7, 0.123, 0.018, 0.027, 0.024, 0, 0, 0, [8, 6]);
+  for (const sx of [-1, 1]) hf(SH, sx * 0.118, 1.725, 0.008, 0.023, 0.034, 0.026, 0, 0, sx * -0.12, [6, 4]);
+  hf(SH, 0, 1.7, 0.123, 0.018, 0.027, 0.024, 0, 0, 0, [6, 4]);
   // face
   for (const sx of [-1, 1]) {
-    hf(PED_PAL.eye, sx * 0.048, 1.738, 0.109, 0.012, 0.016, 0.011, 0, 0, 0, [8, 6]);
+    hf(PED_PAL.eye, sx * 0.048, 1.738, 0.109, 0.012, 0.016, 0.011, 0, 0, 0, [6, 4]);
     f.add(boxGeo(0.04, 0.008, 0.01), trs(sx * 0.05, 1.765, 0.115, 0, 1, 0, sx * -0.08), PED_PAL.brow);
   }
-  hf(PED_PAL.mouth, 0, 1.652, 0.116, 0.03, 0.006, 0.008, 0, 0, 0, [8, 5]);
+  hf(PED_PAL.mouth, 0, 1.652, 0.116, 0.03, 0.006, 0.008, 0, 0, 0, [6, 4]);
 
   // hair or headwear
   const kind = variant % 6;
   if (kind === 0) {
     // short swept crop
-    ht(0, 1.775, -0.018, 0.124, 0.09, 0.128, 0, 0, 0, [14, 8]);
-    ht(0, 1.73, -0.085, 0.104, 0.075, 0.06, 0, 0, 0, [12, 8]);
+    ht(0, 1.775, -0.018, 0.124, 0.09, 0.128, 0, 0, 0, [10, 6]);
+    ht(0, 1.73, -0.085, 0.104, 0.075, 0.06, 0, 0, 0, [9, 6]);
     ht(-0.04, 1.83, 0.085, 0.065, 0.034, 0.05, 0, 0, 0.25, [10, 6]);
   } else if (kind === 1) {
     // baseball cap over short hair
-    ht(0, 1.755, -0.02, 0.125, 0.078, 0.126, 0, 0, 0, [14, 8]);
+    ht(0, 1.755, -0.02, 0.125, 0.078, 0.126, 0, 0, 0, [10, 6]);
     const cap = HATS[(variant * 2 + 1) % HATS.length];
-    hf(cap, 0, 1.8, 0, 0.132, 0.08, 0.137, 0, 0, 0, [14, 8]);
+    hf(cap, 0, 1.8, 0, 0.132, 0.08, 0.137, 0, 0, 0, [10, 6]);
     f.add(boxGeo(0.19, 0.018, 0.13), trs(0, 1.777, 0.125, 0, 1, -0.14), cap);
     f.add(boxGeo(0.05, 0.012, 0.02), trs(0, 1.86, 0.055, 0, 1, 0), PED_PAL.shirtShade);
   } else if (kind === 2) {
     // bob with side locks
-    ht(0, 1.76, -0.02, 0.137, 0.12, 0.137, 0, 0, 0, [14, 10]);
+    ht(0, 1.76, -0.02, 0.137, 0.12, 0.137, 0, 0, 0, [10, 7]);
     for (const sx of [-1, 1]) ht(sx * 0.122, 1.69, 0.01, 0.03, 0.095, 0.075, 0, 0, 0, [10, 8]);
-    ht(0, 1.7, -0.1, 0.105, 0.11, 0.05, 0, 0, 0, [12, 8]);
+    ht(0, 1.7, -0.1, 0.105, 0.11, 0.05, 0, 0, 0, [9, 6]);
   } else if (kind === 3) {
     // top bun
-    ht(0, 1.77, -0.02, 0.126, 0.088, 0.13, 0, 0, 0, [14, 8]);
+    ht(0, 1.77, -0.02, 0.126, 0.088, 0.13, 0, 0, 0, [10, 6]);
     ht(0, 1.88, -0.035, 0.055, 0.055, 0.055, 0, 0, 0, [10, 8]);
     f.add(torusGeo(0.05, 0.012, 6, 12), trs(0, 1.845, -0.03, 0, 1, Math.PI / 2), PED_PAL.dark);
   } else if (kind === 4) {
     // wide brim hat
-    ht(0, 1.755, -0.02, 0.125, 0.078, 0.126, 0, 0, 0, [14, 8]);
+    ht(0, 1.755, -0.02, 0.125, 0.078, 0.126, 0, 0, 0, [10, 6]);
     const hat = HATS[(variant * 2 + 2) % HATS.length];
-    hf(hat, 0, 1.795, 0, 0.21, 0.023, 0.2, 0, 0, 0, [16, 8]);
-    hf(hat, 0, 1.845, 0, 0.108, 0.075, 0.11, 0, 0, 0, [14, 8]);
+    hf(hat, 0, 1.795, 0, 0.21, 0.023, 0.2, 0, 0, 0, [12, 6]);
+    hf(hat, 0, 1.845, 0, 0.108, 0.075, 0.11, 0, 0, 0, [10, 6]);
     f.add(torusGeo(0.112, 0.018, 6, 16), trs(0, 1.805, 0, 0, 1, Math.PI / 2), PED_PAL.dark);
   } else {
     // knitted beanie with folded cuff
-    ht(0, 1.77, -0.02, 0.126, 0.084, 0.13, 0, 0, 0, [14, 8]);
+    ht(0, 1.77, -0.02, 0.126, 0.084, 0.13, 0, 0, 0, [10, 6]);
     const beanie = HATS[(variant * 2 + 3) % HATS.length];
-    hf(beanie, 0, 1.79, -0.008, 0.125, 0.088, 0.13, 0, 0, 0, [14, 8]);
+    hf(beanie, 0, 1.79, -0.008, 0.125, 0.088, 0.13, 0, 0, 0, [10, 6]);
     f.add(torusGeo(0.122, 0.024, 6, 18), trs(0, 1.77, 0, 0, 1, Math.PI / 2), beanie);
   }
   return { tint: t.build(), fixed: f.build() };
@@ -148,9 +148,9 @@ export function buildPedTorso(): PedPart {
     { y: 0.55, rx: 0.185, rz: 0.115 },
     { y: 0.63, rx: 0.15, rz: 0.1 },
     { y: 0.69, rx: 0.078, rz: 0.066 },
-  ], 16, 2.45);
+  ], 10, 2.45);
   // ribbed hem
-  loft(t, 0xe4e4e4, [{ y: 0.058, rx: 0.162, rz: 0.115 }, { y: 0.105, rx: 0.166, rz: 0.113 }], 16, 2.45);
+  loft(t, 0xe4e4e4, [{ y: 0.058, rx: 0.162, rz: 0.115 }, { y: 0.105, rx: 0.166, rz: 0.113 }], 10, 2.45);
   // shirt opening, pockets and zip
   f.add(torusGeo(0.072, 0.02, 8, 16), trs(0, 0.7, -0.005, 0, 1, Math.PI / 2), PED_PAL.shirt);
   f.add(boxGeo(0.105, 0.45, 0.02), trs(0, 0.38, 0.11), PED_PAL.shirt);
@@ -200,7 +200,7 @@ export function buildPedArm(): PedPart {
   // cuff
   loft(t, 0xdedede, [{ y: -0.47, rx: 0.05, rz: 0.055 }, { y: -0.41, rx: 0.055, rz: 0.06 }], 10, 2.2);
   // hand + thumb
-  ell(f, PED_PAL.skin, 0, -0.505, 0.008, 0.035, 0.05, 0.042, 0, 0, 0, [8, 6]);
+  ell(f, PED_PAL.skin, 0, -0.505, 0.008, 0.035, 0.05, 0.042, 0, 0, 0, [6, 4]);
   ell(f, PED_PAL.skin, 0.03, -0.495, 0.028, 0.018, 0.03, 0.022, 0, 0, 0.3, [6, 5]);
   return { tint: t.build(), fixed: f.build() };
 }
@@ -264,9 +264,9 @@ export function buildCyclistGeometry(): CyclistGeometry {
   for (const [hip, knee, ankle, forward] of legs) {
     tube(lt, hip as [number, number, number], knee as [number, number, number], 0.06, TINT, 8);
     tube(lt, knee as [number, number, number], ankle as [number, number, number], 0.048, TINT, 8);
-    ell(lt, TINT, knee[0], knee[1], knee[2], 0.064, 0.064, 0.064, 0, 0, 0, [8, 6]);
+    ell(lt, TINT, knee[0], knee[1], knee[2], 0.064, 0.064, 0.064, 0, 0, 0, [6, 4]);
     const fz = forward ? 0.04 : 0.0;
-    ell(lf, PED_PAL.shoe, ankle[0], ankle[1] - 0.035, ankle[2] + fz, 0.052, 0.04, 0.11, 0, 0, 0, [8, 6]);
+    ell(lf, PED_PAL.shoe, ankle[0], ankle[1] - 0.035, ankle[2] + fz, 0.052, 0.04, 0.11, 0, 0, 0, [6, 4]);
     lf.add(boxGeo(0.1, 0.018, 0.2), trs(ankle[0], ankle[1] - 0.075, ankle[2] + fz), PED_PAL.sole);
   }
 
@@ -274,14 +274,14 @@ export function buildCyclistGeometry(): CyclistGeometry {
   const at = new GeoBuilder();
   const af = new GeoBuilder();
   for (const sx of [-1, 1]) {
-    ell(at, TINT, sx * 0.2, 1.37, 0.0, 0.072, 0.072, 0.075, 0, 0, 0, [8, 6]);
+    ell(at, TINT, sx * 0.2, 1.37, 0.0, 0.072, 0.072, 0.075, 0, 0, 0, [6, 4]);
     const shoulder: [number, number, number] = [sx * 0.2, 1.36, 0.01];
     const elbow: [number, number, number] = [sx * 0.225, 1.15, 0.2];
     const grip: [number, number, number] = [sx * 0.235, 1.05, 0.38];
     tube(at, shoulder, elbow, 0.056, TINT, 8);
-    ell(at, TINT, elbow[0], elbow[1], elbow[2], 0.058, 0.058, 0.058, 0, 0, 0, [8, 6]);
+    ell(at, TINT, elbow[0], elbow[1], elbow[2], 0.058, 0.058, 0.058, 0, 0, 0, [6, 4]);
     tube(af, elbow, grip, 0.04, PED_PAL.skin, 8);
-    ell(af, PED_PAL.skin, grip[0], grip[1] - 0.015, grip[2] + 0.035, 0.042, 0.045, 0.05, 0, 0, 0, [8, 6]);
+    ell(af, PED_PAL.skin, grip[0], grip[1] - 0.015, grip[2] + 0.035, 0.042, 0.045, 0.05, 0, 0, 0, [6, 4]);
   }
 
   // torso leaning forward over the bars; shirt strip baked
@@ -294,9 +294,9 @@ export function buildCyclistGeometry(): CyclistGeometry {
     { y: 1.34, rx: 0.175, rz: 0.11, cz: -0.035 },
     { y: 1.43, rx: 0.14, rz: 0.092, cz: 0.005 },
     { y: 1.48, rx: 0.075, rz: 0.066, cz: 0.025 },
-  ], 16, 2.45);
+  ], 10, 2.45);
   // hem + zip strip following the torso lean
-  loft(tf, PED_PAL.shirtShade, [{ y: 0.95, rx: 0.145, rz: 0.104, cz: -0.18 }, { y: 1.0, rx: 0.152, rz: 0.109, cz: -0.16 }], 16, 2.45);
+  loft(tf, PED_PAL.shirtShade, [{ y: 0.95, rx: 0.145, rz: 0.104, cz: -0.18 }, { y: 1.0, rx: 0.152, rz: 0.109, cz: -0.16 }], 10, 2.45);
   tube(tf, [0, 1.0, 0.04], [0, 1.4, 0.11], 0.014, PED_PAL.shirt, 6);
   tube(tf, [-0.1, 1.42, 0.07], [0.1, 1.42, 0.07], 0.018, PED_PAL.shirt, 6);
 
