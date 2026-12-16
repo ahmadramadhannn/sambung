@@ -1,0 +1,459 @@
+export type Pt = [number, number];
+export type LineMode = 'mrt' | 'lrt' | 'tram' | 'bus';
+
+export interface StopInfo {
+  id: string;
+  lineId: string;
+  lineCode: string;
+  lineColor: string;
+  mode: LineMode;
+  name: string;
+  toward: string;
+  dir: number;
+  /** stop slot: where the passenger stands */
+  x: number;
+  z: number;
+  /** point on the track where the vehicle nose stops */
+  px: number;
+  pz: number;
+  s: number;
+  tangentX: number;
+  tangentZ: number;
+  /** yaw for the sign board to face the track */
+  facing: number;
+  canopy: boolean;
+}
+
+export interface LineDef {
+  id: string;
+  code: string;
+  name: string;
+  mode: LineMode;
+  color: string;
+  colorHex: number;
+  isLoop: boolean;
+  pts: Pt[];
+  length: number;
+  stops: StopInfo[];
+  speed: number;
+  dwell: number;
+  cars: number;
+  carLen: number;
+  carGap: number;
+  carW: number;
+  carH: number;
+  vehicleCount: number;
+  phases: number[];
+  poly: PolyPath;
+}
+
+export class PolyPath {
+  readonly pts: Pt[];
+  readonly cum: number[];
+  readonly length: number;
+
+  constructor(pts: Pt[]) {
+    this.pts = pts;
+    this.cum = [0];
+    let l = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[i];
+      const b = pts[(i + 1) % pts.length];
+      l += Math.hypot(b[0] - a[0], b[1] - a[1]);
+      this.cum.push(l);
+    }
+    this.length = l;
+  }
+
+  pointAt(s: number): { x: number; z: number; tx: number; tz: number } {
+    const L = this.length;
+    s = ((s % L) + L) % L;
+    let lo = 0;
+    let hi = this.pts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (this.cum[mid] <= s) lo = mid;
+      else hi = mid - 1;
+    }
+    const i = lo;
+    const a = this.pts[i];
+    const b = this.pts[(i + 1) % this.pts.length];
+    const segLen = this.cum[i + 1] - this.cum[i] || 1;
+    const t = (s - this.cum[i]) / segLen;
+    return {
+      x: a[0] + (b[0] - a[0]) * t,
+      z: a[1] + (b[1] - a[1]) * t,
+      tx: (b[0] - a[0]) / segLen,
+      tz: (b[1] - a[1]) / segLen,
+    };
+  }
+
+  project(x: number, z: number, sMin = 0, sMax = Number.POSITIVE_INFINITY): { s: number; dist: number } {
+    let best = { s: 0, dist: Number.POSITIVE_INFINITY };
+    const n = this.pts.length;
+    for (let i = 0; i < n; i++) {
+      const a = this.pts[i];
+      const b = this.pts[(i + 1) % n];
+      const abx = b[0] - a[0];
+      const abz = b[1] - a[1];
+      const len2 = abx * abx + abz * abz || 1;
+      let t = ((x - a[0]) * abx + (z - a[1]) * abz) / len2;
+      t = Math.max(0, Math.min(1, t));
+      const s = this.cum[i] + t * (this.cum[i + 1] - this.cum[i]);
+      if (s < sMin - 0.001 || s > sMax + 0.001) continue;
+      const px = a[0] + abx * t;
+      const pz = a[1] + abz * t;
+      const d = Math.hypot(x - px, z - pz);
+      if (d < best.dist) best = { s, dist: d };
+    }
+    return best;
+  }
+}
+
+interface StopSpec {
+  name: string;
+  x: number;
+  z: number;
+  dir: number;
+  toward: string;
+  sRange?: [number, number];
+  sFixed?: number;
+  canopy?: boolean;
+}
+
+interface LineConfig {
+  id: string;
+  code: string;
+  name: string;
+  mode: LineMode;
+  color: string;
+  isLoop: boolean;
+  pts: Pt[];
+  stopSpecs: StopSpec[];
+  speed: number;
+  dwell: number;
+  cars: number;
+  carLen: number;
+  carGap: number;
+  carW: number;
+  carH: number;
+  vehicleCount: number;
+  phases: number[];
+}
+
+function slug(s: string): string {
+  return s
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/(^-|-$)/g, '');
+}
+
+function buildLine(cfg: LineConfig): LineDef {
+  const poly = new PolyPath(cfg.pts);
+  const stops: StopInfo[] = cfg.stopSpecs.map((sp) => {
+    let s: number;
+    if (sp.sFixed !== undefined) s = sp.sFixed;
+    else {
+      const range = sp.sRange ?? [0, poly.length];
+      s = poly.project(sp.x, sp.z, range[0], range[1]).s;
+    }
+    const p = poly.pointAt(s);
+    return {
+      id: `${cfg.id}-${slug(sp.name)}-${sp.dir > 0 ? 'p' : sp.dir < 0 ? 'm' : 'l'}`,
+      lineId: cfg.id,
+      lineCode: cfg.code,
+      lineColor: cfg.color,
+      mode: cfg.mode,
+      name: sp.name,
+      toward: sp.toward,
+      dir: sp.dir,
+      x: sp.x,
+      z: sp.z,
+      px: p.x,
+      pz: p.z,
+      s,
+      tangentX: p.tx,
+      tangentZ: p.tz,
+      facing: Math.atan2(p.x - sp.x, p.z - sp.z),
+      canopy: sp.canopy ?? false,
+    };
+  });
+  stops.sort((a, b) => a.s - b.s);
+  return {
+    id: cfg.id,
+    code: cfg.code,
+    name: cfg.name,
+    mode: cfg.mode,
+    color: cfg.color,
+    colorHex: parseInt(cfg.color.slice(1), 16),
+    isLoop: cfg.isLoop,
+    pts: cfg.pts,
+    length: poly.length,
+    stops,
+    speed: cfg.speed,
+    dwell: cfg.dwell,
+    cars: cfg.cars,
+    carLen: cfg.carLen,
+    carGap: cfg.carGap,
+    carW: cfg.carW,
+    carH: cfg.carH,
+    vehicleCount: cfg.vehicleCount,
+    phases: cfg.phases,
+    poly,
+  };
+}
+
+export const LINE_COLORS = {
+  mrt: '#2563eb',
+  lrt: '#0d9488',
+  tram: '#dc2626',
+  b1: '#ea580c',
+  b2: '#c98a0b',
+} as const;
+
+function buildMrt(): LineDef {
+  const pts: Pt[] = [
+    [0, -360],
+    [0, 360],
+  ];
+  const LF = 720;
+  const specs: StopSpec[] = [
+    { name: 'Stasiun Utara', x: 4.6, z: -360, dir: 0, toward: 'Stasiun Utara', sFixed: 0, canopy: true },
+  ];
+  const mid: { name: string; z: number }[] = [
+    { name: 'Alun-Alun Utara', z: -120 },
+    { name: 'Persatuan', z: 0 },
+    { name: 'Stasiun Selatan', z: 120 },
+  ];
+  for (const st of mid) {
+    specs.push({ name: st.name, x: 4.6, z: st.z, dir: 1, toward: 'Selatan Permai', sRange: [0, LF], canopy: true });
+    specs.push({ name: st.name, x: -4.6, z: st.z, dir: -1, toward: 'Stasiun Utara', sRange: [LF, LF * 2], canopy: true });
+  }
+  specs.push({ name: 'Selatan Permai', x: 4.6, z: 360, dir: 0, toward: 'Selatan Permai', sFixed: LF, canopy: true });
+  return buildLine({
+    id: 'mrt',
+    code: 'M1',
+    name: 'MRT Lin Utara–Selatan',
+    mode: 'mrt',
+    color: LINE_COLORS.mrt,
+    isLoop: false,
+    pts,
+    stopSpecs: specs,
+    speed: 16,
+    dwell: 2.6,
+    cars: 3,
+    carLen: 16,
+    carGap: 0.8,
+    carW: 3.0,
+    carH: 3.5,
+    vehicleCount: 2,
+    phases: [0.16, 0.66],
+  });
+}
+
+function buildLrt(): LineDef {
+  const pts: Pt[] = [
+    [-360, 0],
+    [360, 0],
+  ];
+  const LF = 720;
+  const stations: { name: string; x: number }[] = [
+    { name: 'Harapan Barat', x: -300 },
+    { name: 'Kampus Utara', x: -180 },
+    { name: 'Persatuan', x: 0 },
+    { name: 'Pusat Kota', x: 180 },
+    { name: 'Harapan Timur', x: 300 },
+  ];
+  const specs: StopSpec[] = [];
+  for (const st of stations) {
+    specs.push({ name: st.name, x: st.x, z: -3.2, dir: 1, toward: 'Harapan Timur', sRange: [0, LF], canopy: true });
+    specs.push({ name: st.name, x: st.x, z: 3.2, dir: -1, toward: 'Harapan Barat', sRange: [LF, LF * 2], canopy: true });
+  }
+  return buildLine({
+    id: 'lrt',
+    code: 'L1',
+    name: 'LRT Lin Timur–Barat',
+    mode: 'lrt',
+    color: LINE_COLORS.lrt,
+    isLoop: false,
+    pts,
+    stopSpecs: specs,
+    speed: 12.5,
+    dwell: 2.4,
+    cars: 2,
+    carLen: 12,
+    carGap: 0.6,
+    carW: 2.7,
+    carH: 3.3,
+    vehicleCount: 2,
+    phases: [0.1, 0.6],
+  });
+}
+
+function buildTram(): LineDef {
+  return buildLine({
+    id: 'tram',
+    code: 'T1',
+    name: 'Trem Selatan',
+    mode: 'tram',
+    color: LINE_COLORS.tram,
+    isLoop: true,
+    pts: [
+      [-120, 120],
+      [120, 120],
+      [120, 240],
+      [-120, 240],
+    ],
+    stopSpecs: [
+      { name: 'Stasiun Selatan', x: 12, z: 111.5, dir: 0, toward: 'Loop Trem' },
+      { name: 'Menara Lestari', x: 128.5, z: 170, dir: 0, toward: 'Loop Trem' },
+      { name: 'Taman Kota', x: 60, z: 248, dir: 0, toward: 'Loop Trem' },
+      { name: 'Pasar Lama', x: -128.5, z: 180, dir: 0, toward: 'Loop Trem' },
+    ],
+    speed: 7.5,
+    dwell: 2.2,
+    cars: 1,
+    carLen: 15,
+    carGap: 0,
+    carW: 2.5,
+    carH: 3.3,
+    vehicleCount: 2,
+    phases: [0.08, 0.58],
+  });
+}
+
+function buildB1(): LineDef {
+  return buildLine({
+    id: 'b1',
+    code: 'B1',
+    name: 'TransKota Lingkar Utara',
+    mode: 'bus',
+    color: LINE_COLORS.b1,
+    isLoop: true,
+    pts: [
+      [-240, -120],
+      [-240, -360],
+      [240, -360],
+      [240, -120],
+    ],
+    stopSpecs: [
+      { name: 'Harapan Barat', x: -150, z: -351.5, dir: 0, toward: 'Loop Utara' },
+      { name: 'Stasiun Utara', x: 30, z: -351.5, dir: 0, toward: 'Loop Utara' },
+      { name: 'Harapan Timur', x: 150, z: -351.5, dir: 0, toward: 'Loop Utara' },
+      { name: 'Kawasan Gudang', x: 247.5, z: -200, dir: 0, toward: 'Loop Utara' },
+      { name: 'Harapan Tengah', x: 180, z: -108.5, dir: 0, toward: 'Loop Utara' },
+      { name: 'Alun-Alun Utara', x: 40, z: -128.5, dir: 0, toward: 'Loop Utara' },
+      { name: 'Kampus Utara', x: -180, z: -108.5, dir: 0, toward: 'Loop Utara' },
+    ],
+    speed: 8.5,
+    dwell: 2.0,
+    cars: 1,
+    carLen: 11,
+    carGap: 0,
+    carW: 2.8,
+    carH: 3.1,
+    vehicleCount: 3,
+    phases: [0.04, 0.37, 0.7],
+  });
+}
+
+function buildB2(): LineDef {
+  return buildLine({
+    id: 'b2',
+    code: 'B2',
+    name: 'TransKota Lingkar Selatan',
+    mode: 'bus',
+    color: LINE_COLORS.b2,
+    isLoop: true,
+    pts: [
+      [-242.6, 122.6],
+      [357.4, 122.6],
+      [357.4, 357.4],
+      [-242.6, 357.4],
+    ],
+    stopSpecs: [
+      { name: 'Stasiun Selatan', x: 36, z: 111.5, dir: 0, toward: 'Loop Selatan' },
+      { name: 'Menara Lestari', x: 180, z: 111.5, dir: 0, toward: 'Loop Selatan' },
+      { name: 'Selatan Timur', x: 351.5, z: 200, dir: 0, toward: 'Loop Selatan' },
+      { name: 'Bundaran Selatan', x: 150, z: 351.5, dir: 0, toward: 'Loop Selatan' },
+      { name: 'Selatan Permai', x: -20, z: 351.5, dir: 0, toward: 'Loop Selatan' },
+      { name: 'Taman Selatan', x: -300, z: 351.5, dir: 0, toward: 'Loop Selatan' },
+      { name: 'Pasar Lama', x: -231.5, z: 180, dir: 0, toward: 'Loop Selatan' },
+    ],
+    speed: 8.5,
+    dwell: 2.0,
+    cars: 1,
+    carLen: 11,
+    carGap: 0,
+    carW: 2.8,
+    carH: 3.1,
+    vehicleCount: 3,
+    phases: [0.02, 0.35, 0.68],
+  });
+}
+
+export const LINES: LineDef[] = [buildMrt(), buildLrt(), buildTram(), buildB1(), buildB2()];
+
+export function getLine(id: string): LineDef {
+  return LINES.find((l) => l.id === id)!;
+}
+
+export class VehicleSim {
+  readonly line: LineDef;
+  s: number;
+  dwell = 0;
+  atStop: StopInfo | null = null;
+  nextIdx = 0;
+
+  constructor(line: LineDef, phase: number) {
+    this.line = line;
+    const L = line.length;
+    this.s = (((phase % 1) + 1) % 1) * L;
+    this.nextIdx = line.stops.findIndex((st) => st.s > this.s + 0.05);
+    if (this.nextIdx < 0) this.nextIdx = 0;
+  }
+
+  update(dt: number) {
+    const line = this.line;
+    const L = line.length;
+    if (this.dwell > 0) {
+      this.dwell -= dt;
+      if (this.dwell <= 0) {
+        this.dwell = 0;
+        this.atStop = null;
+        this.nextIdx = (this.nextIdx + 1) % line.stops.length;
+      }
+      return;
+    }
+    const target = line.stops[this.nextIdx];
+    let dist = target.s - this.s;
+    if (dist <= 0) dist += L;
+    const step = line.speed * dt;
+    if (dist <= step) {
+      this.s = target.s;
+      this.dwell = line.dwell;
+      this.atStop = target;
+    } else {
+      this.s += step;
+      if (this.s >= L) this.s -= L;
+    }
+  }
+
+  carPose(k: number): { x: number; z: number; yaw: number } {
+    const line = this.line;
+    const behind = k * (line.carLen + line.carGap) + line.carLen / 2;
+    const p = line.poly.pointAt(this.s - behind);
+    return { x: p.x, z: p.z, yaw: Math.atan2(p.tx, p.tz) };
+  }
+
+  nosePose(): { x: number; z: number; yaw: number } {
+    const p = this.line.poly.pointAt(this.s);
+    return { x: p.x, z: p.z, yaw: Math.atan2(p.tx, p.tz) };
+  }
+}
+
+export function isBoardable(sim: VehicleSim, stopId: string): boolean {
+  return sim.atStop !== null && sim.atStop.id === stopId;
+}

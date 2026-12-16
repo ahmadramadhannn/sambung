@@ -1,0 +1,816 @@
+import * as THREE from 'three';
+import {
+  WORLD,
+  generateWorld,
+  createCollision,
+  getGroundY,
+  getLocation,
+  DOCK_DEFS,
+  WARUNG_DEFS,
+  FOUNTAIN_DEFS,
+  TOWER_CENTER,
+  type WorldData,
+  type AvoidPoint,
+  type DockDef,
+  type WarungDef,
+} from './layout';
+import { LINES, VehicleSim, isBoardable, type StopInfo } from './transit';
+import { buildCity, type CityVisuals } from './cityView';
+import { buildCharacter, buildVehicle, RIDE_FLOOR_Y, type CharacterModel } from './models';
+import { useGame, type PromptState, type RideState } from './store';
+import type { MapSource } from './minimap';
+
+const MOVE = {
+  walk: 4.4,
+  sprint: 7.8,
+  bike: 10.5,
+  bikeReverse: 3.2,
+  radius: 0.45,
+  bikeRadius: 0.55,
+  jumpV: 6.2,
+  gravity: 17,
+};
+
+const CAM = {
+  eye: 1.62,
+  thirdH: 1.55,
+  dist: 6.2,
+  minDist: 2.8,
+  maxDist: 12,
+  minPitch: -0.42,
+  maxPitch: 1.12,
+  sens: 0.0024,
+};
+
+const SPAWN = { x: 24, z: 111, yaw: Math.atan2(-24, 9) };
+
+const INTERACT_R = { stop: 6.5, dock: 4.8, warung: 4.6 };
+
+const MODE_WORD: Record<string, string> = { mrt: 'MRT', lrt: 'LRT', tram: 'Trem', bus: 'bus' };
+const MODE_LABEL: Record<string, string> = { mrt: 'MRT', lrt: 'LRT', tram: 'Trem', bus: 'TransKota' };
+
+type Target =
+  | { kind: 'stop'; stop: StopInfo }
+  | { kind: 'dock'; dock: DockDef }
+  | { kind: 'warung'; warung: WarungDef };
+
+interface StopView {
+  stop: StopInfo;
+  ring: THREE.Mesh;
+}
+
+interface RingView {
+  x: number;
+  z: number;
+  ring: THREE.Mesh;
+}
+
+function damp(cur: number, target: number, lambda: number, dt: number): number {
+  return cur + (target - cur) * (1 - Math.exp(-lambda * dt));
+}
+
+function dampAngle(cur: number, target: number, lambda: number, dt: number): number {
+  let d = target - cur;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return cur + d * (1 - Math.exp(-lambda * dt));
+}
+
+function approach(cur: number, target: number, maxDelta: number): number {
+  if (Math.abs(target - cur) <= maxDelta) return target;
+  return cur + Math.sign(target - cur) * maxDelta;
+}
+
+export class GameEngine {
+  private readonly canvas: HTMLCanvasElement;
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene: THREE.Scene;
+  private readonly camera: THREE.PerspectiveCamera;
+  private readonly world: WorldData;
+  private readonly collision: ReturnType<typeof createCollision>;
+  private readonly visuals: CityVisuals;
+  private readonly vehicles: { sim: VehicleSim; group: THREE.Group }[] = [];
+  private readonly charModel: CharacterModel;
+  private readonly stopViews: StopView[] = [];
+  private readonly dockViews: RingView[] = [];
+  private readonly warungViews: RingView[] = [];
+  private readonly keys = new Set<string>();
+  private readonly clock = new THREE.Clock();
+
+  private player = { x: SPAWN.x, z: SPAWN.z, yaw: SPAWN.yaw, footY: 0, yOff: 0, vy: 0, air: false };
+  private camYaw = SPAWN.yaw;
+  private camPitch = 0.24;
+  private camDist = CAM.dist;
+  private camDistTarget = CAM.dist;
+
+  private riding: { vehicleIdx: number } | null = null;
+  private waitingStop: StopInfo | null = null;
+  private onBike = false;
+  private bikeSpeed = 0;
+
+  private targetNow: Target | null = null;
+  private promptNow: PromptState | null = null;
+
+  private lastPromptKey = '';
+  private lastRideKey = '';
+  private lastWaitingKey = '';
+  private lastLocKey = '';
+  private lastBike: boolean | null = null;
+  private locTimer = 0;
+  private taskTimer = 0;
+  private animPhase = 0;
+  private time = 0;
+  private raf = 0;
+  private disposed = false;
+  private readonly modesTried = new Set<string>();
+
+  constructor(mount: HTMLElement) {
+    this.canvas = document.createElement('canvas');
+    this.canvas.className = 'game-canvas';
+    mount.appendChild(this.canvas);
+
+    this.renderer = new THREE.WebGLRenderer({ canvas: this.canvas, antialias: true, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+
+    this.scene = new THREE.Scene();
+    this.camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.2, 2600);
+
+    const avoid: AvoidPoint[] = [];
+    for (const line of LINES) for (const st of line.stops) avoid.push({ x: st.x, z: st.z, r: 4.5 });
+    for (const d of DOCK_DEFS) avoid.push({ x: d.x, z: d.z, r: 5 });
+    for (const w of WARUNG_DEFS) avoid.push({ x: w.x, z: w.z, r: 4.5 });
+    for (const f of FOUNTAIN_DEFS) avoid.push({ x: f.x, z: f.z, r: f.r + 2 });
+    avoid.push({ x: TOWER_CENTER.x, z: TOWER_CENTER.z, r: 22 });
+    this.world = generateWorld(avoid);
+    this.collision = createCollision(this.world.colliders);
+    this.visuals = buildCity(this.scene, this.world, LINES);
+
+    for (const line of LINES) {
+      for (let i = 0; i < line.vehicleCount; i++) {
+        const sim = new VehicleSim(line, line.phases[i % line.phases.length]);
+        const group = buildVehicle(line);
+        this.scene.add(group);
+        this.vehicles.push({ sim, group });
+      }
+    }
+
+    this.charModel = buildCharacter();
+    this.charModel.group.position.set(this.player.x, 0, this.player.z);
+    this.scene.add(this.charModel.group);
+    this.player.footY = getGroundY(this.world, this.player.x, this.player.z);
+
+    this.buildRings();
+    this.bindEvents();
+
+    this.clock.start();
+    this.raf = requestAnimationFrame(this.tick);
+  }
+
+  private buildRings() {
+    const ringGeo = new THREE.RingGeometry(1.25, 1.62, 30);
+    ringGeo.rotateX(-Math.PI / 2);
+    const makeRing = (x: number, z: number, color: number) => {
+      const gy = getGroundY(this.world, x, z);
+      const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, depthWrite: false });
+      const ring = new THREE.Mesh(ringGeo, mat);
+      ring.position.set(x, gy + 0.07, z);
+      ring.visible = false;
+      ring.renderOrder = 2;
+      this.scene.add(ring);
+      return ring;
+    };
+    for (const line of LINES) {
+      for (const stop of line.stops) {
+        this.stopViews.push({ stop, ring: makeRing(stop.x, stop.z, line.colorHex) });
+      }
+    }
+    for (const dock of this.world.docks) {
+      this.dockViews.push({ x: dock.x, z: dock.z, ring: makeRing(dock.x, dock.z, 0x22c55e) });
+    }
+    for (const w of this.world.warungs) {
+      this.warungViews.push({ x: w.x, z: w.z, ring: makeRing(w.x, w.z, 0xf59e0b) });
+    }
+  }
+
+  // ---------- public API ----------
+
+  getWorld(): WorldData {
+    return this.world;
+  }
+
+  startGame() {
+    useGame.getState().start();
+    this.requestLock();
+  }
+
+  requestLock() {
+    if (document.pointerLockElement !== this.canvas) {
+      const p = this.canvas.requestPointerLock() as unknown as Promise<void> | undefined;
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    }
+  }
+
+  getMapSource = (): MapSource => {
+    const vehicles = this.vehicles.map(({ sim }) => {
+      const p = sim.carPose(0);
+      return { x: p.x, z: p.z, color: sim.line.colorHex };
+    });
+    return { x: this.player.x, z: this.player.z, yaw: this.player.yaw, vehicles };
+  };
+
+  dispose() {
+    this.disposed = true;
+    cancelAnimationFrame(this.raf);
+    window.removeEventListener('resize', this.onResize);
+    window.removeEventListener('keydown', this.onKeyDown);
+    window.removeEventListener('keyup', this.onKeyUp);
+    window.removeEventListener('blur', this.onBlur);
+    document.removeEventListener('pointerlockchange', this.onLockChange);
+    document.removeEventListener('mousemove', this.onMouseMove);
+    this.canvas.removeEventListener('click', this.onCanvasClick);
+    this.canvas.removeEventListener('wheel', this.onWheel);
+    this.renderer.dispose();
+    this.canvas.remove();
+    if (document.pointerLockElement === this.canvas) document.exitPointerLock();
+  }
+
+  // ---------- events ----------
+
+  private bindEvents() {
+    window.addEventListener('resize', this.onResize);
+    window.addEventListener('keydown', this.onKeyDown);
+    window.addEventListener('keyup', this.onKeyUp);
+    window.addEventListener('blur', this.onBlur);
+    document.addEventListener('pointerlockchange', this.onLockChange);
+    document.addEventListener('mousemove', this.onMouseMove);
+    this.canvas.addEventListener('click', this.onCanvasClick);
+    this.canvas.addEventListener('wheel', this.onWheel, { passive: false });
+  }
+
+  private onResize = () => {
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h, false);
+  };
+
+  private onBlur = () => {
+    this.keys.clear();
+  };
+
+  private onLockChange = () => {
+    useGame.getState().setLocked(document.pointerLockElement === this.canvas);
+  };
+
+  private onCanvasClick = () => {
+    const st = useGame.getState();
+    if (st.phase === 'playing' && !st.showMap && !st.showHelp) this.requestLock();
+  };
+
+  private onMouseMove = (e: MouseEvent) => {
+    const st = useGame.getState();
+    if (document.pointerLockElement !== this.canvas || st.phase !== 'playing' || st.showMap || st.showHelp) return;
+    this.camYaw -= e.movementX * CAM.sens;
+    this.camPitch += e.movementY * CAM.sens;
+    this.camPitch = Math.max(CAM.minPitch, Math.min(CAM.maxPitch, this.camPitch));
+  };
+
+  private onWheel = (e: WheelEvent) => {
+    if (useGame.getState().phase !== 'playing') return;
+    e.preventDefault();
+    this.camDistTarget = Math.max(CAM.minDist, Math.min(CAM.maxDist, this.camDistTarget + e.deltaY * 0.004));
+  };
+
+  private onKeyDown = (e: KeyboardEvent) => {
+    const st = useGame.getState();
+    if (st.phase === 'playing' && (e.code === 'Space' || e.code.startsWith('Arrow'))) e.preventDefault();
+    this.keys.add(e.code);
+    if (e.repeat) return;
+    if (e.code === 'KeyV' && st.phase === 'playing') {
+      st.togglePerspective();
+      return;
+    }
+    if (st.phase !== 'playing') return;
+    if (e.code === 'KeyM') {
+      const opening = !st.showMap;
+      st.toggleMap();
+      if (opening && document.pointerLockElement === this.canvas) document.exitPointerLock();
+      return;
+    }
+    if (e.code === 'KeyH') {
+      const opening = !st.showHelp;
+      st.toggleHelp();
+      if (opening && document.pointerLockElement === this.canvas) document.exitPointerLock();
+      return;
+    }
+    if (e.code === 'Escape') {
+      st.closeOverlays();
+      return;
+    }
+    if (st.showMap || st.showHelp) return;
+    if (e.code === 'KeyE') this.onInteract();
+  };
+
+  private onKeyUp = (e: KeyboardEvent) => {
+    this.keys.delete(e.code);
+  };
+
+  // ---------- game actions ----------
+
+  private findVehicleAtStop(stop: StopInfo): number {
+    for (let i = 0; i < this.vehicles.length; i++) {
+      const sim = this.vehicles[i].sim;
+      if (sim.line.id === stop.lineId && isBoardable(sim, stop.id)) return i;
+    }
+    return -1;
+  }
+
+  private board(vi: number) {
+    const line = this.vehicles[vi].sim.line;
+    this.riding = { vehicleIdx: vi };
+    this.waitingStop = null;
+    this.onBike = false;
+    this.bikeSpeed = 0;
+    this.player.air = false;
+    this.player.yOff = 0;
+    this.player.vy = 0;
+    const g = useGame.getState();
+    g.completeTask(line.mode === 'mrt' ? 'mrt' : line.mode === 'lrt' ? 'lrt' : line.mode === 'tram' ? 'tram' : 'bus');
+    this.modesTried.add(line.mode);
+    if (this.modesTried.size >= 3) g.completeTask('moda3');
+    g.pushToast(`Naik ${line.name} (${line.code})`, 'info');
+  }
+
+  private alight() {
+    if (!this.riding) return;
+    const sim = this.vehicles[this.riding.vehicleIdx].sim;
+    const stop = sim.atStop;
+    if (!stop) return;
+    this.riding = null;
+    this.player.x = stop.x;
+    this.player.z = stop.z;
+    this.player.air = false;
+    this.player.yOff = 0;
+    this.player.vy = 0;
+    this.player.footY = getGroundY(this.world, stop.x, stop.z);
+    this.player.yaw = Math.atan2(stop.x - stop.px, stop.z - stop.pz);
+    this.camYaw = this.player.yaw;
+    this.promptNow = null;
+    this.targetNow = null;
+  }
+
+  private startWaiting(stop: StopInfo) {
+    this.waitingStop = stop;
+    useGame.getState().pushToast(`Menunggu ${MODE_WORD[stop.mode]} ${stop.lineCode} di ${stop.name}…`, 'info');
+  }
+
+  private cancelWaiting(silent = false) {
+    if (!this.waitingStop) return;
+    this.waitingStop = null;
+    if (!silent) useGame.getState().pushToast('Batal menunggu.', 'info');
+  }
+
+  private rentBike() {
+    if (this.onBike) return;
+    this.onBike = true;
+    this.bikeSpeed = 0;
+    const g = useGame.getState();
+    g.completeTask('sepeda');
+    g.pushToast('Pinjam sepeda bersama — W/S kayuh, A/D belok.', 'info');
+  }
+
+  private returnBike() {
+    if (!this.onBike) return;
+    this.onBike = false;
+    this.bikeSpeed = 0;
+    useGame.getState().pushToast('Sepeda dikembalikan. Terima kasih sudah bersepeda!', 'success');
+  }
+
+  private buyCoffee(warung: WarungDef) {
+    const g = useGame.getState();
+    g.pushToast(`Kopi susu hangat dari ${warung.name}. Nikmat!`, 'info');
+    g.completeTask('kopi');
+  }
+
+  private onInteract() {
+    const st = useGame.getState();
+    if (st.showMap || st.showHelp) return;
+    if (this.riding) {
+      const sim = this.vehicles[this.riding.vehicleIdx].sim;
+      if (sim.atStop) this.alight();
+      else st.pushToast('Tunggu kendaraan berhenti dulu.', 'warn');
+      return;
+    }
+    if (this.waitingStop) {
+      this.cancelWaiting();
+      return;
+    }
+    const t = this.targetNow;
+    if (!t) {
+      if (this.onBike) this.returnBike();
+      return;
+    }
+    if (t.kind === 'stop') {
+      const vi = this.findVehicleAtStop(t.stop);
+      if (vi >= 0) this.board(vi);
+      else this.startWaiting(t.stop);
+    } else if (t.kind === 'dock') {
+      if (this.onBike) this.returnBike();
+      else this.rentBike();
+    } else {
+      this.buyCoffee(t.warung);
+    }
+  }
+
+  // ---------- main loop ----------
+
+  private tick = () => {
+    if (this.disposed) return;
+    this.raf = requestAnimationFrame(this.tick);
+    const dt = Math.min(this.clock.getDelta(), 0.05);
+    this.time += dt;
+    this.update(dt);
+    this.renderer.render(this.scene, this.camera);
+  };
+
+  private update(dt: number) {
+    const st = useGame.getState();
+    const playing = st.phase === 'playing';
+    const uiBlocked = st.showMap || st.showHelp;
+
+    for (const v of this.vehicles) {
+      v.sim.update(dt);
+      const p = v.sim.nosePose();
+      v.group.position.set(p.x, 0, p.z);
+      v.group.rotation.y = p.yaw;
+    }
+
+    if (playing && !uiBlocked) {
+      this.updatePlayer(dt);
+    } else {
+      if (this.riding) this.followVehicle();
+      this.promptNow = null;
+      this.targetNow = null;
+      if (playing) {
+        for (const sv of this.stopViews) sv.ring.visible = false;
+        for (const dv of this.dockViews) dv.ring.visible = false;
+        for (const wv of this.warungViews) wv.ring.visible = false;
+      }
+    }
+
+    if (playing && !uiBlocked && !this.riding) this.updateInteractions();
+    else if (playing && !uiBlocked && this.riding) this.updateRidingInteraction();
+
+    this.updateModel(dt, st.perspective === 'first');
+    this.updateCamera(dt, playing);
+    this.visuals.update(this.camera.position, this.player.x, this.player.z);
+
+    if (playing) {
+      this.taskTimer -= dt;
+      if (this.taskTimer <= 0) {
+        this.taskTimer = 0.2;
+        this.checkLocationTasks();
+      }
+      this.locTimer -= dt;
+      if (this.locTimer <= 0) {
+        this.locTimer = 0.18;
+        this.syncLocation();
+      }
+    }
+    this.syncUi();
+  }
+
+  private followVehicle() {
+    if (!this.riding) return;
+    const sim = this.vehicles[this.riding.vehicleIdx].sim;
+    const pose = sim.carPose(0);
+    this.player.x = pose.x;
+    this.player.z = pose.z;
+    this.player.yaw = pose.yaw;
+    this.player.footY = RIDE_FLOOR_Y;
+    this.player.yOff = 0;
+    this.player.air = false;
+  }
+
+  private updatePlayer(dt: number) {
+    const k = this.keys;
+    const iz = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
+    const ix = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
+
+    if (this.riding) {
+      this.followVehicle();
+      return;
+    }
+
+    if (this.waitingStop && (iz !== 0 || ix !== 0)) this.cancelWaiting(true);
+
+    if (this.onBike) {
+      const throttle = iz;
+      const targetSpeed = throttle > 0 ? MOVE.bike : throttle < 0 ? -MOVE.bikeReverse : 0;
+      this.bikeSpeed = approach(this.bikeSpeed, targetSpeed, (throttle !== 0 ? 9 : 5.5) * dt);
+      const steerFactor = 0.35 + 0.65 * Math.min(1, Math.abs(this.bikeSpeed) / 6);
+      const reverse = this.bikeSpeed < -0.25 ? -1 : 1;
+      this.player.yaw += -ix * 2.0 * steerFactor * reverse * dt;
+      const fx = Math.sin(this.player.yaw);
+      const fz = Math.cos(this.player.yaw);
+      this.player.x += fx * this.bikeSpeed * dt;
+      this.player.z += fz * this.bikeSpeed * dt;
+    } else {
+      const sprint = k.has('ShiftLeft') || k.has('ShiftRight');
+      const speed = sprint && iz >= 0 ? MOVE.sprint : MOVE.walk;
+      let wx = 0;
+      let wz = 0;
+      if (iz !== 0 || ix !== 0) {
+        const fxx = Math.sin(this.camYaw);
+        const fzz = Math.cos(this.camYaw);
+        const rxx = -Math.cos(this.camYaw);
+        const rzz = Math.sin(this.camYaw);
+        wx = fxx * iz + rxx * ix;
+        wz = fzz * iz + rzz * ix;
+        const len = Math.hypot(wx, wz) || 1;
+        wx /= len;
+        wz /= len;
+        const targetYaw = Math.atan2(wx, wz);
+        this.player.yaw = dampAngle(this.player.yaw, targetYaw, 14, dt);
+        this.player.x += wx * speed * dt;
+        this.player.z += wz * speed * dt;
+        this.animPhase += dt * speed * 1.75;
+      } else {
+        this.animPhase = damp(this.animPhase, Math.round(this.animPhase / Math.PI) * Math.PI, 4, dt);
+      }
+      if (k.has('Space') && !this.player.air) {
+        this.player.vy = MOVE.jumpV;
+        this.player.air = true;
+      }
+    }
+
+    if (this.onBike) this.animPhase += dt * (2 + Math.abs(this.bikeSpeed) * 1.1);
+
+    const r = this.onBike ? MOVE.bikeRadius : MOVE.radius;
+    let [nx, nz] = this.collision.resolve(this.player.x, this.player.z, r);
+    nx = Math.max(-WORLD.playHalf, Math.min(WORLD.playHalf, nx));
+    nz = Math.max(-WORLD.playHalf, Math.min(WORLD.playHalf, nz));
+    this.player.x = nx;
+    this.player.z = nz;
+
+    if (this.player.air) {
+      this.player.vy -= MOVE.gravity * dt;
+      this.player.yOff += this.player.vy * dt;
+      if (this.player.yOff <= 0) {
+        this.player.yOff = 0;
+        this.player.vy = 0;
+        this.player.air = false;
+      }
+    }
+    const gy = getGroundY(this.world, this.player.x, this.player.z);
+    this.player.footY = damp(this.player.footY, gy, 18, dt);
+  }
+
+  private updateInteractions() {
+    if (this.waitingStop) {
+      const stop = this.waitingStop;
+      for (let i = 0; i < this.vehicles.length; i++) {
+        const sim = this.vehicles[i].sim;
+        if (sim.line.id === stop.lineId && isBoardable(sim, stop.id)) {
+          this.board(i);
+          break;
+        }
+      }
+    }
+
+    const px = this.player.x;
+    const pz = this.player.z;
+    let bestD = Number.POSITIVE_INFINITY;
+    let target: Target | null = null;
+    let targetRing: THREE.Mesh | null = null;
+
+    for (const sv of this.stopViews) {
+      const d = Math.hypot(px - sv.stop.x, pz - sv.stop.z);
+      if (d < INTERACT_R.stop && d < bestD) {
+        bestD = d;
+        target = { kind: 'stop', stop: sv.stop };
+        targetRing = sv.ring;
+      }
+    }
+    for (let i = 0; i < this.dockViews.length; i++) {
+      const dv = this.dockViews[i];
+      const d = Math.hypot(px - dv.x, pz - dv.z);
+      if (d < INTERACT_R.dock && d < bestD) {
+        bestD = d;
+        target = { kind: 'dock', dock: this.world.docks[i] };
+        targetRing = dv.ring;
+      }
+    }
+    for (let i = 0; i < this.warungViews.length; i++) {
+      const wv = this.warungViews[i];
+      const d = Math.hypot(px - wv.x, pz - wv.z);
+      if (d < INTERACT_R.warung && d < bestD) {
+        bestD = d;
+        target = { kind: 'warung', warung: this.world.warungs[i] };
+        targetRing = wv.ring;
+      }
+    }
+
+    // pulse rings near the player
+    const pulse = 1 + 0.07 * Math.sin(this.time * 4.2);
+    for (const sv of this.stopViews) {
+      const near = Math.hypot(px - sv.stop.x, pz - sv.stop.z) < 9;
+      sv.ring.visible = near;
+      if (near) sv.ring.scale.setScalar(sv.ring === targetRing ? pulse * 1.08 : pulse);
+    }
+    for (const dv of this.dockViews) {
+      const near = Math.hypot(px - dv.x, pz - dv.z) < 8;
+      dv.ring.visible = near;
+      if (near) dv.ring.scale.setScalar(dv.ring === targetRing ? pulse * 1.08 : pulse);
+    }
+    for (const wv of this.warungViews) {
+      const near = Math.hypot(px - wv.x, pz - wv.z) < 8;
+      wv.ring.visible = near;
+      if (near) wv.ring.scale.setScalar(wv.ring === targetRing ? pulse * 1.08 : pulse);
+    }
+
+    this.targetNow = target;
+    let prompt: PromptState | null = null;
+    if (this.waitingStop) {
+      prompt = {
+        tone: 'cancel',
+        text: 'Batalkan menunggu',
+        sub: `${MODE_WORD[this.waitingStop.mode]} ${this.waitingStop.lineCode} di ${this.waitingStop.name}`,
+      };
+    } else if (target?.kind === 'stop') {
+      const stop = target.stop;
+      const vi = this.findVehicleAtStop(stop);
+      const sub = `${stop.name}${stop.dir !== 0 ? ` · arah ${stop.toward}` : ''}`;
+      if (vi >= 0) {
+        prompt = { tone: 'board', text: `Naik ${MODE_WORD[stop.mode]} ${stop.lineCode}`, sub };
+      } else {
+        prompt = { tone: 'wait', text: `Tunggu ${MODE_WORD[stop.mode]} ${stop.lineCode}`, sub };
+      }
+    } else if (target?.kind === 'dock') {
+      prompt = this.onBike
+        ? { tone: 'dock', text: 'Kembalikan sepeda', sub: target.dock.name }
+        : { tone: 'dock', text: 'Pinjam sepeda bersama', sub: target.dock.name };
+    } else if (target?.kind === 'warung') {
+      prompt = { tone: 'coffee', text: 'Beli kopi', sub: target.warung.name };
+    } else if (this.onBike) {
+      prompt = { tone: 'dock', text: 'Turun dari sepeda', sub: 'Sepeda dikembalikan otomatis' };
+    }
+    this.promptNow = prompt;
+  }
+
+  private updateRidingInteraction() {
+    for (const sv of this.stopViews) sv.ring.visible = false;
+    for (const dv of this.dockViews) dv.ring.visible = false;
+    for (const wv of this.warungViews) wv.ring.visible = false;
+    this.targetNow = null;
+    if (!this.riding) {
+      this.promptNow = null;
+      return;
+    }
+    const sim = this.vehicles[this.riding.vehicleIdx].sim;
+    if (sim.atStop) {
+      this.promptNow = {
+        tone: 'alight',
+        text: `Turun di ${sim.atStop.name}`,
+        sub: `${MODE_WORD[sim.line.mode]} ${sim.line.code} · ${sim.line.name}`,
+      };
+    } else {
+      this.promptNow = null;
+    }
+  }
+
+  private updateModel(dt: number, firstPerson: boolean) {
+    const m = this.charModel;
+    const y = this.player.footY + this.player.yOff;
+    m.group.position.set(this.player.x, y, this.player.z);
+    m.group.rotation.y = this.player.yaw;
+    m.group.visible = !firstPerson;
+    m.bike.visible = this.onBike && !this.riding;
+
+    const k = this.keys;
+    const moving = !this.riding && !this.onBike && (k.has('KeyW') || k.has('KeyA') || k.has('KeyS') || k.has('KeyD') || k.has('ArrowUp') || k.has('ArrowDown') || k.has('ArrowLeft') || k.has('ArrowRight'));
+
+    let legSwing = 0;
+    let armSwing = 0;
+    if (this.onBike && !this.riding) {
+      legSwing = Math.sin(this.animPhase) * 0.42;
+      m.leftLeg.rotation.x = 0.35 + legSwing;
+      m.rightLeg.rotation.x = 0.35 - legSwing;
+      m.leftArm.rotation.x = damp(m.leftArm.rotation.x, -0.95, 12, dt);
+      m.rightArm.rotation.x = damp(m.rightArm.rotation.x, -0.95, 12, dt);
+      m.body.rotation.x = damp(m.body.rotation.x, 0.16, 8, dt);
+      const ix = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
+      m.body.rotation.z = damp(m.body.rotation.z, -ix * 0.14 * Math.min(1, Math.abs(this.bikeSpeed) / 6), 8, dt);
+    } else {
+      if (moving) {
+        legSwing = Math.sin(this.animPhase) * 0.62;
+        armSwing = Math.sin(this.animPhase) * 0.5;
+      }
+      const air = this.player.air;
+      m.leftLeg.rotation.x = damp(m.leftLeg.rotation.x, air ? 0.45 : legSwing, 16, dt);
+      m.rightLeg.rotation.x = damp(m.rightLeg.rotation.x, air ? -0.3 : -legSwing, 16, dt);
+      m.leftArm.rotation.x = damp(m.leftArm.rotation.x, air ? -0.7 : -armSwing, 14, dt);
+      m.rightArm.rotation.x = damp(m.rightArm.rotation.x, air ? -0.7 : armSwing, 14, dt);
+      m.body.rotation.x = damp(m.body.rotation.x, moving ? 0.06 : 0, 10, dt);
+      m.body.rotation.z = damp(m.body.rotation.z, 0, 10, dt);
+    }
+  }
+
+  private updateCamera(dt: number, playing: boolean) {
+    const px = this.player.x;
+    const pz = this.player.z;
+    const py = this.player.footY + this.player.yOff;
+    const first = useGame.getState().perspective === 'first' && playing && !this.riding;
+
+    if (!playing && useGame.getState().phase === 'title') {
+      this.camYaw += dt * 0.07;
+      if (this.camPitch < 0.34) this.camPitch = damp(this.camPitch, 0.34, 1.5, dt);
+    }
+
+    const lookX = Math.sin(this.camYaw) * Math.cos(this.camPitch);
+    const lookY = -Math.sin(this.camPitch);
+    const lookZ = Math.cos(this.camYaw) * Math.cos(this.camPitch);
+
+    if (first) {
+      const ey = py + CAM.eye;
+      this.camera.position.set(px, ey, pz);
+      this.camera.lookAt(px + lookX, ey + lookY, pz + lookZ);
+      return;
+    }
+
+    this.camDist = damp(this.camDist, this.camDistTarget, 10, dt);
+    const tx = px;
+    const ty = py + CAM.thirdH;
+    const tz = pz;
+    this.camera.position.set(tx - lookX * this.camDist, ty - lookY * this.camDist, tz - lookZ * this.camDist);
+    const minY = getGroundY(this.world, this.camera.position.x, this.camera.position.z) + 0.4;
+    if (this.camera.position.y < minY) this.camera.position.y = minY;
+    this.camera.lookAt(tx, ty, tz);
+  }
+
+  private checkLocationTasks() {
+    const st = useGame.getState();
+    const t = st.tasks;
+    const px = this.player.x;
+    const pz = this.player.z;
+    if (!t.taman && px >= 10 && px <= 110 && pz >= 130 && pz <= 230) st.completeTask('taman');
+    if (!t.alun && Math.hypot(px - 60, pz + 180) < 46) st.completeTask('alun');
+    if (!t.kampus && Math.hypot(px + 180, pz + 60) < 48) st.completeTask('kampus');
+    if (!t.gudang && Math.hypot(px - 300, pz + 180) < 52) st.completeTask('gudang');
+  }
+
+  private syncLocation() {
+    const loc = getLocation(this.world, this.player.x, this.player.z);
+    const key = `${loc.city}|${loc.area}`;
+    if (key !== this.lastLocKey) {
+      this.lastLocKey = key;
+      useGame.setState({ city: loc.city, area: loc.area });
+    }
+  }
+
+  private syncUi() {
+    const prompt = this.promptNow;
+    const pKey = prompt ? `${prompt.tone}|${prompt.text}|${prompt.sub ?? ''}` : '';
+    if (pKey !== this.lastPromptKey) {
+      this.lastPromptKey = pKey;
+      useGame.setState({ prompt });
+    }
+
+    let ride: RideState | null = null;
+    if (this.riding) {
+      const sim = this.vehicles[this.riding.vehicleIdx].sim;
+      const stops = sim.line.stops;
+      const next = sim.atStop ? stops[(sim.nextIdx + 1) % stops.length] : stops[sim.nextIdx];
+      ride = {
+        code: sim.line.code,
+        name: sim.line.name,
+        color: sim.line.color,
+        modeLabel: MODE_LABEL[sim.line.mode],
+        nextStop: next.name,
+        atStop: sim.atStop ? sim.atStop.name : null,
+      };
+    }
+    const rKey = ride ? `${ride.code}|${ride.nextStop}|${ride.atStop ?? ''}` : '';
+    if (rKey !== this.lastRideKey) {
+      this.lastRideKey = rKey;
+      useGame.setState({ riding: ride });
+    }
+
+    const wKey = this.waitingStop ? `${this.waitingStop.lineCode}|${this.waitingStop.name}` : '';
+    if (wKey !== this.lastWaitingKey) {
+      this.lastWaitingKey = wKey;
+      useGame.setState({ waiting: this.waitingStop ? `Menunggu ${MODE_WORD[this.waitingStop.mode]} ${this.waitingStop.lineCode} di ${this.waitingStop.name}` : null });
+    }
+
+    if (this.lastBike !== this.onBike) {
+      this.lastBike = this.onBike;
+      useGame.setState({ onBike: this.onBike });
+    }
+  }
+}
