@@ -492,6 +492,11 @@ export class GameEngine {
       return;
     }
     if (st.showMap || st.showHelp || st.journeyPicker) return;
+    if (e.code === 'KeyX') {
+      if (this.waitingStop) this.cancelWaiting();
+      else if (this.activeJourney && !this.riding) this.cancelJourney();
+      return;
+    }
     if (e.code === 'KeyE') this.onInteract();
   };
 

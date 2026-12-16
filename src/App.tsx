@@ -107,6 +107,12 @@ function StartScreen({ engine }: { engine: GameEngine }) {
           </div>
           <div>
             <span className="keys">
+              <kbd>X</kbd>
+            </span>
+            <span>Batalkan rencana perjalanan · menunggu</span>
+          </div>
+          <div>
+            <span className="keys">
               <kbd>V</kbd>
               <kbd>M</kbd>
               <kbd>H</kbd>
@@ -147,7 +153,7 @@ function Hud({ engine }: { engine: GameEngine }) {
   const toggleMap = useGame((s) => s.toggleMap);
   const toggleHelp = useGame((s) => s.toggleHelp);
   const dismissToast = useGame((s) => s.dismissToast);
-  const [tasksOpen, setTasksOpen] = useState(true);
+  const [tasksOpen, setTasksOpen] = useState(false);
 
   const mapRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -194,9 +200,18 @@ function Hud({ engine }: { engine: GameEngine }) {
             )}
             {activeJourney && !riding && (
               <div className="journey-chip" style={{ borderColor: activeJourney.color }}>
-                <span className="journey-chip-label">Tujuan</span>
-                <b>{activeJourney.destinationName}</b>
-                <span>{activeJourney.lineCode} → {activeJourney.nextStop}</span>
+                <div className="journey-chip-body">
+                  <span className="journey-chip-label">Tujuan</span>
+                  <b>{activeJourney.destinationName}</b>
+                  <span>{activeJourney.lineCode} → {activeJourney.nextStop}</span>
+                </div>
+                <button
+                  className="journey-cancel"
+                  onClick={() => engine.cancelJourney()}
+                  title="Batalkan rencana perjalanan (X)"
+                >
+                  Batal
+                </button>
               </div>
             )}
             <div className="wallet-chip">
@@ -262,10 +277,13 @@ function Hud({ engine }: { engine: GameEngine }) {
           </div>
 
           <div className={`task-panel ${tasksOpen ? '' : 'collapsed'}`}>
-            <button className="task-head" onClick={() => setTasksOpen((v) => !v)}>
+            <button className="task-head" onClick={() => setTasksOpen((v) => !v)} aria-expanded={tasksOpen}>
               <span className="task-head-title">Tugas Perjalanan</span>
-              <span className="task-score">
-                {points}/{TOTAL_POINTS} poin · {doneCount}/{TASKS.length}
+              <span className="task-head-right">
+                <span className="task-score">
+                  {points}/{TOTAL_POINTS} poin · {doneCount}/{TASKS.length}
+                </span>
+                <span className="task-caret">{tasksOpen ? '▾' : '▸'}</span>
               </span>
             </button>
             <div className="task-progress">
@@ -478,6 +496,12 @@ function HelpOverlay({ onClose }: { onClose: () => void }) {
                   <kbd>E</kbd>
                 </span>
                 Naik / turun transit, pinjam / kembalikan sepeda, beli kopi
+              </li>
+              <li>
+                <span>
+                  <kbd>X</kbd>
+                </span>
+                Batalkan rencana perjalanan atau menunggu
               </li>
               <li>
                 <span>
