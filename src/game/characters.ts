@@ -1,7 +1,9 @@
 import { Mat4, Transform } from 'ogl';
+import { RIG } from './rig';
 import {
   GeoBuilder,
   boxGeo,
+  cylGeo,
   sphereGeo,
   solid,
   torusGeo,
@@ -166,7 +168,26 @@ function addStrap(
 
 // ---------- bike ----------
 
-export function addBikeGeos(frame: GeoBuilder, dark: GeoBuilder, m?: Mat4) {
+/**
+ * Shared dimensions for the bicycle rig so the rider's hands and feet can be planted on the
+ * grips and pedals without magic numbers drifting apart from the frame geometry.
+ */
+export const BIKE_RIG = {
+  saddleY: 0.975,
+  saddleZ: -0.29,
+  gripX: 0.235,
+  gripY: 1.04,
+  gripZ: 0.42,
+  bracketY: 0.36,
+  bracketZ: -0.08,
+  crankR: 0.15,
+  pedalX: 0.13,
+  wheelR: 0.34,
+  wheelZ: 0.56,
+} as const;
+
+/** Builds the static frame, saddle, bars, rack and crankset ring of a city bike. */
+function addBikeFrameGeos(frame: GeoBuilder, dark: GeoBuilder, m?: Mat4) {
   const add = (b: GeoBuilder, g: RawGeo, col?: number, lm?: Mat4) => {
     if (m) b.add(xformGeo(g, m), lm ? lm : undefined, col);
     else b.add(g, lm, col);
@@ -186,66 +207,131 @@ export function addBikeGeos(frame: GeoBuilder, dark: GeoBuilder, m?: Mat4) {
   addTubeCol([0, 0.34, 0.56], [0, 0.86, 0.62], 0.035);
   addTubeCol([0, 0.86, 0.62], [0, 1.02, 0.42], 0.035);
   add(frame, boxGeo(0.34, 0.24, 0.26), 0x334155, at(0, 0.86, 0.66));
-  const wheel = torusGeo(0.33, 0.05, 8, 20);
-  add(dark, wheel, tire, at(0, 0.34, -0.56, 0, Math.PI / 2));
-  add(dark, wheel, tire, at(0, 0.34, 0.56, 0, Math.PI / 2));
-  // hubs, spokes, fork and crank
-  for (const wz of [-0.56, 0.56]) {
-    add(frame, torusGeo(0.065, 0.028, 8, 14), 0xcbd5e1, at(0, 0.34, wz, 0, 0, Math.PI / 2));
-    for (let k = 0; k < 3; k++) {
-      const a = (k / 3) * Math.PI;
-      add(frame, boxGeo(0.016, 0.6, 0.014), 0x64748b, at(0, 0.34, wz, 0, 0, a));
-    }
-  }
+  // fork crown + crank spider ring
   add(frame, tubeGeo([0, 0.36, 0.56], [0, 0.62, 0.56], 0.024, 6), frameCol, at(0, 0, 0));
   add(frame, tubeGeo([0, 0.62, 0.56], [0, 0.98, 0.42], 0.024, 6), frameCol, at(0, 0, 0));
-  add(frame, torusGeo(0.085, 0.018, 6, 14), 0x94a3b8, at(0, 0.36, -0.08, 0, 0, 0));
-  // handlebar, saddle and pedals
+  add(frame, torusGeo(0.085, 0.018, 6, 14), 0x94a3b8, at(0, 0.36, -0.08, Math.PI / 2));
+  // handlebar, saddle and cargo rack
   add(dark, boxGeo(0.52, 0.055, 0.065), tire, at(0, 1.04, 0.42));
   add(dark, boxGeo(0.1, 0.04, 0.12), 0x334155, at(0, 1.0, 0.42));
   add(dark, boxGeo(0.13, 0.055, 0.27), tire, at(0, 0.975, -0.29));
   add(dark, boxGeo(0.21, 0.045, 0.07), 0x334155, at(0, 0.42, -0.08));
 }
 
-export function buildBikeMesh(gfx: Gfx): Transform {
-  const g = new Transform();
+/** Adds a complete parked bicycle (frame + upright wheels) to world geometry builders. */
+export function addBikeGeos(frame: GeoBuilder, dark: GeoBuilder, m?: Mat4) {
+  addBikeFrameGeos(frame, dark, m);
+  const add = (b: GeoBuilder, g: RawGeo, col: number, lm: Mat4) => {
+    if (m) b.add(xformGeo(g, m), lm, col);
+    else b.add(g, lm, col);
+  };
+  const at = (x: number, y: number, z: number, ry = 0, rx = 0, rz = 0) => {
+    const t = trs(x, y, z, ry, 1, rx, rz);
+    return m ? new Mat4().copy(m).multiply(t) : t;
+  };
+  const wheel = torusGeo(0.33, 0.05, 8, 20);
+  for (const wz of [-BIKE_RIG.wheelZ, BIKE_RIG.wheelZ]) {
+    add(dark, wheel, 0x1f2937, at(0, 0.34, wz, Math.PI / 2));
+    add(frame, torusGeo(0.065, 0.028, 8, 14), 0xcbd5e1, at(0, 0.34, wz, Math.PI / 2));
+    for (let k = 0; k < 3; k++) {
+      add(frame, boxGeo(0.014, 0.6, 0.016), 0x64748b, at(0, 0.34, wz, 0, (k / 3) * Math.PI));
+    }
+  }
+}
+
+export interface BikeModel {
+  group: Transform;
+  wheels: Transform[];
+  crank: Transform;
+  pedalL: Transform;
+  pedalR: Transform;
+}
+
+/** Dynamic bicycle with independently spinning wheels and a rotating crank/pedal assembly. */
+export function buildBikeMesh(gfx: Gfx): BikeModel {
+  const group = new Transform();
   const frame = new GeoBuilder();
   const dark = new GeoBuilder();
-  addBikeGeos(frame, dark);
+  addBikeFrameGeos(frame, dark);
   const merged = new GeoBuilder();
   merged.add(frame.build());
   merged.add(dark.build());
-  g.addChild(solid(gfx, merged.build(), 0xffffff, { castShadow: true }));
-  return g;
+  group.addChild(solid(gfx, merged.build(), 0xffffff, { castShadow: true }));
+
+  // wheel geometry authored around the axle, wheel plane = YZ so rotation.x rolls it forward
+  const wheelB = new GeoBuilder();
+  wheelB.add(torusGeo(BIKE_RIG.wheelR, 0.05, 8, 20), trs(0, 0, 0, Math.PI / 2), 0x1f2937);
+  wheelB.add(torusGeo(0.065, 0.028, 8, 14), trs(0, 0, 0, Math.PI / 2), 0xcbd5e1);
+  for (let k = 0; k < 4; k++) {
+    wheelB.add(boxGeo(0.014, BIKE_RIG.wheelR * 1.78, 0.016), trs(0, 0, 0, 0, 1, (k / 4) * Math.PI), 0x64748b);
+  }
+  const wheelRaw = wheelB.build();
+  const wheels: Transform[] = [];
+  for (const wz of [-BIKE_RIG.wheelZ, BIKE_RIG.wheelZ]) {
+    const w = new Transform();
+    w.position.set(0, BIKE_RIG.wheelR, wz);
+    w.addChild(solid(gfx, wheelRaw, 0xffffff, { castShadow: true }));
+    group.addChild(w);
+    wheels.push(w);
+  }
+
+  // crank arms + axle rotate around the bottom bracket; pedal cages counter-rotate to stay flat
+  const crank = new Transform();
+  crank.position.set(0, BIKE_RIG.bracketY, BIKE_RIG.bracketZ);
+  group.addChild(crank);
+  const crankB = new GeoBuilder();
+  crankB.add(cylGeo(0.035, 0.035, BIKE_RIG.pedalX * 2 + 0.04, 10), trs(0, 0, 0, 0, 1, 0, Math.PI / 2), 0x475569);
+  crankB.add(boxGeo(0.026, BIKE_RIG.crankR + 0.025, 0.044), trs(-BIKE_RIG.pedalX, BIKE_RIG.crankR / 2, 0), 0x94a3b8);
+  crankB.add(boxGeo(0.026, BIKE_RIG.crankR + 0.025, 0.044), trs(BIKE_RIG.pedalX, -BIKE_RIG.crankR / 2, 0), 0x94a3b8);
+  crankB.add(torusGeo(0.075, 0.016, 6, 12), trs(-BIKE_RIG.pedalX, 0, 0, Math.PI / 2), 0x64748b);
+  crank.addChild(solid(gfx, crankB.build(), 0xffffff, { castShadow: true }));
+  const makePedal = (x: number, y: number): Transform => {
+    const p = new Transform();
+    p.position.set(x, y, 0);
+    const pb = new GeoBuilder();
+    pb.add(boxGeo(0.15, 0.032, 0.085), undefined, 0x1f2937);
+    pb.add(boxGeo(0.12, 0.012, 0.062), trs(0, 0.021, 0), 0x64748b);
+    p.addChild(solid(gfx, pb.build(), 0xffffff, { castShadow: true }));
+    crank.addChild(p);
+    return p;
+  };
+  const pedalL = makePedal(-BIKE_RIG.pedalX, BIKE_RIG.crankR);
+  const pedalR = makePedal(BIKE_RIG.pedalX, -BIKE_RIG.crankR);
+  return { group, wheels, crank, pedalL, pedalR };
 }
 
 // ---------- player character ----------
 
 export interface CharacterModel {
   group: Transform;
+  /** pelvis pivot (origin at hip height); whole-body lean and vertical bounce live here */
   body: Transform;
+  /** torso pivot at the waist (child of body) */
   upper: Transform;
   head: Transform;
   leftLeg: Transform;
   rightLeg: Transform;
   leftKnee: Transform;
   rightKnee: Transform;
+  leftFoot: Transform;
+  rightFoot: Transform;
   leftArm: Transform;
   rightArm: Transform;
   leftForearm: Transform;
   rightForearm: Transform;
-  bike: Transform;
+  bike: BikeModel;
 }
 
 const HERO = {
-  hipY: 0.92,
+  hipY: RIG.hipHeight,
   hipX: 0.1,
-  thigh: 0.43,
-  kneeY: 0.49,
-  ankleY: 0.1,
-  shoulderY: 1.405,
-  shoulderX: 0.232,
-  upperArm: 0.27,
+  thigh: RIG.thigh,
+  /** knee height above the ground when standing */
+  kneeY: RIG.hipHeight - RIG.thigh,
+  ankleY: RIG.ankleHeight,
+  shoulderY: RIG.armY,
+  shoulderX: RIG.armX,
+  upperArm: RIG.upperArm,
   headPivotY: 1.55,
   headY: 1.655,
 };
@@ -479,7 +565,7 @@ function buildHeroUpperLeg(side: number): RawGeo {
   return b.build();
 }
 
-function buildHeroLowerLeg(side: number): RawGeo {
+function buildHeroLowerLeg(): RawGeo {
   const b = new GeoBuilder();
   // geometry is local to the knee pivot: knee at y=0, ankle at -(kneeY - ankleY)
   const ankleLocal = -(HERO.kneeY - HERO.ankleY);
@@ -524,8 +610,13 @@ function buildHeroLowerLeg(side: number): RawGeo {
     undefined,
     PANTS_LIGHT,
   );
-  // sneaker bottom sits on the ground plane when standing
-  buildHeroShoe(b, side, -HERO.kneeY, 1);
+  return b.build();
+}
+
+/** Shoe geometry authored relative to the ankle pivot (sole bottom hangs 0.1 m below it). */
+function buildHeroFoot(side: number): RawGeo {
+  const b = new GeoBuilder();
+  buildHeroShoe(b, side, -HERO.ankleY, 1);
   return b.build();
 }
 
@@ -644,9 +735,13 @@ function buildHeroHead(): RawGeo {
 
 export function buildCharacter(gfx: Gfx): CharacterModel {
   const group = new Transform();
+  // body origin = pelvis/hip joint height.  Pitching the body now leans from the hips rather
+  // than from the ground, and the torso pivots around the waist via `upper`.
   const body = new Transform();
-  const upper = new Transform();
+  body.position.set(0, HERO.hipY, 0);
   group.addChild(body);
+
+  const upper = new Transform();
   body.addChild(upper);
 
   const addPart = (parent: Transform, raw: RawGeo, x = 0, y = 0, z = 0): Transform => {
@@ -656,26 +751,32 @@ export function buildCharacter(gfx: Gfx): CharacterModel {
     return mesh;
   };
 
-  addPart(upper, buildHeroTorso());
+  // torso mesh was authored around standing world heights, offset it back to the waist pivot
+  addPart(upper, buildHeroTorso(), 0, -HERO.hipY, 0);
 
-  const makeLeg = (side: number): [Transform, Transform] => {
+  const makeLeg = (side: number): [Transform, Transform, Transform] => {
     const hip = new Transform();
-    hip.position.set(side * HERO.hipX, HERO.hipY, 0);
+    hip.position.set(side * HERO.hipX, 0, 0);
     body.addChild(hip);
     addPart(hip, buildHeroUpperLeg(side));
 
     const knee = new Transform();
     knee.position.set(0, -HERO.thigh, 0);
     hip.addChild(knee);
-    addPart(knee, buildHeroLowerLeg(side));
-    return [hip, knee];
+    addPart(knee, buildHeroLowerLeg());
+
+    const foot = new Transform();
+    foot.position.set(0, -(HERO.kneeY - HERO.ankleY), 0);
+    knee.addChild(foot);
+    addPart(foot, buildHeroFoot(side));
+    return [hip, knee, foot];
   };
-  const [leftLeg, leftKnee] = makeLeg(-1);
-  const [rightLeg, rightKnee] = makeLeg(1);
+  const [leftLeg, leftKnee, leftFoot] = makeLeg(-1);
+  const [rightLeg, rightKnee, rightFoot] = makeLeg(1);
 
   const makeArm = (side: number): [Transform, Transform] => {
     const arm = new Transform();
-    arm.position.set(side * HERO.shoulderX, HERO.shoulderY, 0);
+    arm.position.set(side * HERO.shoulderX, HERO.shoulderY - HERO.hipY, 0);
     upper.addChild(arm);
     addPart(arm, buildHeroUpperArm(side));
 
@@ -689,13 +790,13 @@ export function buildCharacter(gfx: Gfx): CharacterModel {
   const [rightArm, rightForearm] = makeArm(1);
 
   const head = new Transform();
-  head.position.set(0, HERO.headPivotY, 0);
+  head.position.set(0, HERO.headPivotY - HERO.hipY, 0);
   upper.addChild(head);
   addPart(head, buildHeroHead());
 
   const bike = buildBikeMesh(gfx);
-  bike.visible = false;
-  group.addChild(bike);
+  bike.group.visible = false;
+  group.addChild(bike.group);
 
   return {
     group,
@@ -706,6 +807,8 @@ export function buildCharacter(gfx: Gfx): CharacterModel {
     rightLeg,
     leftKnee,
     rightKnee,
+    leftFoot,
+    rightFoot,
     leftArm,
     rightArm,
     leftForearm,

@@ -1,4 +1,4 @@
-import { Camera, Mesh, Renderer, Transform, Vec3 } from 'ogl';
+import { Camera, Euler, Mesh, Quat, Renderer, Transform, Vec3 } from 'ogl';
 import {
   WORLD,
   generateWorld,
@@ -33,11 +33,24 @@ import {
   buildCharacter,
   buildVehicle,
   isRailMode,
+  playerVehicleSeat,
   railStationLayout,
   stationColliders,
   RIDE_FLOOR_Y,
+  BIKE_RIG,
   type CharacterModel,
 } from './models';
+import {
+  RIG,
+  buildJumpPose,
+  buildStandPose,
+  buildStridePose,
+  dampPose,
+  makePose,
+  solve2Bone,
+  solveArmTarget,
+  type Pose,
+} from './rig';
 import { createGfx, cylGeo, lin3, makeGeometry, ringGeo, type GameMesh, type Gfx, type GL } from './render';
 import { useGame, type PromptState, type RideState } from './store';
 import type { MapSource } from './minimap';
@@ -189,6 +202,12 @@ export class GameEngine {
   private ambientHornTimer = 3.2;
   private readonly vehicleHornTimers: number[] = [];
   private animPhase = 0;
+  private bikeWheelAngle = 0;
+  private bikeCrankAngle = 0;
+  private landTimer = 0;
+  private landKick = 0;
+  private rideMotion = 0;
+  private rigPose: Pose = makePose();
   private time = 0;
   private raf = 0;
   private disposed = false;
@@ -632,6 +651,8 @@ export class GameEngine {
     this.player.air = false;
     this.player.yOff = 0;
     this.player.vy = 0;
+    this.landTimer = 0;
+    this.rideMotion = 0;
     state.pushToast(`Naik ${leg.code} menuju ${leg.toStop.name} · −${formatRupiah(leg.fare)}`, 'info');
   }
 
@@ -1017,8 +1038,12 @@ export class GameEngine {
         : sim.line.mode === 'train'
           ? 0.14
           : 0.1;
-    this.player.x = pose.x;
-    this.player.z = pose.z;
+    // sit on a real seat of the lead car instead of hovering in the middle of the aisle
+    const seat = playerVehicleSeat(sim.line.mode, sim.line.carLen, sim.line.carW);
+    const sin = Math.sin(pose.yaw);
+    const cos = Math.cos(pose.yaw);
+    this.player.x = pose.x + seat.x * cos + seat.z * sin;
+    this.player.z = pose.z - seat.x * sin + seat.z * cos;
     this.player.yaw = pose.yaw;
     this.player.footY = gy + RIDE_FLOOR_Y;
     this.player.yOff = 0;
@@ -1091,17 +1116,30 @@ export class GameEngine {
         this.player.yaw = dampAngle(this.player.yaw, targetYaw, 14, dt);
         this.player.x += wx * speed * dt;
         this.player.z += wz * speed * dt;
-        this.animPhase += dt * speed * 1.75;
-      } else {
-        this.animPhase = damp(this.animPhase, Math.round(this.animPhase / Math.PI) * Math.PI, 4, dt);
+        // stride cadence is tied to movement speed so the plant foot travels with the ground
+        this.animPhase += dt * (sprint && iz >= 0 ? 12.6 : 10.2) * (speed / MOVE.walk);
       }
       if (k.has('Space') && !this.player.air) {
         this.player.vy = MOVE.jumpV;
         this.player.air = true;
+        this.landTimer = 0;
       }
+      this.landKick += ((this.landTimer > 0 ? this.landTimer / 0.26 : 0) - this.landKick) * Math.min(1, dt * 24);
     }
 
-    if (this.onBike) this.animPhase += dt * (2 + Math.abs(this.bikeSpeed) * 1.1);
+    if (this.onBike) {
+      // wheels roll with ground speed; the crank turns at a relaxed city-bike gear ratio
+      this.bikeWheelAngle += (this.bikeSpeed / BIKE_RIG.wheelR) * dt;
+      if (this.bikeSpeed < 0.35) {
+        // coasting to a stop: let the cranks and pedals settle level
+        const rest = Math.round((this.bikeCrankAngle - Math.PI / 2) / Math.PI) * Math.PI + Math.PI / 2;
+        this.bikeCrankAngle += (rest - this.bikeCrankAngle) * Math.min(1, dt * 6);
+      } else {
+        // pedalling cadence follows road speed and effort
+        const effort = k.has('ShiftLeft') || k.has('ShiftRight') ? 1.2 : k.has('KeyS') ? 0.4 : 0.85;
+        this.bikeCrankAngle += (0.6 + this.bikeSpeed * 0.26 * effort) * dt;
+      }
+    }
 
     const r = this.onBike ? MOVE.bikeRadius : MOVE.radius;
     let [nx, nz] = this.collision.resolve(this.player.x, this.player.z, r);
@@ -1121,6 +1159,7 @@ export class GameEngine {
     this.player.x = nx;
     this.player.z = nz;
 
+    const wasAir = this.player.air;
     if (this.player.air) {
       this.player.vy -= MOVE.gravity * dt;
       this.player.yOff += this.player.vy * dt;
@@ -1128,8 +1167,11 @@ export class GameEngine {
         this.player.yOff = 0;
         this.player.vy = 0;
         this.player.air = false;
+        this.landTimer = 0.26;
       }
     }
+    if (this.landTimer > 0) this.landTimer = Math.max(0, this.landTimer - dt);
+    void wasAir;
     const gy = getGroundY(this.world, this.player.x, this.player.z);
     this.player.footY = damp(this.player.footY, gy, 18, dt);
   }
@@ -1340,145 +1382,328 @@ export class GameEngine {
     }
   }
 
-  private updateModel(dt: number, firstPerson: boolean) {
-    const m = this.charModel;
-    const y = this.player.footY + this.player.yOff;
-    m.group.position.set(this.player.x, y, this.player.z);
-    m.group.rotation.y = this.player.yaw;
-    m.group.visible = !firstPerson;
-    m.bike.visible = this.onBike && !this.riding;
+  // ---------- character animation ----------
 
+  private toBodyLocal(px: number, py: number, pz: number, pose: Pose): [number, number, number] {
+    const v = new Vec3(px, py - pose.hipsY, pz - pose.hipsZ);
+    const q = new Quat().fromEuler(new Euler(pose.pelvisPitch, pose.pelvisYaw, pose.pelvisRoll, 'YXZ')).inverse();
+    v.applyQuaternion(q);
+    return [v.x, v.y, v.z];
+  }
+
+  private toUpperLocal(px: number, py: number, pz: number, pose: Pose): [number, number, number] {
+    const v = new Vec3(px, py - pose.hipsY, pz - pose.hipsZ);
+    const bq = new Quat().fromEuler(new Euler(pose.pelvisPitch, pose.pelvisYaw, pose.pelvisRoll, 'YXZ')).inverse();
+    v.applyQuaternion(bq);
+    const uq = new Quat()
+      .fromEuler(
+        new Euler(
+          pose.waistPitch + pose.chestPitch,
+          pose.waistYaw + pose.chestYaw,
+          pose.waistRoll + pose.chestRoll,
+          'YXZ',
+        ),
+      )
+      .inverse();
+    v.applyQuaternion(uq);
+    return [v.x, v.y, v.z];
+  }
+
+  /** Solves a leg so its ankle lands on a point expressed in character/root space. */
+  private solveLegTarget(
+    pose: Pose,
+    side: number,
+    tx: number,
+    ty: number,
+    tz: number,
+  ): { rx: number; knee: number } {
+    const [lx, ly, lz] = this.toBodyLocal(tx, ty, tz, pose);
+    const dx = lx - side * RIG.hipX;
+    void dx;
+    const s = solve2Bone(ly, lz, RIG.thigh, RIG.shin, { minBend: 0.03 });
+    return { rx: -s.root, knee: s.bend };
+  }
+
+  /** Solves an arm so the middle of the hand lands on a point in character/root space. */
+  private solveArmWorld(pose: Pose, side: number, tx: number, ty: number, tz: number): { rx: number; roll: number; elbow: number } {
+    const [lx, ly, lz] = this.toUpperLocal(tx, ty, tz, pose);
+    const dx = lx - side * RIG.armX;
+    const dy = ly - (RIG.armY - RIG.hipHeight);
+    const dz = lz;
+    const s = solveArmTarget(dx, dy, dz, { minBend: 0.08 });
+    return { rx: -s.root, roll: s.roll, elbow: -s.bend };
+  }
+
+  private buildBikePose(): Pose {
     const k = this.keys;
-    const moving =
-      !this.riding &&
-      !this.onBike &&
-      (k.has('KeyW') ||
-        k.has('KeyA') ||
-        k.has('KeyS') ||
-        k.has('KeyD') ||
-        k.has('ArrowUp') ||
-        k.has('ArrowDown') ||
-        k.has('ArrowLeft') ||
-        k.has('ArrowRight'));
-    const biking = this.onBike && !this.riding;
-    const sprinting = k.has('ShiftLeft') || k.has('ShiftRight');
-    const air = this.player.air && !this.riding && !this.onBike;
-    const phase = this.animPhase;
-    const time = this.time;
+    const ix = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
+    const crank = this.bikeCrankAngle;
+    const speedFactor = Math.min(1, Math.abs(this.bikeSpeed) / MOVE.bike);
+    const lean = -ix * 0.15 * speedFactor;
+    const p = makePose();
+    const pedalBob = Math.sin(crank * 2);
+    p.hipsY = 1.01 + pedalBob * 0.006 * speedFactor;
+    p.hipsZ = -0.24;
+    p.pelvisPitch = 0.04;
+    p.pelvisRoll = lean;
+    p.pelvisYaw = 0;
+    // lean the torso out over the bars; the waist still rocks a little with every pedal stroke
+    p.waistPitch = 0.3 + Math.sin(crank) * 0.012 * speedFactor;
+    p.waistRoll = -lean * 0.2;
+    p.waistYaw = -Math.sin(crank) * 0.015 * speedFactor;
+    p.chestPitch = 0.3 + Math.cos(crank * 2) * 0.008 * speedFactor;
+    p.chestRoll = -lean * 0.15;
+    p.chestYaw = Math.sin(crank) * 0.03 * speedFactor;
+    const totalPitch = p.pelvisPitch + p.waistPitch + p.chestPitch;
+    const totalYaw = p.pelvisYaw + p.waistYaw + p.chestYaw;
+    p.neckPitch = -totalPitch * 0.26;
+    p.neckRoll = -p.pelvisRoll * 0.15;
+    p.neckYaw = -totalYaw * 0.4;
+    p.headPitch = -totalPitch * 0.48 + 0.03;
+    p.headRoll = -p.pelvisRoll * 0.28;
+    p.headYaw = -totalYaw * 0.5 + ix * 0.12 * speedFactor;
+    p.neckPitch += 0;
+    p.neckRoll += 0;
 
-    let bodyY = 0;
-    let bodyRx = 0;
-    let bodyRz = 0;
-    let upperY = 0;
-    let upperRx = 0;
-    let upperRy = 0;
-    let upperRz = 0;
-    let headRx = 0;
-    let headRy = 0;
-    let lHip = 0;
-    let rHip = 0;
-    let lKnee = 0;
-    let rKnee = 0;
-    let lArm = 0.03;
-    let rArm = 0.03;
-    let lArmZ = -0.07;
-    let rArmZ = 0.07;
-    let lFore = -0.22;
-    let rFore = -0.22;
-    let limbRate = 16;
+    // target helper: points expressed in bike-local space lean with the bike around its contact line
+    const c = Math.cos(lean);
+    const sn = Math.sin(lean);
+    const leanPt = (x: number, y: number, z: number): [number, number, number] => [x * c - y * sn, x * sn + y * c, z];
 
-    if (biking) {
-      bodyY = 0.1;
-      bodyRx = 0.11;
-      const ix = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
-      bodyRz = -ix * 0.15 * Math.min(1, Math.abs(this.bikeSpeed) / 6);
-      const pedal = Math.sin(phase);
-      lHip = -0.36 + pedal * 0.4;
-      rHip = -0.36 - pedal * 0.4;
-      lKnee = 0.82 - pedal * 0.3;
-      rKnee = 0.82 + pedal * 0.3;
-      lArm = -0.72;
-      rArm = -0.72;
-      lArmZ = -0.04;
-      rArmZ = 0.04;
-      lFore = -0.24;
-      rFore = -0.24;
-      headRx = -0.06;
-      limbRate = 14;
-    } else if (air) {
-      lHip = 0.42;
-      rHip = -0.3;
-      lKnee = 0.82;
-      rKnee = 0.52;
-      lArm = -0.92;
-      rArm = -0.62;
-      lArmZ = -0.5;
-      rArmZ = 0.5;
-      lFore = -0.48;
-      rFore = -0.38;
-      upperRx = 0.04;
-      headRx = -0.04;
-      limbRate = 12;
-    } else if (moving) {
-      const stride = Math.sin(phase);
-      const amp = sprinting ? 0.86 : 0.58;
-      const armAmp = sprinting ? 0.82 : 0.48;
-      lHip = stride * amp;
-      rHip = -stride * amp;
-      lKnee = Math.max(0, -Math.cos(phase)) * (sprinting ? 1.08 : 0.74);
-      rKnee = Math.max(0, Math.cos(phase)) * (sprinting ? 1.08 : 0.74);
-      lArm = -stride * armAmp;
-      rArm = stride * armAmp;
-      lArmZ = -0.06;
-      rArmZ = 0.06;
-      lFore = -(sprinting ? 1.22 : 0.64) - Math.max(0, stride) * 0.18;
-      rFore = -(sprinting ? 1.22 : 0.64) - Math.max(0, -stride) * 0.18;
-      upperY = Math.abs(Math.cos(phase)) * (sprinting ? 0.036 : 0.022);
-      upperRx = sprinting ? 0.15 : 0.06;
-      upperRy = stride * 0.055;
-      headRx = -upperRx * 0.55;
-      headRy = -stride * 0.03;
-    } else {
-      // idle: relaxed shoulders, slow breathing and a tiny weight shift
-      const breathe = Math.sin(time * 2.05);
-      lArmZ = -0.075;
-      rArmZ = 0.075;
-      lFore = -0.24;
-      rFore = -0.24;
-      lHip = 0.015;
-      rHip = -0.015;
-      lKnee = 0.03;
-      rKnee = 0.03;
-      upperY = breathe * 0.007;
-      upperRx = Math.sin(time * 0.9) * 0.012;
-      upperRy = Math.sin(time * 0.45) * 0.025;
-      headRx = Math.sin(time * 1.15) * 0.022;
-      headRy = Math.sin(time * 0.62) * 0.07;
+    // feet follow the actual crank circle and stay planted on the pedal cages
+    for (const side of [-1, 1] as const) {
+      const phase = side < 0 ? crank : crank + Math.PI;
+      const pedalY = BIKE_RIG.bracketY + BIKE_RIG.crankR * Math.cos(phase);
+      const pedalZ = BIKE_RIG.bracketZ + BIKE_RIG.crankR * Math.sin(phase);
+      const [tx, ty, tz] = leanPt(side * BIKE_RIG.pedalX, pedalY + 0.125, pedalZ - 0.06);
+      const leg = this.solveLegTarget(p, side, tx, ty, tz);
+      const pitch = 0.08 + 0.08 * Math.sin(phase + 0.6);
+      if (side < 0) {
+        p.legL = leg.rx;
+        p.kneeL = leg.knee;
+        p.footL = pitch;
+      } else {
+        p.legR = leg.rx;
+        p.kneeR = leg.knee;
+        p.footR = pitch;
+      }
     }
 
-    const ease = (cur: number, target: number, rate: number) => damp(cur, target, rate, dt);
-    m.body.position.y = ease(m.body.position.y, bodyY, 10);
-    m.body.rotation.x = ease(m.body.rotation.x, bodyRx, 10);
-    m.body.rotation.z = ease(m.body.rotation.z, bodyRz, 10);
+    // hands wrap the handlebar grips
+    for (const side of [-1, 1] as const) {
+      const [tx, ty, tz] = leanPt(side * BIKE_RIG.gripX, BIKE_RIG.gripY, BIKE_RIG.gripZ);
+      const arm = this.solveArmWorld(p, side, tx, ty, tz);
+      if (side < 0) {
+        p.armL = arm.rx;
+        p.armRollL = arm.roll;
+        p.elbowL = arm.elbow;
+      } else {
+        p.armR = arm.rx;
+        p.armRollR = arm.roll;
+        p.elbowR = arm.elbow;
+      }
+    }
+    p.armYawL = 0;
+    p.armYawR = 0;
+    p.handL = 0.1;
+    p.handR = 0.1;
+    return p;
+  }
 
-    m.upper.position.y = ease(m.upper.position.y, upperY, biking ? 10 : 14);
-    m.upper.rotation.x = ease(m.upper.rotation.x, upperRx, 12);
-    m.upper.rotation.y = ease(m.upper.rotation.y, upperRy, 12);
-    m.upper.rotation.z = ease(m.upper.rotation.z, upperRz, 12);
-    m.head.rotation.x = ease(m.head.rotation.x, headRx, 12);
-    m.head.rotation.y = ease(m.head.rotation.y, headRy, 12);
+  private buildRidePose(sim: VehicleSim): Pose {
+    const mode = sim.line.mode;
+    const moving = this.rideMotion;
+    const stopped = sim.dwell > 0 || sim.atStop !== null;
+    // seed each vehicle's sway phase differently so the network doesn't move in lockstep
+    const seed = (sim.line.id.charCodeAt(0) * 0.7 + sim.line.code.length) % 7;
+    const t = this.time + seed;
+    const railMode = mode === 'tram' || isRailMode(mode);
+    const p = makePose();
+    const seatH = mode === 'angkot' ? 0.565 : mode === 'bus' ? 0.595 : 0.6;
+    const footZ = mode === 'angkot' ? 0.29 : mode === 'bus' ? 0.34 : 0.39;
 
-    m.leftLeg.rotation.x = ease(m.leftLeg.rotation.x, lHip, limbRate);
-    m.rightLeg.rotation.x = ease(m.rightLeg.rotation.x, rHip, limbRate);
-    m.leftKnee.rotation.x = ease(m.leftKnee.rotation.x, lKnee, limbRate + 2);
-    m.rightKnee.rotation.x = ease(m.rightKnee.rotation.x, rKnee, limbRate + 2);
+    let rollAmp = 0.011;
+    let rollFreq = 1.6;
+    let vibAmp = 0.0022;
+    let vibFreq = 8.5;
+    let bounceAmp = 0.002;
+    if (mode === 'tram') {
+      rollAmp = 0.013;
+      rollFreq = 2.0;
+      vibAmp = 0.003;
+      vibFreq = 7.6;
+      bounceAmp = 0.0022;
+    } else if (isRailMode(mode)) {
+      rollAmp = 0.01;
+      rollFreq = 1.5;
+      vibAmp = 0.0025;
+      vibFreq = 9.2;
+      bounceAmp = 0.0018;
+    } else if (mode === 'bus') {
+      rollAmp = 0.017;
+      rollFreq = 1.55;
+      vibAmp = 0.0046;
+      vibFreq = 10.5;
+      bounceAmp = 0.0036;
+    } else {
+      rollAmp = 0.021;
+      rollFreq = 2.2;
+      vibAmp = 0.006;
+      vibFreq = 12.2;
+      bounceAmp = 0.005;
+    }
+    const roll = (Math.sin(t * rollFreq) * rollAmp + Math.sin(t * rollFreq * 2.63 + 1.1) * rollAmp * 0.24) * moving;
+    const jostle = Math.sin(t * vibFreq) * vibAmp * moving + Math.sin(t * vibFreq * 2.3 + 0.4) * vibAmp * 0.28 * moving;
+    const breathe = Math.sin(t * 1.7) * 0.008;
 
-    m.leftArm.rotation.x = ease(m.leftArm.rotation.x, lArm, 14);
-    m.rightArm.rotation.x = ease(m.rightArm.rotation.x, rArm, 14);
-    m.leftArm.rotation.z = ease(m.leftArm.rotation.z, lArmZ, 12);
-    m.rightArm.rotation.z = ease(m.rightArm.rotation.z, rArmZ, 12);
-    m.leftForearm.rotation.x = ease(m.leftForearm.rotation.x, lFore, 14);
-    m.rightForearm.rotation.x = ease(m.rightForearm.rotation.x, rFore, 14);
+    p.hipsY = seatH + bounceAmp * Math.sin(t * vibFreq * 0.9) * moving + Math.sin(t * 1.7) * 0.0012;
+    p.hipsZ = 0.015;
+    p.pelvisPitch = mode === 'tram' || isRailMode(mode) ? -0.03 : mode === 'bus' ? 0.005 : 0.02;
+    p.pelvisRoll = roll + jostle * 0.35;
+    p.pelvisYaw = mode === 'angkot' ? Math.sin(t * 0.8) * 0.022 * moving : 0;
+    p.waistPitch = (railMode ? -0.015 : mode === 'bus' ? 0.025 : 0.04) + breathe * 0.8;
+    p.waistRoll = -roll * 0.38 - jostle * 0.2;
+    p.waistYaw = 0;
+    p.chestPitch = (mode === 'tram' || isRailMode(mode) ? 0.005 : mode === 'bus' ? 0.04 : 0.06) + breathe;
+    p.chestRoll = -roll * 0.16;
+    p.chestYaw = mode === 'angkot' ? Math.sin(t * 0.62) * 0.026 * moving : Math.sin(t * 0.3) * 0.012 * moving;
+
+    // seated passengers glance out of the window and around the cabin; head lags the body sway
+    const scan = Math.sin(t * 0.31 + 0.7);
+    const lookYaw = 0.12 + scan * (stopped ? 0.34 : 0.24);
+    const totalYaw = p.pelvisYaw + p.waistYaw + p.chestYaw;
+    p.neckPitch = -breathe * 0.3;
+    p.neckRoll = -roll * 0.22;
+    p.neckYaw = (lookYaw - totalYaw) * 0.38;
+    p.headPitch =
+      0.025 +
+      Math.sin(t * 1.05) * 0.02 +
+      (stopped ? Math.sin(t * 0.34) * 0.045 : 0.015) +
+      jostle * 0.4;
+    p.headRoll = -roll * 0.25 - jostle * 0.35 + Math.sin(t * 0.43) * 0.018;
+    p.headYaw = (lookYaw - totalYaw) * 0.62 + (mode === 'angkot' ? Math.sin(t * 0.9) * 0.08 * moving : 0);
+
+    // feet stay flat on the floor while the body sways above them
+    for (const side of [-1, 1] as const) {
+      const leg = this.solveLegTarget(p, side, side * 0.115, RIG.ankleHeight, footZ);
+      if (side < 0) {
+        p.legL = leg.rx;
+        p.kneeL = leg.knee;
+        p.footL = 0;
+      } else {
+        p.legR = leg.rx;
+        p.kneeR = leg.knee;
+        p.footR = 0;
+      }
+    }
+
+    // hands rest on the lap / thighs and ride the small jostle
+    for (const side of [-1, 1] as const) {
+      const hx = side * 0.12;
+      const hy = p.hipsY + 0.03 + Math.sin(t * 2.1) * 0.002;
+      const hz = footZ * 0.46 + jostle * 0.2;
+      const arm = this.solveArmWorld(p, side, hx, hy, hz);
+      if (side < 0) {
+        p.armL = arm.rx;
+        p.armRollL = arm.roll;
+        p.elbowL = arm.elbow;
+      } else {
+        p.armR = arm.rx;
+        p.armRollR = arm.roll;
+        p.elbowR = arm.elbow;
+      }
+    }
+    p.armYawL = 0;
+    p.armYawR = 0;
+    p.handL = 0.06;
+    p.handR = 0.06;
+    return p;
+  }
+
+  private applyRigPose(m: CharacterModel): void {
+    const p = this.rigPose;
+    m.body.position.set(0, p.hipsY, p.hipsZ);
+    m.body.rotation.set(p.pelvisPitch, p.pelvisYaw, p.pelvisRoll);
+    m.upper.rotation.set(
+      p.waistPitch + p.chestPitch,
+      p.waistYaw + p.chestYaw,
+      p.waistRoll + p.chestRoll,
+    );
+    m.head.rotation.set(p.neckPitch + p.headPitch, p.neckYaw + p.headYaw, p.neckRoll + p.headRoll);
+
+    m.leftLeg.rotation.set(p.legL, 0, 0);
+    m.rightLeg.rotation.set(p.legR, 0, 0);
+    m.leftKnee.rotation.set(p.kneeL, 0, 0);
+    m.rightKnee.rotation.set(p.kneeR, 0, 0);
+    // ankle cancels parent pitch so the stored foot angle is a true toe pitch in character space
+    m.leftFoot.rotation.set(p.footL - (p.pelvisPitch + p.legL + p.kneeL), 0, 0);
+    m.rightFoot.rotation.set(p.footR - (p.pelvisPitch + p.legR + p.kneeR), 0, 0);
+
+    m.leftArm.rotation.set(p.armL, p.armYawL, p.armRollL);
+    m.rightArm.rotation.set(p.armR, p.armYawR, p.armRollR);
+    m.leftForearm.rotation.set(p.elbowL, 0, 0);
+    m.rightForearm.rotation.set(p.elbowR, 0, 0);
+
+    if (m.bike.group.visible) {
+      m.bike.group.rotation.z = p.pelvisRoll;
+      for (const w of m.bike.wheels) w.rotation.x = this.bikeWheelAngle;
+      m.bike.crank.rotation.x = this.bikeCrankAngle;
+      m.bike.pedalL.rotation.x = -this.bikeCrankAngle;
+      m.bike.pedalR.rotation.x = -this.bikeCrankAngle;
+    } else {
+      m.bike.group.rotation.z = 0;
+    }
+  }
+
+  private updateModel(dt: number, firstPerson: boolean) {
+    const m = this.charModel;
+    m.group.position.set(this.player.x, this.player.footY + this.player.yOff, this.player.z);
+    m.group.rotation.y = this.player.yaw;
+    m.group.visible = !firstPerson;
+    const biking = this.onBike && !this.riding;
+    m.bike.group.visible = biking;
+
+    const k = this.keys;
+    const iz = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0);
+    const ix = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
+    const moving = !this.riding && !this.onBike && (iz !== 0 || ix !== 0);
+    const sprinting = k.has('ShiftLeft') || k.has('ShiftRight');
+    const air = this.player.air && !this.riding && !this.onBike;
+
+    let target: Pose;
+    let rate = 14;
+    if (this.riding) {
+      const sim = this.vehicles[this.riding.vehicleIdx].sim;
+      const targetMotion = sim.dwell > 0 ? 0 : 1;
+      this.rideMotion = damp(this.rideMotion, targetMotion, targetMotion > this.rideMotion ? 1.7 : 3.2, dt);
+      target = this.buildRidePose(sim);
+      rate = 10;
+    } else {
+      this.rideMotion = damp(this.rideMotion, 0, 4, dt);
+      if (biking) {
+        target = this.buildBikePose();
+        rate = 12;
+      } else if (air) {
+        target = buildJumpPose({ vy: this.player.vy, landT: 0, jumpV: MOVE.jumpV });
+        rate = 22;
+      } else if (this.landTimer > 0) {
+        target = buildJumpPose({ vy: 0, landT: this.landTimer, landDuration: 0.26, jumpV: MOVE.jumpV });
+        rate = 26;
+      } else if (moving) {
+        const sprintNow = sprinting && iz >= 0;
+        target = buildStridePose({
+          phase: this.animPhase,
+          effort: sprintNow ? 1 : 0,
+          speed: sprintNow ? MOVE.sprint : MOVE.walk,
+        });
+        rate = 18;
+      } else {
+        target = buildStandPose({ time: this.time, lively: 1 });
+        rate = 10;
+      }
+    }
+    dampPose(this.rigPose, target, rate, dt);
+    this.applyRigPose(m);
   }
 
   private updateCamera(dt: number, playing: boolean) {
@@ -1505,26 +1730,35 @@ export class GameEngine {
     const lookZ = Math.cos(this.camYaw) * Math.cos(this.camPitch);
 
     if (first) {
-      const ey = py + CAM.eye;
+      // seated eye height is lower than standing height
+      const ey = py + (this.riding ? 1.3 : CAM.eye);
       this.camera.position.set(px, ey, pz);
       this.camera.lookAt(this.lookVec.set(px + lookX, ey + lookY, pz + lookZ));
       return;
     }
 
     if (this.riding) {
-      // interior chase camera: behind the character, inside the vehicle
-      const line = this.vehicles[this.riding.vehicleIdx].sim.line;
+      // interior chase camera: behind the seat, pulled slightly into the aisle so the seated
+      // pose stays readable instead of being clipped by the window wall
+      const sim = this.vehicles[this.riding.vehicleIdx].sim;
+      const line = sim.line;
       const fx = Math.sin(this.player.yaw);
       const fz = Math.cos(this.player.yaw);
+      const cx = Math.cos(this.player.yaw);
+      const cz = -Math.sin(this.player.yaw);
+      const seat = playerVehicleSeat(line.mode, line.carLen, line.carW);
+      const aisle = -seat.x * 0.55;
       const eyeOff = Math.min(1.55, line.carH - 0.6 - RIDE_FLOOR_Y);
-      this.camera.position.set(px - fx * 3.7, py + eyeOff, pz - fz * 3.7);
-      this.camera.lookAt(this.lookVec.set(px + fx * 7, py + 1.3, pz + fz * 7));
+      this.camera.position.set(px + cx * aisle - fx * 3.55, py + eyeOff, pz + cz * aisle - fz * 3.55);
+      this.camera.lookAt(this.lookVec.set(px + cx * (aisle * 0.35) + fx * 7, py + 1.2, pz + cz * (aisle * 0.35) + fz * 7));
       return;
     }
 
     this.camDist = damp(this.camDist, this.camDistTarget, 10, dt);
+    // a little dip in the camera as the knees absorb the landing
+    const kick = this.landKick;
     const tx = px;
-    const ty = py + CAM.thirdH;
+    const ty = py + CAM.thirdH - (this.riding ? 0 : kick * 0.07);
     const tz = pz;
     this.camera.position.set(tx - lookX * this.camDist, ty - lookY * this.camDist, tz - lookZ * this.camDist);
     const minY = getGroundY(this.world, this.camera.position.x, this.camera.position.z) + 0.4;

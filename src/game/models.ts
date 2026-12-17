@@ -460,7 +460,7 @@ export class StopArtAtlas {
 
 // ---------- character ----------
 
-export { buildCharacter, buildBikeMesh, type CharacterModel } from './characters';
+export { buildCharacter, buildBikeMesh, BIKE_RIG, type CharacterModel, type BikeModel } from './characters';
 
 // ---------- transit vehicles ----------
 
@@ -495,6 +495,45 @@ export function vehicleDoors(mode: LineMode, len: number): { z: number; w: numbe
         { z: -1.5, w: 1.3 },
       ];
   }
+}
+
+export interface VehicleSeat {
+  x: number;
+  z: number;
+}
+
+/**
+ * Forward-facing seat centres (car-local) shared by the interior seat meshes and the player's
+ * seated pose.  Seats are laid out along both side walls and skip door clearances.
+ */
+export function vehicleSeatRows(mode: LineMode, len: number, w: number): VehicleSeat[] {
+  if (mode === 'angkot') {
+    const x = Math.min(0.42, w / 2 - 0.66);
+    return [
+      { x, z: -2.3 },
+      { x: -x, z: -2.3 },
+      { x, z: -1.2 },
+      { x: -x, z: -1.2 },
+    ];
+  }
+  const doors = vehicleDoors(mode, len);
+  const x = w / 2 - 0.36;
+  const rows: VehicleSeat[] = [];
+  const start = -len / 2 + 1.35;
+  const end = len / 2 - 1.35;
+  const step = 1.55;
+  for (let z = start; z <= end + 0.01; z += step) {
+    if (doors.some((d) => Math.abs(z - d.z) < d.w / 2 + 0.58)) continue;
+    rows.push({ x, z }, { x: -x, z });
+  }
+  return rows;
+}
+
+/** The seat the player rides in on the lead car (always on the +X side, near the middle). */
+export function playerVehicleSeat(mode: LineMode, len: number, w: number): VehicleSeat {
+  const rows = vehicleSeatRows(mode, len, w).filter((s) => s.x >= 0);
+  if (!rows.length) return { x: 0, z: 0 };
+  return rows.reduce((best, s) => (Math.abs(s.z - 1.35) < Math.abs(best.z - 1.35) ? s : best), rows[0]);
 }
 
 /** Stop-frame z (nose-relative, negative = behind the nose) of the closest door to the platform. */
@@ -570,6 +609,7 @@ export function buildVehicle(gfx: Gfx, line: LineDef): Transform {
   const rail = isMrt || isLrt || isTrain;
   const doors = vehicleDoors(line.mode, len);
   const wheelZ = len / 2 - 2.4;
+  const seatRows = vehicleSeatRows(line.mode, len, w);
 
   const winBottom = 1.14;
   const winTop = h - 0.62;
@@ -600,6 +640,19 @@ export function buildVehicle(gfx: Gfx, line: LineDef): Transform {
     solidB.add(boxGeo(w - 0.08, 0.36, len - 0.3), at(0, 0.3, 0), 0x20252c);
     solidB.add(boxGeo(w, 0.4, len - 0.02), at(0, 0.64, 0), isTrain ? 0x1e293b : lc);
     solidB.add(boxGeo(w - 0.24, 0.05, len - 0.26), at(0, 0.86, 0), 0x475569);
+
+    // interior bench seats: cushion, backrest, headrest and pedestal aligned with the seated rig
+    const seatFabric = line.mode === 'tram' ? 0x3d5168 : isTrain ? 0x465569 : line.mode === 'angkot' ? 0x4b5563 : 0x36465c;
+    const seatBack = line.mode === 'tram' ? 0x2f4054 : 0x293748;
+    for (const st of seatRows) {
+      const fy = RIDE_FLOOR_Y;
+      solidB.add(boxGeo(0.46, 0.11, 0.44), at(st.x, fy + 0.43, st.z), seatFabric);
+      solidB.add(boxGeo(0.47, 0.025, 0.45), at(st.x, fy + 0.492, st.z), 0x8795a8);
+      solidB.add(boxGeo(0.46, 0.58, 0.09), at(st.x, fy + 0.73, st.z - 0.2), seatBack);
+      solidB.add(boxGeo(0.34, 0.16, 0.08), at(st.x, fy + 1.08, st.z - 0.2), seatFabric);
+      solidB.add(boxGeo(0.36, 0.025, 0.015), at(st.x, fy + 0.83, st.z - 0.148), lc);
+      solidB.add(boxGeo(0.08, 0.38, 0.3), at(st.x, fy + 0.17, st.z - 0.03), 0x64748b);
+    }
 
     // belt ring (hollow so the cabin stays open) with a crisp accent stripe
     const beltColor = isTrain ? lc : lc;
