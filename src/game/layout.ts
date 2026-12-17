@@ -11,9 +11,11 @@ export type BlockKind =
   | 'alun'
   | 'tower';
 
+export type ZoneKind = 'village' | 'remote' | 'sawah' | 'plantation' | 'pasture' | 'forest' | 'lake';
+
 export const WORLD = {
-  half: 454,
-  playHalf: 444,
+  half: 900,
+  playHalf: 886,
   roadHalf: 6,
   roads: [-360, -240, -120, 0, 120, 240, 360],
   slabSize: 108,
@@ -21,7 +23,7 @@ export const WORLD = {
   slabH: 0.14,
   innerH: 0.2,
   metersPerUnit: 5,
-  loreAreaKm2: 20.6,
+  loreAreaKm2: 81.0,
 } as const;
 
 const ROADS = WORLD.roads as readonly number[];
@@ -42,6 +44,107 @@ export interface BlockDef {
   iz1: number;
 }
 
+export interface RuralRoadDef {
+  x0: number;
+  x1: number;
+  z0: number;
+  z1: number;
+  kind: 'paved' | 'dirt';
+}
+
+export interface BridgeDef {
+  x: number;
+  z: number;
+  span: number;
+  halfW: number;
+  name: string;
+}
+
+export interface LakeDef {
+  id: string;
+  name: string;
+  x: number;
+  z: number;
+  rx: number;
+  rz: number;
+  island?: { x: number; z: number; r: number };
+}
+
+export interface ZoneDef {
+  id: string;
+  name: string;
+  region: string;
+  kind: ZoneKind;
+  x0: number;
+  x1: number;
+  z0: number;
+  z1: number;
+}
+
+export type VillageStructureKind =
+  | 'house'
+  | 'stilt'
+  | 'balai'
+  | 'masjid'
+  | 'lumbung'
+  | 'saung'
+  | 'gardu'
+  | 'barn'
+  | 'school'
+  | 'pos';
+
+export interface VillageStructureDef {
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+  h: number;
+  rot: number;
+  kind: VillageStructureKind;
+  wallColor: number;
+  roofColor: number;
+}
+
+export interface PaddyDef {
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+  flooded: boolean;
+}
+
+export interface TeaRowDef {
+  x: number;
+  z: number;
+  len: number;
+  rot: number;
+}
+
+export interface FenceRunDef {
+  x0: number;
+  z0: number;
+  x1: number;
+  z1: number;
+}
+
+export interface PierDef {
+  x: number;
+  z: number;
+  len: number;
+  w: number;
+  rot: number;
+  withBoat: boolean;
+}
+
+export interface HillMoundDef {
+  x: number;
+  z: number;
+  rx: number;
+  rz: number;
+  h: number;
+  color: number;
+}
+
 export interface BuildingDef {
   x: number;
   z: number;
@@ -59,6 +162,7 @@ export interface TreeDef {
   z: number;
   s: number;
   tint: number;
+  pine?: boolean;
 }
 
 export interface LampDef {
@@ -67,7 +171,7 @@ export interface LampDef {
   rot: number;
 }
 
-export type LabelTone = 'nature' | 'civic' | 'market' | 'tower' | 'industrial';
+export type LabelTone = 'nature' | 'civic' | 'market' | 'tower' | 'industrial' | 'village' | 'remote';
 
 export interface LabelDef {
   text: string;
@@ -104,7 +208,7 @@ export interface LandmarkDef {
   name: string;
   x: number;
   z: number;
-  kind: BlockKind;
+  kind: BlockKind | ZoneKind;
 }
 
 export interface ColliderDef {
@@ -122,6 +226,17 @@ export interface AvoidPoint {
 
 export interface WorldData {
   blocks: BlockDef[];
+  ruralRoads: RuralRoadDef[];
+  river: [number, number, number][];
+  lake: LakeDef;
+  bridges: BridgeDef[];
+  zones: ZoneDef[];
+  villageStructures: VillageStructureDef[];
+  paddies: PaddyDef[];
+  teaRows: TeaRowDef[];
+  fences: FenceRunDef[];
+  piers: PierDef[];
+  hills: HillMoundDef[];
   buildings: BuildingDef[];
   colliders: ColliderDef[];
   trees: TreeDef[];
@@ -161,6 +276,91 @@ export const FOUNTAIN_DEFS: FountainDef[] = [
 
 export const TOWER_CENTER = { x: 180, z: 60 };
 
+export const RIVER_PTS: [number, number, number][] = [
+  [510, -900, 18],
+  [500, -600, 17],
+  [530, -360, 17],
+  [490, 0, 19],
+  [520, 360, 18],
+  [540, 600, 18],
+  [575, 700, 24],
+  [660, 820, 22],
+  [760, 900, 24],
+];
+
+export const LAKE_DEF: LakeDef = {
+  id: 'situ-rawa-biru',
+  name: 'Situ Rawa Biru',
+  x: 645,
+  z: 745,
+  rx: 118,
+  rz: 84,
+  island: { x: 690, z: 755, r: 19 },
+};
+
+export const BRIDGE_DEFS: BridgeDef[] = [
+  { x: 500, z: -600, span: 44, halfW: 6, name: 'Jembatan Sawah Utara' },
+  { x: 530, z: -360, span: 44, halfW: 6, name: 'Jembatan Kebun' },
+  { x: 490, z: 0, span: 48, halfW: 6, name: 'Jembatan Cisambung' },
+  { x: 520, z: 360, span: 46, halfW: 6, name: 'Jembatan Rawa Indah' },
+  { x: 540, z: 600, span: 46, halfW: 6, name: 'Jembatan Situ' },
+];
+
+export const RURAL_ROADS: RuralRoadDef[] = [
+  // North-South paved rural roads (half width 5)
+  { x0: -605, x1: -595, z0: -605, z1: 605, kind: 'paved' },
+  { x0: -365, x1: -355, z0: -605, z1: -360, kind: 'paved' },
+  { x0: -365, x1: -355, z0: 360, z1: 605, kind: 'paved' },
+  { x0: -5, x1: 5, z0: -605, z1: -360, kind: 'paved' },
+  { x0: -5, x1: 5, z0: 360, z1: 605, kind: 'paved' },
+  { x0: 235, x1: 245, z0: -605, z1: -360, kind: 'paved' },
+  { x0: 355, x1: 365, z0: -605, z1: -360, kind: 'paved' },
+  { x0: 355, x1: 365, z0: 360, z1: 605, kind: 'paved' },
+  { x0: 655, x1: 665, z0: -605, z1: 605, kind: 'paved' },
+
+  // East-West paved rural roads (half width 5)
+  { x0: -605, x1: 665, z0: -605, z1: -595, kind: 'paved' },
+  { x0: -605, x1: -360, z0: -365, z1: -355, kind: 'paved' },
+  { x0: 360, x1: 665, z0: -365, z1: -355, kind: 'paved' },
+  { x0: -605, x1: -360, z0: -5, z1: 5, kind: 'paved' },
+  { x0: 360, x1: 665, z0: -5, z1: 5, kind: 'paved' },
+  { x0: -605, x1: -360, z0: 355, z1: 365, kind: 'paved' },
+  { x0: 360, x1: 665, z0: 355, z1: 365, kind: 'paved' },
+  { x0: -605, x1: 665, z0: 595, z1: 605, kind: 'paved' },
+
+  // Remote dirt / gravel trails (half width 3)
+  { x0: -780, x1: -605, z0: -603, z1: -597, kind: 'dirt' },
+  { x0: -763, x1: -757, z0: -755, z1: -597, kind: 'dirt' },
+  { x0: -815, x1: -605, z0: -3, z1: 3, kind: 'dirt' },
+  { x0: -783, x1: -777, z0: -210, z1: 250, kind: 'dirt' },
+  { x0: 665, x1: 815, z0: -483, z1: -477, kind: 'dirt' },
+  { x0: 617, x1: 623, z0: 605, z1: 662, kind: 'dirt' },
+  { x0: 530, x1: 655, z0: 107, z1: 113, kind: 'dirt' },
+];
+
+export const ZONE_DEFS: ZoneDef[] = [
+  { id: 'bukit-kabut', name: 'Bukit Kabut & Hutan Pinus', region: 'Kawasan Terpencil', kind: 'remote', x0: -880, x1: -430, z0: -880, z1: -490 },
+  { id: 'kampung-lereng', name: 'Kampung Lereng', region: 'Wilayah Desa', kind: 'village', x0: -700, x1: -380, z0: -490, z1: -260 },
+  { id: 'sawah-utara', name: 'Hamparan Sawah Utara', region: 'Pedesaan Utara', kind: 'sawah', x0: -380, x1: -120, z0: -840, z1: -400 },
+  { id: 'desa-sukamaju', name: 'Desa Sukamaju', region: 'Wilayah Desa', kind: 'village', x0: -120, x1: 160, z0: -820, z1: -400 },
+  { id: 'desa-mekar-jaya', name: 'Desa Mekar Jaya', region: 'Wilayah Desa', kind: 'village', x0: 160, x1: 450, z0: -820, z1: -400 },
+  { id: 'perkebunan-teh', name: 'Perkebunan Teh & Kopi', region: 'Kawasan Terpencil', kind: 'plantation', x0: 545, x1: 880, z0: -860, z1: -290 },
+  { id: 'desa-rawa-indah', name: 'Desa Rawa Indah', region: 'Wilayah Desa', kind: 'village', x0: 545, x1: 860, z0: -230, z1: 230 },
+  { id: 'situ-rawa-biru', name: 'Situ Rawa Biru & Kampung Nelayan', region: 'Kawasan Terpencil', kind: 'lake', x0: 440, x1: 880, z0: 400, z1: 880 },
+  { id: 'peternakan', name: 'Padang Rumput & Peternakan', region: 'Pedesaan Selatan', kind: 'pasture', x0: 160, x1: 440, z0: 400, z1: 840 },
+  { id: 'desa-cikaret', name: 'Desa Cikaret', region: 'Wilayah Desa', kind: 'village', x0: -180, x1: 160, z0: 400, z1: 840 },
+  { id: 'sawah-barat', name: 'Sawah Terasering Barat', region: 'Pedesaan Selatan', kind: 'sawah', x0: -820, x1: -180, z0: 400, z1: 840 },
+  { id: 'desa-cibodas', name: 'Desa Cibodas', region: 'Wilayah Desa', kind: 'village', x0: -680, x1: -380, z0: -220, z1: 220 },
+  { id: 'hutan-lindung', name: 'Hutan Lindung Barat', region: 'Kawasan Terpencil', kind: 'forest', x0: -880, x1: -680, z0: -260, z1: 400 },
+];
+
+export const HILL_MOUNDS: HillMoundDef[] = [
+  { x: -760, z: -735, rx: 92, rz: 88, h: 10.5, color: 0x5c8549 },
+  { x: -815, z: -560, rx: 64, rz: 56, h: 6.2, color: 0x648d4d },
+  { x: -790, z: 240, rx: 72, rz: 70, h: 5.4, color: 0x5b8248 },
+  { x: 790, z: -710, rx: 78, rz: 74, h: 6.8, color: 0x6a954f },
+];
+
 export const DOCK_DEFS: DockDef[] = [
   { id: 'stasiun-selatan', name: 'Dock Stasiun Selatan', x: 24, z: 140, rot: 0 },
   { id: 'persatuan', name: 'Dock Persatuan', x: 22, z: -22, rot: 0 },
@@ -172,12 +372,22 @@ export const DOCK_DEFS: DockDef[] = [
   { id: 'selatan-permai', name: 'Dock Selatan Permai', x: -20, z: 338, rot: 0 },
   { id: 'harapan-timur', name: 'Dock Harapan Timur', x: 220, z: -220, rot: 0 },
   { id: 'taman-selatan', name: 'Dock Taman Selatan', x: -270, z: 312, rot: 0 },
+  // Village & rural docks
+  { id: 'desa-sukamaju', name: 'Dock Desa Sukamaju', x: 22, z: -582, rot: 0 },
+  { id: 'bukit-kabut', name: 'Dock Bukit Kabut', x: -582, z: -582, rot: 0 },
+  { id: 'desa-cibodas', name: 'Dock Desa Cibodas', x: -582, z: 22, rot: 0 },
+  { id: 'desa-cikaret', name: 'Dock Desa Cikaret', x: -42, z: 582, rot: 0 },
+  { id: 'desa-rawa-indah', name: 'Dock Desa Rawa Indah', x: 642, z: 22, rot: 0 },
+  { id: 'situ-rawa-biru', name: 'Dock Situ Rawa Biru', x: 642, z: 582, rot: 0 },
 ];
 
 export const WARUNG_DEFS: WarungDef[] = [
   { id: 'pasar-lama', name: 'Warung Kopi Pasar Lama', x: -216, z: 214, rot: 0.3 },
   { id: 'taman-kota', name: 'Warung Kopi Taman Kota', x: 40, z: 204, rot: -0.4 },
   { id: 'alun-alun', name: 'Warung Kopi Alun-Alun', x: 94, z: -146, rot: 2.6 },
+  { id: 'warung-sukamaju', name: 'Warung Mbak Yanti · Sukamaju', x: -26, z: -616, rot: 0.1 },
+  { id: 'warung-bukit', name: 'Pondok Kopi Bukit Kabut', x: -628, z: -616, rot: -0.2 },
+  { id: 'warung-situ', name: 'Saung Kopi Situ Rawa Biru', x: 604, z: 636, rot: 0.15 },
 ];
 
 const RES_COLORS = [0xe3d5bd, 0xd7a07e, 0xb8c7a8, 0xa9c1d4, 0xece3d3, 0xc59b85, 0xd9c48c, 0xcfd8dc];
@@ -187,6 +397,9 @@ const CAMPUS_COLORS = [0xb9684c, 0xdccfb8, 0xa65a45, 0xcbb08a];
 const WAREHOUSE_COLORS = [0x8e98a4, 0x9ba6b1, 0x7e8996, 0x8a94a0];
 const MARKET_COLORS = [0xd95d52, 0xefa74c, 0x5aa9c9, 0x63b36b, 0xe2803a, 0xa377c9];
 const TREE_TINTS = [0x4f8a3d, 0x5b9a45, 0x6aa84f, 0x3f7a38, 0x77a84a];
+const PINE_TINTS = [0x2d5e3a, 0x356b43, 0x265232, 0x3f7749];
+const VILLAGE_WALLS = [0xf2ead7, 0xe6d4b5, 0xd8c39e, 0xc9b28a, 0xefe6d5, 0xd4a373];
+const VILLAGE_ROOFS = [0xb84e35, 0xa8442e, 0xc45d3b, 0x7c533c, 0x6d5243];
 
 function mulberry32(seed: number) {
   let a = seed >>> 0;
@@ -226,6 +439,66 @@ function defaultName(kind: BlockKind, city: CityId): string {
   }
 }
 
+/** Distance from point (x, z) to the center line of Sungai Cisambung minus its local half-width. */
+export function riverClearance(x: number, z: number): number {
+  let best = Number.POSITIVE_INFINITY;
+  for (let i = 0; i < RIVER_PTS.length - 1; i++) {
+    const [ax, az, aw] = RIVER_PTS[i];
+    const [bx, bz, bw] = RIVER_PTS[i + 1];
+    const abx = bx - ax;
+    const abz = bz - az;
+    const len2 = abx * abx + abz * abz || 1;
+    const t = Math.max(0, Math.min(1, ((x - ax) * abx + (z - az) * abz) / len2));
+    const px = ax + abx * t;
+    const pz = az + abz * t;
+    const w = aw + (bw - aw) * t;
+    const d = Math.hypot(x - px, z - pz) - w;
+    if (d < best) best = d;
+  }
+  return best;
+}
+
+export function isInWater(x: number, z: number): boolean {
+  for (const br of BRIDGE_DEFS) {
+    if (Math.abs(x - br.x) <= br.span / 2 && Math.abs(z - br.z) <= br.halfW + 1) return false;
+  }
+  if (riverClearance(x, z) < 0) return true;
+  const dx = (x - LAKE_DEF.x) / LAKE_DEF.rx;
+  const dz = (z - LAKE_DEF.z) / LAKE_DEF.rz;
+  if (dx * dx + dz * dz < 1) {
+    if (LAKE_DEF.island && Math.hypot(x - LAKE_DEF.island.x, z - LAKE_DEF.island.z) < LAKE_DEF.island.r) return false;
+    return true;
+  }
+  return false;
+}
+
+function nearRuralRoad(x: number, z: number, pad = 2.5): boolean {
+  for (const rd of RURAL_ROADS) {
+    const hw = (rd.kind === 'paved' ? 5 : 3) + pad;
+    const cx = (rd.x0 + rd.x1) / 2;
+    const cz = (rd.z0 + rd.z1) / 2;
+    const rx = Math.abs(rd.x1 - rd.x0) / 2;
+    const rz = Math.abs(rd.z1 - rd.z0) / 2;
+    const halfX = rx < 6 ? hw : rx + pad;
+    const halfZ = rz < 6 ? hw : rz + pad;
+    if (Math.abs(x - cx) < halfX && Math.abs(z - cz) < halfZ) return true;
+  }
+  return false;
+}
+
+function hillHeightAt(hills: HillMoundDef[], x: number, z: number): number {
+  let y = 0;
+  for (const m of hills) {
+    const dx = (x - m.x) / m.rx;
+    const dz = (z - m.z) / m.rz;
+    const r2 = dx * dx + dz * dz;
+    if (r2 >= 1) continue;
+    const f = 1 - r2;
+    y = Math.max(y, m.h * f * f);
+  }
+  return y;
+}
+
 export function generateWorld(avoid: AvoidPoint[]): WorldData {
   const blocks: BlockDef[] = [];
   for (let r = 0; r < 6; r++) {
@@ -261,9 +534,13 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
   const trees: TreeDef[] = [];
   const lamps: LampDef[] = [];
   const fountains = FOUNTAIN_DEFS;
+  const villageStructures: VillageStructureDef[] = [];
+  const paddies: PaddyDef[] = [];
+  const teaRows: TeaRowDef[] = [];
+  const fences: FenceRunDef[] = [];
+  const piers: PierDef[] = [];
 
   const pushBuilding = (b: Omit<BuildingDef, 'style' | 'seed'>, style: number) => {
-    // position-derived so adding buildings never shifts the random stream that lays out the rest of the block
     const seed = Math.abs(Math.sin(b.x * 12.9898 + b.z * 78.233) * 43758.5453) % 1;
     buildings.push({ ...b, style, seed });
   };
@@ -275,7 +552,21 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
     return false;
   };
 
-  const addTree = (x: number, z: number, rng: () => number, s?: number) => {
+  const isRuralBlocked = (x: number, z: number, hw: number, hd: number, allowWater = false) => {
+    if (Math.abs(x) < 372 && Math.abs(z) < 372) return true;
+    if (isBlocked(x, z, hw, hd)) return true;
+    if (nearRuralRoad(x, z, Math.max(hw, hd) + 2)) return true;
+    if (!allowWater && (riverClearance(x, z) < Math.max(hw, hd) + 5 || isInWater(x, z))) return true;
+    for (const vs of villageStructures) {
+      if (Math.abs(x - vs.x) < hw + vs.w / 2 + 2.5 && Math.abs(z - vs.z) < hd + vs.d / 2 + 2.5) return true;
+    }
+    return false;
+  };
+
+  const addTree = (x: number, z: number, rng: () => number, s?: number, pine = false) => {
+    if (Math.abs(x) > WORLD.playHalf - 4 || Math.abs(z) > WORLD.playHalf - 4) return;
+    if (isInWater(x, z) || riverClearance(x, z) < 3.5) return;
+    if (nearRuralRoad(x, z, 2.2)) return;
     for (const a of avoid) {
       if (Math.abs(x - a.x) < a.r + 1.5 && Math.abs(z - a.z) < a.r + 1.5) return;
     }
@@ -285,14 +576,22 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
     for (const b of buildings) {
       if (Math.abs(x - b.x) < b.hw + 1.8 && Math.abs(z - b.z) < b.hd + 1.8) return;
     }
+    for (const vs of villageStructures) {
+      if (Math.abs(x - vs.x) < vs.w / 2 + 1.8 && Math.abs(z - vs.z) < vs.d / 2 + 1.8) return;
+    }
+    for (const p of paddies) {
+      if (Math.abs(x - p.x) < p.w / 2 + 1.2 && Math.abs(z - p.z) < p.d / 2 + 1.2) return;
+    }
     trees.push({
       x,
       z,
       s: s ?? 0.85 + rng() * 0.5,
-      tint: TREE_TINTS[Math.floor(rng() * TREE_TINTS.length) % TREE_TINTS.length],
+      tint: pine ? pick(rng, PINE_TINTS) : pick(rng, TREE_TINTS),
+      pine,
     });
   };
 
+  // ---------- urban blocks ----------
   for (const b of blocks) {
     const rng = mulberry32(b.r * 131 + b.c * 17 + 7);
     const ux0 = b.ix0 + 5;
@@ -415,32 +714,287 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
     }
   }
 
+  // ---------- villages, farmlands & remote areas ----------
+  const ruralRng = mulberry32(90210);
+  const placeVillage = (s: VillageStructureDef) => {
+    if (isRuralBlocked(s.x, s.z, s.w / 2, s.d / 2)) return false;
+    villageStructures.push(s);
+    return true;
+  };
+
+  // 1. Desa Sukamaju (north of Stasiun Utara, centered around (0, -600))
+  placeVillage({ x: -34, z: -565, w: 18, d: 14, h: 4.5, rot: 0, kind: 'balai', wallColor: 0xf4ebd9, roofColor: 0xa6442d });
+  placeVillage({ x: 34, z: -565, w: 14, d: 14, h: 5.5, rot: 0, kind: 'masjid', wallColor: 0xf8fafc, roofColor: 0x1e6f4c });
+  placeVillage({ x: 18, z: -620, w: 4.5, d: 4.5, h: 2.8, rot: 0, kind: 'pos', wallColor: 0xd9c29c, roofColor: 0x8d5238 });
+  for (let i = 0; i < 20; i++) {
+    const side = i % 2 === 0 ? -1 : 1;
+    const x = side * (28 + (i % 5) * 24) + (ruralRng() - 0.5) * 8;
+    const z = -645 - Math.floor(i / 4) * 28 + (ruralRng() - 0.5) * 8;
+    placeVillage({
+      x,
+      z,
+      w: 8 + ruralRng() * 4,
+      d: 7 + ruralRng() * 3,
+      h: 3.3 + ruralRng() * 1.4,
+      rot: (ruralRng() - 0.5) * 0.25,
+      kind: 'house',
+      wallColor: pick(ruralRng, VILLAGE_WALLS),
+      roofColor: pick(ruralRng, VILLAGE_ROOFS),
+    });
+  }
+  for (let i = 0; i < 12; i++) {
+    const x = -110 + ruralRng() * 220;
+    const z = -545 + ruralRng() * 95;
+    placeVillage({
+      x,
+      z,
+      w: 8 + ruralRng() * 3.5,
+      d: 7 + ruralRng() * 3,
+      h: 3.2 + ruralRng() * 1.2,
+      rot: (ruralRng() - 0.5) * 0.3,
+      kind: 'house',
+      wallColor: pick(ruralRng, VILLAGE_WALLS),
+      roofColor: pick(ruralRng, VILLAGE_ROOFS),
+    });
+  }
+
+  // 2. Desa Mekar Jaya (north-east village around (260, -600))
+  placeVillage({ x: 268, z: -568, w: 14, d: 11, h: 4.0, rot: 0, kind: 'balai', wallColor: 0xf1e7d2, roofColor: 0xb04c34 });
+  for (let i = 0; i < 18; i++) {
+    const x = 185 + (i % 6) * 34 + (ruralRng() - 0.5) * 10;
+    const z = -635 - Math.floor(i / 6) * 36 + (ruralRng() - 0.5) * 10;
+    placeVillage({
+      x,
+      z,
+      w: 8 + ruralRng() * 3.5,
+      d: 7 + ruralRng() * 3,
+      h: 3.2 + ruralRng() * 1.5,
+      rot: (ruralRng() - 0.5) * 0.25,
+      kind: 'house',
+      wallColor: pick(ruralRng, VILLAGE_WALLS),
+      roofColor: pick(ruralRng, VILLAGE_ROOFS),
+    });
+  }
+
+  // 3. Kampung Lereng (north-west hamlet around (-540, -390))
+  placeVillage({ x: -560, z: -395, w: 11, d: 9, h: 3.8, rot: 0.2, kind: 'masjid', wallColor: 0xf8fafc, roofColor: 0x22684b });
+  for (let i = 0; i < 14; i++) {
+    const x = -650 + (i % 5) * 48 + (ruralRng() - 0.5) * 10;
+    const z = -470 + Math.floor(i / 5) * 42 + (ruralRng() - 0.5) * 10;
+    placeVillage({
+      x,
+      z,
+      w: 7.5 + ruralRng() * 3,
+      d: 6.5 + ruralRng() * 3,
+      h: 3.1 + ruralRng() * 1.2,
+      rot: (ruralRng() - 0.5) * 0.35,
+      kind: 'house',
+      wallColor: pick(ruralRng, VILLAGE_WALLS),
+      roofColor: pick(ruralRng, VILLAGE_ROOFS),
+    });
+  }
+
+  // 4. Bukit Kabut & Hutan Pinus (remote highland lookout + ranger post)
+  // Wooden lookout tower on top of Bukit Kabut hill mound (-760, -735)
+  villageStructures.push({
+    x: -760,
+    z: -735,
+    w: 7,
+    d: 7,
+    h: 12,
+    rot: 0.4,
+    kind: 'gardu',
+    wallColor: 0x8b5e3c,
+    roofColor: 0x5d4037,
+  });
+  placeVillage({ x: -730, z: -632, w: 10, d: 8, h: 3.4, rot: 0, kind: 'pos', wallColor: 0xd9c29c, roofColor: 0x4e6b3f });
+  placeVillage({ x: -640, z: -635, w: 7, d: 6, h: 3.0, rot: 0.15, kind: 'saung', wallColor: 0x9c7248, roofColor: 0x8a6d3b });
+
+  // 5. Desa Cibodas (west village around (-560, 0))
+  placeVillage({ x: -560, z: -38, w: 15, d: 12, h: 4.2, rot: 0, kind: 'balai', wallColor: 0xf4ebd9, roofColor: 0xb64b35 });
+  placeVillage({ x: -555, z: 42, w: 13, d: 12, h: 5.2, rot: Math.PI, kind: 'masjid', wallColor: 0xf8fafc, roofColor: 0x1d684a });
+  for (let i = 0; i < 20; i++) {
+    const x = -645 + (i % 5) * 44 + (ruralRng() - 0.5) * 8;
+    const z = -150 + Math.floor(i / 5) * 78 + (ruralRng() - 0.5) * 14;
+    placeVillage({
+      x,
+      z,
+      w: 8 + ruralRng() * 3.5,
+      d: 7 + ruralRng() * 3,
+      h: 3.2 + ruralRng() * 1.4,
+      rot: (ruralRng() - 0.5) * 0.2,
+      kind: 'house',
+      wallColor: pick(ruralRng, VILLAGE_WALLS),
+      roofColor: pick(ruralRng, VILLAGE_ROOFS),
+    });
+  }
+
+  // 6. Hutan Lindung Barat (remote forest ranger observatory)
+  placeVillage({ x: -780, z: 120, w: 8, d: 8, h: 8.5, rot: 0.5, kind: 'gardu', wallColor: 0x7f5539, roofColor: 0x4b5e36 });
+  placeVillage({ x: -780, z: -130, w: 7, d: 6, h: 3.2, rot: 0, kind: 'saung', wallColor: 0x9c7248, roofColor: 0x7d6538 });
+
+  // 7. Desa Cikaret (south village around (-20, 600))
+  placeVillage({ x: -95, z: 565, w: 20, d: 12, h: 4.0, rot: 0, kind: 'school', wallColor: 0xfbf7ef, roofColor: 0xb64b35 });
+  placeVillage({ x: 55, z: 565, w: 12, d: 10, h: 4.5, rot: 0, kind: 'masjid', wallColor: 0xf8fafc, roofColor: 0x1e6f4c });
+  for (const lx of [-135, -118, 95, 114]) {
+    placeVillage({ x: lx, z: 642, w: 5.5, d: 5.5, h: 5.5, rot: 0, kind: 'lumbung', wallColor: 0xa67c52, roofColor: 0x6c4c34 });
+  }
+  for (let i = 0; i < 20; i++) {
+    const x = -145 + (i % 6) * 55 + (ruralRng() - 0.5) * 12;
+    const z = 640 + Math.floor(i / 6) * 38 + (ruralRng() - 0.5) * 10;
+    placeVillage({
+      x,
+      z,
+      w: 8 + ruralRng() * 3.5,
+      d: 7 + ruralRng() * 3,
+      h: 3.2 + ruralRng() * 1.4,
+      rot: (ruralRng() - 0.5) * 0.25,
+      kind: 'house',
+      wallColor: pick(ruralRng, VILLAGE_WALLS),
+      roofColor: pick(ruralRng, VILLAGE_ROOFS),
+    });
+  }
+
+  // 8. Padang Rumput & Peternakan (south-central farm around (280, 560))
+  placeVillage({ x: 245, z: 540, w: 18, d: 13, h: 6.2, rot: 0, kind: 'barn', wallColor: 0xa93c32, roofColor: 0x5c473e });
+  placeVillage({ x: 300, z: 548, w: 9, d: 7, h: 3.4, rot: 0, kind: 'house', wallColor: 0xf2ead7, roofColor: 0xb84e35 });
+  // fenced pasture paddocks
+  fences.push(
+    { x0: 195, z0: 630, x1: 340, z1: 630 },
+    { x0: 340, z0: 630, x1: 340, z1: 770 },
+    { x0: 340, z0: 770, x1: 195, z1: 770 },
+    { x0: 195, z0: 770, x1: 195, z1: 630 },
+    { x0: 268, z0: 630, x1: 268, z1: 770 },
+  );
+
+  // 9. Desa Rawa Indah (east riverside village around (690, 0), stilt & village houses + river pier)
+  placeVillage({ x: 705, z: -45, w: 14, d: 11, h: 4.0, rot: -Math.PI / 2, kind: 'balai', wallColor: 0xf1e7d2, roofColor: 0xb04c34 });
+  for (let i = 0; i < 8; i++) {
+    const z = -150 + i * 42 + (ruralRng() - 0.5) * 8;
+    const x = 570 + (ruralRng() - 0.5) * 18;
+    placeVillage({
+      x,
+      z,
+      w: 7.5,
+      d: 7,
+      h: 4.2,
+      rot: -Math.PI / 2,
+      kind: 'stilt',
+      wallColor: 0xb98b5b,
+      roofColor: 0x7c533c,
+    });
+  }
+  for (let i = 0; i < 14; i++) {
+    const x = 695 + (i % 3) * 44 + (ruralRng() - 0.5) * 8;
+    const z = -165 + Math.floor(i / 3) * 68 + (ruralRng() - 0.5) * 12;
+    placeVillage({
+      x,
+      z,
+      w: 8 + ruralRng() * 3,
+      d: 7 + ruralRng() * 2.5,
+      h: 3.3 + ruralRng() * 1.1,
+      rot: (ruralRng() - 0.5) * 0.2,
+      kind: 'house',
+      wallColor: pick(ruralRng, VILLAGE_WALLS),
+      roofColor: pick(ruralRng, VILLAGE_ROOFS),
+    });
+  }
+  piers.push({ x: 526, z: 110, len: 22, w: 4.2, rot: -Math.PI / 2, withBoat: true });
+
+  // 10. Situ Rawa Biru & Kampung Nelayan (south-east lake, pier, stilt huts, lakeside saung)
+  piers.push({ x: 620, z: 660, len: 38, w: 5.0, rot: 0, withBoat: true });
+  placeVillage({ x: 465, z: 642, w: 8, d: 7, h: 4.3, rot: 0.2, kind: 'stilt', wallColor: 0xb98b5b, roofColor: 0x7c533c });
+  placeVillage({ x: 495, z: 648, w: 8, d: 7, h: 4.3, rot: -0.1, kind: 'stilt', wallColor: 0xc29668, roofColor: 0x8d5238 });
+  placeVillage({ x: 465, z: 690, w: 8, d: 7, h: 4.3, rot: 0.3, kind: 'stilt', wallColor: 0xab7f52, roofColor: 0x6d4c3d });
+  placeVillage({ x: 560, z: 632, w: 6.5, d: 6.5, h: 3.2, rot: 0, kind: 'saung', wallColor: 0x9c7248, roofColor: 0x8a6d3b });
+  placeVillage({ x: 695, z: 632, w: 6.5, d: 6.5, h: 3.2, rot: 0, kind: 'saung', wallColor: 0x9c7248, roofColor: 0x8a6d3b });
+
+  // 11. Hamparan Sawah Utara & Sawah Terasering Barat (rice paddies + saung huts)
+  for (let r = 0; r < 5; r++) {
+    for (let c = 0; c < 4; c++) {
+      const px = -335 + c * 52;
+      const pz = -790 + r * 44;
+      if (!nearRuralRoad(px, pz, 24)) {
+        paddies.push({ x: px, z: pz, w: 44, d: 36, flooded: (r + c) % 3 === 0 });
+      }
+    }
+  }
+  placeVillage({ x: -230, z: -635, w: 5.5, d: 5.5, h: 3.0, rot: 0, kind: 'saung', wallColor: 0x9c7248, roofColor: 0x8a6d3b });
+
+  for (let r = 0; r < 6; r++) {
+    for (let c = 0; c < 8; c++) {
+      const px = -760 + c * 68;
+      const pz = 445 + r * 54;
+      if (!nearRuralRoad(px, pz, 28) && !isRuralBlocked(px, pz, 26, 20)) {
+        paddies.push({ x: px, z: pz, w: 56, d: 42, flooded: (r + c) % 2 === 0 });
+      }
+    }
+  }
+  placeVillage({ x: -450, z: 632, w: 5.5, d: 5.5, h: 3.0, rot: 0, kind: 'saung', wallColor: 0x9c7248, roofColor: 0x8a6d3b });
+
+  // 12. Perkebunan Teh & Kopi (north-east tea hedge rows + pondok kebun)
+  placeVillage({ x: 705, z: -450, w: 12, d: 9, h: 3.6, rot: 0, kind: 'pos', wallColor: 0xeee5d3, roofColor: 0x4b7444 });
+  for (let r = 0; r < 18; r++) {
+    const z = -820 + r * 26;
+    if (Math.abs(z + 600) < 16 || Math.abs(z + 480) < 12 || Math.abs(z + 360) < 16) continue;
+    for (const cx of [605, 755]) {
+      if (cx === 605 && riverClearance(cx, z) < 35) continue;
+      teaRows.push({ x: cx, z, len: 64, rot: 0 });
+    }
+  }
+
+  // ---------- trees ----------
   const streetRng = mulberry32(4242);
-  const nearRoad = (v: number, tol: number) => ROADS.some((rd) => Math.abs(v - rd) < tol);
+  const nearUrbanRoad = (v: number, tol: number) => ROADS.some((rd) => Math.abs(v - rd) < tol);
 
   // boulevard street trees
   for (let x = -430; x <= 430; x += 18) {
-    if (nearRoad(x, 15)) continue;
+    if (nearUrbanRoad(x, 15)) continue;
     addTree(x, -8.1, streetRng);
     addTree(x, 8.1, streetRng);
   }
   // MRT corridor street trees
   for (let z = -426; z <= 426; z += 22) {
-    if (Math.abs(z) < 16 || nearRoad(z, 15)) continue;
+    if (Math.abs(z) < 16 || nearUrbanRoad(z, 15)) continue;
     addTree(-8.1, z, streetRng);
     addTree(8.1, z, streetRng);
   }
-  // rim trees
-  for (let i = 0; i < 90; i++) {
-    const x = -450 + streetRng() * 900;
-    const z = -450 + streetRng() * 900;
+  // Bukit Kabut & Hutan Lindung pine/forest clusters
+  for (let i = 0; i < 160; i++) {
+    const x = -875 + streetRng() * 430;
+    const z = -875 + streetRng() * 390;
+    if (Math.hypot(x + 760, z + 735) < 11) continue;
+    addTree(x, z, streetRng, 1.15 + streetRng() * 0.75, true);
+  }
+  for (let i = 0; i < 140; i++) {
+    const x = -875 + streetRng() * 200;
+    const z = -260 + streetRng() * 640;
+    addTree(x, z, streetRng, 1.05 + streetRng() * 0.7, streetRng() < 0.45);
+  }
+  // Countryside & riverside scattered trees
+  for (let i = 0; i < 240; i++) {
+    const x = -875 + streetRng() * 1750;
+    const z = -875 + streetRng() * 1750;
     if (Math.abs(x) <= 372 && Math.abs(z) <= 372) continue;
-    addTree(x, z, streetRng, 0.9 + streetRng() * 0.6);
+    addTree(x, z, streetRng, 0.9 + streetRng() * 0.65, false);
+  }
+  // Island trees in Situ Rawa Biru
+  if (LAKE_DEF.island) {
+    for (let i = 0; i < 6; i++) {
+      const a = (i / 6) * Math.PI * 2;
+      const r = 4 + streetRng() * 8;
+      trees.push({
+        x: LAKE_DEF.island.x + Math.cos(a) * r,
+        z: LAKE_DEF.island.z + Math.sin(a) * r,
+        s: 0.9 + streetRng() * 0.5,
+        tint: pick(streetRng, TREE_TINTS),
+      });
+    }
   }
 
-  // boulevard lamps
+  // boulevard lamps (within urban core + main rural gateway)
   for (let x = -421; x <= 421; x += 36) {
-    if (nearRoad(x, 13)) continue;
+    if (nearUrbanRoad(x, 13)) continue;
     lamps.push({ x, z: -9.2, rot: 0 });
     lamps.push({ x, z: 9.2, rot: Math.PI });
   }
@@ -454,6 +1008,18 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
     { text: 'TAMAN SELATAN', x: -300, y: 8, z: 300, tone: 'nature', scale: 4.4 },
     { text: 'MENARA LESTARI', x: 180, y: 168, z: 60, tone: 'tower', scale: 5.4 },
     { text: 'KAWASAN GUDANG', x: 300, y: 14, z: -180, tone: 'industrial', scale: 4.4 },
+    // Villages & remote areas
+    { text: 'DESA SUKAMAJU', x: 0, y: 12, z: -600, tone: 'village', scale: 5.0 },
+    { text: 'DESA MEKAR JAYA', x: 268, y: 11, z: -600, tone: 'village', scale: 4.6 },
+    { text: 'KAMPUNG LERENG', x: -560, y: 11, z: -390, tone: 'village', scale: 4.6 },
+    { text: 'BUKIT KABUT', x: -760, y: 27, z: -735, tone: 'remote', scale: 5.4 },
+    { text: 'PERKEBUNAN TEH', x: 705, y: 14, z: -480, tone: 'remote', scale: 5.0 },
+    { text: 'DESA RAWA INDAH', x: 690, y: 12, z: 0, tone: 'village', scale: 4.8 },
+    { text: 'SITU RAWA BIRU', x: 645, y: 14, z: 745, tone: 'remote', scale: 5.4 },
+    { text: 'DESA CIKARET', x: -20, y: 12, z: 600, tone: 'village', scale: 5.0 },
+    { text: 'PETERNAKAN', x: 265, y: 12, z: 600, tone: 'village', scale: 4.4 },
+    { text: 'DESA CIBODAS', x: -560, y: 12, z: 0, tone: 'village', scale: 4.8 },
+    { text: 'HUTAN LINDUNG', x: -780, y: 16, z: 120, tone: 'remote', scale: 5.0 },
   ];
 
   const landmarks: LandmarkDef[] = [];
@@ -468,13 +1034,36 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
     z: TOWER_CENTER.z,
     kind: 'tower',
   });
+  for (const z of ZONE_DEFS) {
+    landmarks.push({
+      name: z.name,
+      x: (z.x0 + z.x1) / 2,
+      z: (z.z0 + z.z1) / 2,
+      kind: z.kind,
+    });
+  }
 
   const colliders: ColliderDef[] = buildings.map((b) => ({ x: b.x, z: b.z, hw: b.hw, hd: b.hd }));
   colliders.push({ x: TOWER_CENTER.x, z: TOWER_CENTER.z, hw: 14, hd: 14 });
   for (const f of fountains) colliders.push({ x: f.x, z: f.z, hw: f.r * 0.8, hd: f.r * 0.8 });
+  for (const vs of villageStructures) {
+    if (vs.kind === 'saung') continue;
+    colliders.push({ x: vs.x, z: vs.z, hw: vs.w / 2, hd: vs.d / 2 });
+  }
 
   return {
     blocks,
+    ruralRoads: RURAL_ROADS,
+    river: RIVER_PTS,
+    lake: LAKE_DEF,
+    bridges: BRIDGE_DEFS,
+    zones: ZONE_DEFS,
+    villageStructures,
+    paddies,
+    teaRows,
+    fences,
+    piers,
+    hills: HILL_MOUNDS,
     buildings,
     colliders,
     trees,
@@ -493,6 +1082,20 @@ export function getGroundY(world: WorldData, x: number, z: number): number {
     if (x >= b.ix0 && x <= b.ix1 && z >= b.iz0 && z <= b.iz1) return WORLD.innerH;
     if (x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1) return WORLD.slabH;
   }
+  for (const br of world.bridges) {
+    if (Math.abs(x - br.x) <= br.span / 2 && Math.abs(z - br.z) <= br.halfW + 0.5) return 0.72;
+  }
+  for (const p of world.piers) {
+    const dx = x - p.x;
+    const dz = z - p.z;
+    const c = Math.cos(-p.rot);
+    const s = Math.sin(-p.rot);
+    const lx = dx * c - dz * s;
+    const lz = dx * s + dz * c;
+    if (Math.abs(lx) <= p.w / 2 && lz >= -1 && lz <= p.len) return 0.45;
+  }
+  const hill = hillHeightAt(world.hills, x, z);
+  if (hill > 0.01 && !nearRuralRoad(x, z, 1)) return hill;
   return 0;
 }
 
@@ -507,11 +1110,26 @@ export function getLocation(world: WorldData, x: number, z: number): LocationInf
       return { city: b.city === 'utara' ? 'Kota Utara' : 'Kota Selatan', area: b.name };
     }
   }
-  if (Math.abs(z) <= WORLD.roadHalf) return { city: 'Kota Utara & Kota Selatan', area: 'Boulevard Persatuan' };
-  const city = z < 0 ? 'Kota Utara' : 'Kota Selatan';
-  if (Math.abs(x) <= WORLD.roadHalf) return { city, area: 'Koridor MRT' };
-  if (Math.abs(x) > 360 || Math.abs(z) > 360) return { city, area: 'Pinggiran Kota' };
-  return { city, area: 'Jalan Kota' };
+  if (Math.abs(x) <= 366 && Math.abs(z) <= WORLD.roadHalf) {
+    return { city: 'Kota Utara & Kota Selatan', area: 'Boulevard Persatuan' };
+  }
+  if (Math.abs(x) <= 366 && Math.abs(z) <= 366) {
+    const city = z < 0 ? 'Kota Utara' : 'Kota Selatan';
+    if (Math.abs(x) <= WORLD.roadHalf) return { city, area: 'Koridor MRT' };
+    return { city, area: 'Jalan Kota' };
+  }
+  for (const br of world.bridges) {
+    if (Math.abs(x - br.x) <= br.span / 2 + 4 && Math.abs(z - br.z) <= br.halfW + 4) {
+      return { city: 'Lembah Cisambung', area: br.name };
+    }
+  }
+  if (riverClearance(x, z) < 6) return { city: 'Lembah Cisambung', area: 'Sungai Cisambung' };
+  for (const zone of world.zones) {
+    if (x >= zone.x0 && x <= zone.x1 && z >= zone.z0 && z <= zone.z1) {
+      return { city: zone.region, area: zone.name };
+    }
+  }
+  return { city: 'Pedesaan Banten', area: 'Jalan Pedesaan' };
 }
 
 export interface CollisionWorld {

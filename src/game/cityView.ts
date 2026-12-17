@@ -1,5 +1,14 @@
 import { Mat4, Mesh, Vec3, type Camera, type Transform } from 'ogl';
-import { WORLD, getGroundY, TOWER_CENTER, type BlockKind, type LabelTone, type WorldData } from './layout';
+import {
+  WORLD,
+  getGroundY,
+  riverClearance,
+  TOWER_CENTER,
+  type BlockKind,
+  type LabelTone,
+  type VillageStructureDef,
+  type WorldData,
+} from './layout';
 import type { LineDef } from './transit';
 import { LABEL_ASPECT, SpriteAtlas, StopArtAtlas, dockPropParts, stopPropParts, warungPropParts, type ArtSpec, type SignSpec } from './models';
 import {
@@ -28,7 +37,10 @@ export interface CityVisuals {
   update(camera: Camera, focusX: number, focusZ: number, yaw: number): void;
 }
 
+const Y_WATER = 0.015;
+const Y_BANK = 0.008;
 const Y_ROAD = 0.03;
+const Y_DIRT = 0.036;
 const Y_CORRIDOR = 0.055;
 const Y_BIKE = 0.08;
 const Y_RAIL = 0.105;
@@ -38,10 +50,10 @@ const Y_PATH = WORLD.innerH + 0.016;
 // world is split into square chunks; every chunk owns one mesh per layer so the frustum can drop whole
 // neighbourhoods at once and far detail can be switched off wholesale
 const CHUNK = 180;
-const GRID = 5;
-const HALF = 450;
-const DETAIL_DIST = 400;
-const DECAL_DIST = 580;
+const GRID = 10;
+const HALF = 900;
+const DETAIL_DIST = 440;
+const DECAL_DIST = 620;
 
 const INNER_COLORS: Record<BlockKind, number> = {
   residential: 0x9db07c,
@@ -74,6 +86,8 @@ const TONES: Record<LabelTone, [string, string]> = {
   market: ['rgba(154,52,18,0.92)', '#fff7ed'],
   tower: ['rgba(8,51,68,0.92)', '#ecfeff'],
   industrial: ['rgba(51,65,85,0.92)', '#f8fafc'],
+  village: ['rgba(120,53,15,0.92)', '#fef3c7'],
+  remote: ['rgba(15,118,110,0.92)', '#ccfbf1'],
 };
 
 const PAINT = 0xe4e6e8;
@@ -114,6 +128,8 @@ interface Chunk {
   boxBounds: Aabb;
   crowns: { m: Mat4; color: number }[];
   crownBounds: Aabb;
+  pines: { m: Mat4; color: number }[];
+  pineBounds: Aabb;
 }
 
 function hash(a: number, b: number, k: number): number {
@@ -121,11 +137,11 @@ function hash(a: number, b: number, k: number): number {
   return v - Math.floor(v);
 }
 
-function addRect(b: GeoBuilder, x0: number, x1: number, z0: number, z1: number, y: number) {
-  b.add(planeXZ(x1 - x0, z1 - z0), trs((x0 + x1) / 2, y, (z0 + z1) / 2));
+function addRect(b: GeoBuilder, x0: number, x1: number, z0: number, z1: number, y: number, color?: number) {
+  b.add(planeXZ(x1 - x0, z1 - z0), trs((x0 + x1) / 2, y, (z0 + z1) / 2), color);
 }
 
-/** Quad from four corners in order; wound so the face normal points up. */
+/** Quad from four corners in order; wound so the face normal points up/outward. */
 function quadGeo(a: number[], b: number[], c: number[], d: number[]): RawGeo {
   const e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
   const e2 = [d[0] - a[0], d[1] - a[1], d[2] - a[2]];
@@ -142,20 +158,74 @@ function quadGeo(a: number[], b: number[], c: number[], d: number[]): RawGeo {
   };
 }
 
+function triGeo(a: number[], b: number[], c: number[]): RawGeo {
+  const e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+  const e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+  let n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+  const l = Math.hypot(n[0], n[1], n[2]) || 1;
+  n = [n[0] / l, n[1] / l, n[2] / l];
+  return {
+    pos: [...a, ...b, ...c],
+    nor: [...n, ...n, ...n],
+    uv: [0, 0, 1, 0, 0.5, 1],
+    idx: [0, 1, 2],
+  };
+}
+
+/** Gable roof sitting on y=0 with ridge along z (or x when w < d). */
+function gableRoofGeo(w: number, d: number, peakH: number, eave = 0.55): RawGeo {
+  const gb = new GeoBuilder();
+  const hw = w / 2 + eave;
+  const hd = d / 2 + eave;
+  if (w >= d) {
+    // ridge along X
+    const r0 = [-hw + 0.15, peakH, 0];
+    const r1 = [hw - 0.15, peakH, 0];
+    gb.add(quadGeo([-hw, 0, hd], [hw, 0, hd], r1, r0));
+    gb.add(quadGeo([hw, 0, -hd], [-hw, 0, -hd], r0, r1));
+    gb.add(triGeo([-hw, 0, -hd], [-hw, 0, hd], r0));
+    gb.add(triGeo([hw, 0, hd], [hw, 0, -hd], r1));
+    gb.add(quadGeo([-hw, 0, -hd], [hw, 0, -hd], [hw, 0, hd], [-hw, 0, hd]));
+  } else {
+    // ridge along Z
+    const r0 = [0, peakH, -hd + 0.15];
+    const r1 = [0, peakH, hd - 0.15];
+    gb.add(quadGeo([-hw, 0, -hd], [-hw, 0, hd], r1, r0));
+    gb.add(quadGeo([hw, 0, hd], [hw, 0, -hd], r0, r1));
+    gb.add(triGeo([-hw, 0, hd], [hw, 0, hd], r1));
+    gb.add(triGeo([hw, 0, -hd], [-hw, 0, -hd], r0));
+    gb.add(quadGeo([-hw, 0, -hd], [hw, 0, -hd], [hw, 0, hd], [-hw, 0, hd]));
+  }
+  return gb.build();
+}
+
+/** Pyramid / Joglo hip roof. */
+function pyramidRoofGeo(w: number, d: number, peakH: number, eave = 0.65): RawGeo {
+  const gb = new GeoBuilder();
+  const hw = w / 2 + eave;
+  const hd = d / 2 + eave;
+  const top = [0, peakH, 0];
+  gb.add(triGeo([-hw, 0, hd], [hw, 0, hd], top));
+  gb.add(triGeo([hw, 0, hd], [hw, 0, -hd], top));
+  gb.add(triGeo([hw, 0, -hd], [-hw, 0, -hd], top));
+  gb.add(triGeo([-hw, 0, -hd], [-hw, 0, hd], top));
+  return gb.build();
+}
+
 /** Distant ridge that closes the horizon; fog turns it into a soft silhouette. */
 function hillsGeo(): RawGeo {
   const b = new GeoBuilder();
   const SEG = 72;
-  const r0 = 980;
-  const r1 = 1180;
-  const r2 = 1420;
-  const hAt = (a: number) => 62 + 52 * Math.sin(a * 3 + 1.3) + 38 * Math.sin(a * 7 + 0.4) + 22 * Math.sin(a * 13 + 2.1);
+  const r0 = 1180;
+  const r1 = 1400;
+  const r2 = 1660;
+  const hAt = (a: number) => 68 + 56 * Math.sin(a * 3 + 1.3) + 42 * Math.sin(a * 7 + 0.4) + 24 * Math.sin(a * 13 + 2.1);
   const p = (a: number, r: number, y: number) => [Math.cos(a) * r, y, Math.sin(a) * r];
   for (let i = 0; i < SEG; i++) {
     const a0 = (i / SEG) * Math.PI * 2;
     const a1 = ((i + 1) / SEG) * Math.PI * 2;
-    const h0 = Math.max(20, hAt(a0));
-    const h1 = Math.max(20, hAt(a1));
+    const h0 = Math.max(22, hAt(a0));
+    const h1 = Math.max(22, hAt(a1));
     b.add(quadGeo(p(a0, r0, 0), p(a1, r0, 0), p(a1, r1, h1), p(a0, r1, h0)), undefined, 0x58724c);
     b.add(quadGeo(p(a0, r1, h0), p(a1, r1, h1), p(a1, r2, 0), p(a0, r2, 0)), undefined, 0x4c6646);
   }
@@ -181,6 +251,148 @@ function crownGeo(): RawGeo {
   return b.build();
 }
 
+/** Stacked pine cones for highland & forest trees. */
+function pineCrownGeo(): RawGeo {
+  const b = new GeoBuilder();
+  b.add(cylGeo(0.05, 1.1, 1.8, 7), trs(0, -0.35, 0), [0.9, 0.94, 0.9]);
+  b.add(cylGeo(0.04, 0.86, 1.65, 7), trs(0, 0.55, 0), [1.0, 1.0, 1.0]);
+  b.add(cylGeo(0.02, 0.62, 1.45, 7), trs(0, 1.35, 0), [1.12, 1.12, 1.08]);
+  return b.build();
+}
+
+function buildVillageStructure(gb: GeoBuilder, s: VillageStructureDef, baseY: number) {
+  const base = trs(s.x, baseY, s.z, s.rot);
+  const L = (x: number, y: number, z: number, ry = 0, rx = 0, rz = 0) =>
+    new Mat4().copy(base).multiply(trs(x, y, z, ry, 1, rx, rz));
+  const add = (g: RawGeo, m: Mat4, color: number, emissive = 0) => gb.add(g, m, color, emissive);
+
+  const wood = 0x6b4a2f;
+  const woodLight = 0x9c7248;
+  const plinth = 0x9ca3af;
+  const win = 0x2c4763;
+  const door = 0x4b3524;
+
+  if (s.kind === 'house') {
+    add(boxGeo(s.w + 0.5, 0.24, s.d + 0.5), L(0, 0.12, 0), plinth);
+    add(boxGeo(s.w, s.h, s.d), L(0, 0.24 + s.h / 2, 0), s.wallColor);
+    add(gableRoofGeo(s.w, s.d, Math.max(1.6, Math.min(s.w, s.d) * 0.28), 0.65), L(0, 0.24 + s.h, 0), s.roofColor);
+    // front door & windows
+    add(boxGeo(1.05, 2.0, 0.08), L(0, 1.24, s.d / 2 + 0.02), door);
+    for (const sx of [-s.w * 0.28, s.w * 0.28]) {
+      add(boxGeo(1.0, 0.95, 0.08), L(sx, 1.75, s.d / 2 + 0.02), win);
+      add(boxGeo(1.0, 0.95, 0.08), L(sx, 1.75, -s.d / 2 - 0.02), win);
+    }
+    // porch posts
+    for (const sx of [-s.w * 0.35, s.w * 0.35]) {
+      add(cylGeo(0.08, 0.09, s.h, 6), L(sx, 0.24 + s.h / 2, s.d / 2 + 0.48), wood);
+    }
+  } else if (s.kind === 'stilt') {
+    const deckY = 1.25;
+    for (const sx of [-s.w / 2 + 0.4, 0, s.w / 2 - 0.4]) {
+      for (const sz of [-s.d / 2 + 0.4, s.d / 2 - 0.4]) {
+        add(cylGeo(0.11, 0.13, deckY, 6), L(sx, deckY / 2, sz), wood);
+      }
+    }
+    add(boxGeo(s.w + 0.8, 0.18, s.d + 1.4), L(0, deckY + 0.09, 0.3), woodLight);
+    const bodyH = s.h - deckY;
+    add(boxGeo(s.w, bodyH, s.d), L(0, deckY + 0.18 + bodyH / 2, -0.2), s.wallColor);
+    add(gableRoofGeo(s.w, s.d, 2.0, 0.6), L(0, deckY + 0.18 + bodyH, -0.2), s.roofColor);
+    add(boxGeo(0.95, 1.85, 0.08), L(0, deckY + 1.1, s.d / 2 - 0.18), door);
+    // front steps
+    add(boxGeo(1.1, 0.12, 1.4), L(0, deckY * 0.5, s.d / 2 + 0.9, 0, 0.65), woodLight);
+  } else if (s.kind === 'balai') {
+    add(boxGeo(s.w + 1.4, 0.45, s.d + 1.4), L(0, 0.225, 0), plinth);
+    add(boxGeo(s.w * 0.72, s.h, s.d * 0.68), L(0, 0.45 + s.h / 2, -s.d * 0.08), s.wallColor);
+    // outer joglo pillars
+    for (const sx of [-s.w * 0.44, 0, s.w * 0.44]) {
+      for (const sz of [-s.d * 0.44, s.d * 0.44]) {
+        add(cylGeo(0.14, 0.16, s.h, 8), L(sx, 0.45 + s.h / 2, sz), wood);
+      }
+    }
+    add(pyramidRoofGeo(s.w, s.d, 2.3, 0.9), L(0, 0.45 + s.h, 0), s.roofColor);
+    add(pyramidRoofGeo(s.w * 0.48, s.d * 0.48, 2.6, 0.35), L(0, 0.45 + s.h + 1.35, 0), s.roofColor);
+  } else if (s.kind === 'masjid') {
+    add(boxGeo(s.w + 1.2, 0.4, s.d + 1.2), L(0, 0.2, 0), 0xe2e8f0);
+    add(boxGeo(s.w, s.h, s.d), L(0, 0.4 + s.h / 2, 0), s.wallColor);
+    for (const sx of [-s.w * 0.3, 0, s.w * 0.3]) {
+      add(boxGeo(1.1, 2.2, 0.08), L(sx, 1.9, s.d / 2 + 0.02), win);
+    }
+    // traditional tiered tumpang roof + small dome finial
+    add(pyramidRoofGeo(s.w, s.d, 2.1, 0.8), L(0, 0.4 + s.h, 0), s.roofColor);
+    add(pyramidRoofGeo(s.w * 0.56, s.d * 0.56, 2.0, 0.4), L(0, 0.4 + s.h + 1.25, 0), s.roofColor);
+    add(sphereGeo(1.4, 12, 8), L(0, 0.4 + s.h + 3.1, 0), 0xd4a84f);
+  } else if (s.kind === 'lumbung') {
+    for (const sx of [-s.w * 0.36, s.w * 0.36]) {
+      for (const sz of [-s.d * 0.36, s.d * 0.36]) {
+        add(cylGeo(0.13, 0.16, 1.6, 6), L(sx, 0.8, sz), wood);
+      }
+    }
+    add(boxGeo(s.w, 0.18, s.d), L(0, 1.68, 0), woodLight);
+    add(boxGeo(s.w * 0.82, 2.0, s.d * 0.82), L(0, 2.75, 0), s.wallColor);
+    add(gableRoofGeo(s.w * 0.9, s.d * 0.9, 2.7, 0.5), L(0, 3.75, 0), s.roofColor);
+  } else if (s.kind === 'saung') {
+    add(boxGeo(s.w, 0.35, s.d), L(0, 0.175, 0), woodLight);
+    for (const sx of [-s.w * 0.42, s.w * 0.42]) {
+      for (const sz of [-s.d * 0.42, s.d * 0.42]) {
+        add(cylGeo(0.09, 0.1, 2.4, 6), L(sx, 1.4, sz), wood);
+      }
+    }
+    add(pyramidRoofGeo(s.w, s.d, 1.7, 0.65), L(0, 2.6, 0), s.roofColor);
+  } else if (s.kind === 'gardu') {
+    const deckH = s.h - 3.2;
+    const hw = s.w * 0.38;
+    const hd = s.d * 0.38;
+    for (const sx of [-hw, hw]) {
+      for (const sz of [-hd, hd]) {
+        add(cylGeo(0.18, 0.24, deckH, 8), L(sx, deckH / 2, sz), wood);
+      }
+    }
+    // mid bracing
+    for (const py of [deckH * 0.35, deckH * 0.7]) {
+      add(boxGeo(s.w * 0.82, 0.18, 0.18), L(0, py, hd), woodLight);
+      add(boxGeo(s.w * 0.82, 0.18, 0.18), L(0, py, -hd), woodLight);
+      add(boxGeo(0.18, 0.18, s.d * 0.82), L(hw, py, 0), woodLight);
+      add(boxGeo(0.18, 0.18, s.d * 0.82), L(-hw, py, 0), woodLight);
+    }
+    // observation platform + railings
+    add(boxGeo(s.w, 0.24, s.d), L(0, deckH, 0), woodLight);
+    for (const sz of [-s.d / 2 + 0.12, s.d / 2 - 0.12]) {
+      add(boxGeo(s.w, 0.12, 0.12), L(0, deckH + 1.0, sz), wood);
+    }
+    for (const sx of [-s.w / 2 + 0.12, s.w / 2 - 0.12]) {
+      add(boxGeo(0.12, 0.12, s.d), L(sx, deckH + 1.0, 0), wood);
+    }
+    for (const sx of [-hw, hw]) {
+      for (const sz of [-hd, hd]) {
+        add(cylGeo(0.1, 0.12, 2.7, 6), L(sx, deckH + 1.35, sz), wood);
+      }
+    }
+    add(pyramidRoofGeo(s.w, s.d, 2.1, 0.6), L(0, deckH + 2.7, 0), s.roofColor);
+  } else if (s.kind === 'barn') {
+    add(boxGeo(s.w + 0.6, 0.25, s.d + 0.6), L(0, 0.125, 0), plinth);
+    add(boxGeo(s.w, s.h, s.d), L(0, 0.25 + s.h / 2, 0), s.wallColor);
+    add(gableRoofGeo(s.w, s.d, 3.2, 0.65), L(0, 0.25 + s.h, 0), s.roofColor);
+    add(boxGeo(3.6, 3.4, 0.14), L(0, 1.95, s.d / 2 + 0.04), 0xf8fafc);
+    add(boxGeo(3.2, 3.0, 0.18), L(0, 1.95, s.d / 2 + 0.05), 0x8f332a);
+  } else if (s.kind === 'school') {
+    add(boxGeo(s.w + 1.0, 0.3, s.d + 1.0), L(0, 0.15, 0), plinth);
+    add(boxGeo(s.w, s.h, s.d), L(0, 0.3 + s.h / 2, 0), s.wallColor);
+    add(gableRoofGeo(s.w, s.d, 2.4, 0.75), L(0, 0.3 + s.h, 0), s.roofColor);
+    for (let i = -3; i <= 3; i++) {
+      add(boxGeo(1.1, 1.1, 0.08), L(i * 2.5, 2.0, s.d / 2 + 0.02), win);
+    }
+    // flagpole
+    add(cylGeo(0.06, 0.08, 7.5, 6), L(0, 3.75, s.d / 2 + 3.8), 0xe2e8f0);
+    add(boxGeo(1.6, 0.55, 0.04), L(0.8, 7.1, s.d / 2 + 3.8), 0xdc2626);
+    add(boxGeo(1.6, 0.55, 0.04), L(0.8, 6.55, s.d / 2 + 3.8), 0xf8fafc);
+  } else {
+    // pos ronda / ranger post
+    add(boxGeo(s.w + 0.4, 0.24, s.d + 0.4), L(0, 0.12, 0), plinth);
+    add(boxGeo(s.w, s.h, s.d), L(0, 0.24 + s.h / 2, 0), s.wallColor);
+    add(pyramidRoofGeo(s.w, s.d, 1.6, 0.55), L(0, 0.24 + s.h, 0), s.roofColor);
+  }
+}
+
 export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: LineDef[]): CityVisuals {
   const gl = gfx.gl;
 
@@ -193,6 +405,8 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
       boxBounds: new Aabb(),
       crowns: [],
       crownBounds: new Aabb(),
+      pines: [],
+      pineBounds: new Aabb(),
     });
   }
   const chunkAt = (x: number, z: number): Chunk => {
@@ -208,7 +422,7 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
   // ---------- sky & ground ----------
 
   const sky = new Mesh(gl, {
-    geometry: makeGeometry(gl, sphereGeo(1500, 24, 14)),
+    geometry: makeGeometry(gl, sphereGeo(1850, 24, 14)),
     program: gfx.sky,
     frustumCulled: false,
     renderOrder: -10,
@@ -226,22 +440,119 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
     scene.addChild(hills);
   }
 
-  // ---------- flat layers ----------
-  // Layers sit a few centimetres apart; at long range 24-bit depth quantizes those gaps to ties, so
-  // renderOrder decides. Ascending height order plus LEQUAL means the later layer always wins.
+  // ---------- hill mounds (rural highlands) ----------
+  {
+    const hillGeo = new GeoBuilder();
+    const RINGS = 10;
+    const SEGS = 24;
+    for (const m of world.hills) {
+      for (let r = 0; r < RINGS; r++) {
+        const f0 = r / RINGS;
+        const f1 = (r + 1) / RINGS;
+        const h0 = m.h * (1 - f0 * f0) * (1 - f0 * f0);
+        const h1 = m.h * (1 - f1 * f1) * (1 - f1 * f1);
+        for (let s = 0; s < SEGS; s++) {
+          const a0 = (s / SEGS) * Math.PI * 2;
+          const a1 = ((s + 1) / SEGS) * Math.PI * 2;
+          const p00 = [m.x + Math.cos(a0) * m.rx * f0, h0, m.z + Math.sin(a0) * m.rz * f0];
+          const p10 = [m.x + Math.cos(a1) * m.rx * f0, h0, m.z + Math.sin(a1) * m.rz * f0];
+          const p11 = [m.x + Math.cos(a1) * m.rx * f1, h1, m.z + Math.sin(a1) * m.rz * f1];
+          const p01 = [m.x + Math.cos(a0) * m.rx * f1, h1, m.z + Math.sin(a0) * m.rz * f1];
+          hillGeo.add(quadGeo(p00, p01, p11, p10), undefined, m.color);
+        }
+      }
+    }
+    const mesh = solid(gfx, hillGeo.build());
+    setDetail(mesh, gfx.lit, 5);
+    mesh.renderOrder = -4;
+    scene.addChild(mesh);
+  }
 
+  // ---------- river & lake ----------
+  {
+    const banks = new GeoBuilder();
+    const water = new GeoBuilder();
+    for (let i = 0; i < world.river.length - 1; i++) {
+      const [ax, az, aw] = world.river[i];
+      const [bx, bz, bw] = world.river[i + 1];
+      const dx = bx - ax;
+      const dz = bz - az;
+      const l = Math.hypot(dx, dz) || 1;
+      const nx = -dz / l;
+      const nz = dx / l;
+      const b0 = aw + 4;
+      const b1 = bw + 4;
+      banks.add(
+        quadGeo([ax - nx * b0, Y_BANK, az - nz * b0], [ax + nx * b0, Y_BANK, az + nz * b0], [bx + nx * b1, Y_BANK, bz + nz * b1], [bx - nx * b1, Y_BANK, bz - nz * b1]),
+      );
+      water.add(
+        quadGeo([ax - nx * aw, Y_WATER, az - nz * aw], [ax + nx * aw, Y_WATER, az + nz * aw], [bx + nx * bw, Y_WATER, bz + nz * bw], [bx - nx * bw, Y_WATER, bz - nz * bw]),
+      );
+    }
+
+    // Situ Rawa Biru lake
+    const lk = world.lake;
+    const LSEG = 36;
+    for (let i = 0; i < LSEG; i++) {
+      const a0 = (i / LSEG) * Math.PI * 2;
+      const a1 = ((i + 1) / LSEG) * Math.PI * 2;
+      const cx = lk.x;
+      const cz = lk.z;
+      banks.add(
+        triGeo(
+          [cx, Y_BANK, cz],
+          [cx + Math.cos(a1) * (lk.rx + 5), Y_BANK, cz + Math.sin(a1) * (lk.rz + 5)],
+          [cx + Math.cos(a0) * (lk.rx + 5), Y_BANK, cz + Math.sin(a0) * (lk.rz + 5)],
+        ),
+      );
+      water.add(
+        triGeo(
+          [cx, Y_WATER, cz],
+          [cx + Math.cos(a1) * lk.rx, Y_WATER, cz + Math.sin(a1) * lk.rz],
+          [cx + Math.cos(a0) * lk.rx, Y_WATER, cz + Math.sin(a0) * lk.rz],
+        ),
+      );
+    }
+
+    const bankMesh = solid(gfx, banks.build(), 0x8a7958);
+    bankMesh.renderOrder = -2;
+    scene.addChild(bankMesh);
+
+    const waterMesh = solid(gfx, water.build(), 0x2b7d9b);
+    waterMesh.renderOrder = -1;
+    scene.addChild(waterMesh);
+
+    if (lk.island) {
+      const isl = solid(gfx, cylGeo(lk.island.r * 0.85, lk.island.r, 0.9, 20), 0x6ea052);
+      isl.position.set(lk.island.x, 0.4, lk.island.z);
+      isl.renderOrder = 1;
+      scene.addChild(isl);
+    }
+  }
+
+  // ---------- flat layers ----------
   {
     const roads = new GeoBuilder();
-    for (const rx of ROADS) addRect(roads, rx - 6, rx + 6, -454, 454, Y_ROAD);
+    for (const rx of ROADS) addRect(roads, rx - 6, rx + 6, -366, 366, Y_ROAD);
     for (const rz of ROADS) {
-      addRect(roads, -454, ROADS[0] - 6, rz - 6, rz + 6, Y_ROAD);
-      addRect(roads, ROADS[6] + 6, 454, rz - 6, rz + 6, Y_ROAD);
       for (let i = 0; i < ROADS.length - 1; i++) addRect(roads, ROADS[i] + 6, ROADS[i + 1] - 6, rz - 6, rz + 6, Y_ROAD);
+    }
+    const dirt = new GeoBuilder();
+    for (const rd of world.ruralRoads) {
+      if (rd.kind === 'paved') addRect(roads, rd.x0, rd.x1, rd.z0, rd.z1, Y_ROAD);
+      else addRect(dirt, rd.x0, rd.x1, rd.z0, rd.z1, Y_DIRT);
     }
     const mesh = solid(gfx, roads.build(), 0x4d535d);
     mesh.renderOrder = 1;
     setDetail(mesh, gfx.lit, 1);
     scene.addChild(mesh);
+
+    if (!dirt.empty) {
+      const dirtMesh = solid(gfx, dirt.build(), 0x9b805c);
+      dirtMesh.renderOrder = 1;
+      setDetail(dirtMesh, gfx.lit, 5);
+      scene.addChild(dirtMesh);
+    }
   }
 
   {
@@ -317,9 +628,8 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
     chunkAt(cx, cz).decals.add(planeXZ(x1 - x0, z1 - z0), trs(cx, y, cz), color);
   };
 
-  const spans: [number, number][] = [[-454, ROADS[0] - 6]];
+  const spans: [number, number][] = [];
   for (let i = 0; i < ROADS.length - 1; i++) spans.push([ROADS[i] + 6, ROADS[i + 1] - 6]);
-  spans.push([ROADS[6] + 6, 454]);
 
   for (const rd of ROADS) {
     for (const [a, b] of spans) {
@@ -333,7 +643,6 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
           mark(rd + off - 0.07, rd + off + 0.07, a, b);
         }
       } else {
-        // boulevard: solid line between the car lane and the bike lane
         for (const off of [-4.4, 4.4]) {
           mark(a, b, rd + off - 0.06, rd + off + 0.06);
           mark(rd + off - 0.06, rd + off + 0.06, a, b);
@@ -342,7 +651,27 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
     }
   }
 
-  // zebra crossings on every approach that does not cross the rail corridor
+  // rural paved road center dashes
+  for (const rd of world.ruralRoads) {
+    if (rd.kind !== 'paved') continue;
+    const w = rd.x1 - rd.x0;
+    const d = rd.z1 - rd.z0;
+    if (w > d) {
+      const cz = (rd.z0 + rd.z1) / 2;
+      for (let x = rd.x0 + 6; x + 2.5 < rd.x1 - 6; x += 11) {
+        if (riverClearance(x, cz) < 4) continue;
+        mark(x, x + 2.5, cz - 0.12, cz + 0.12, Y_ROAD + 0.025, 0xfbbf24);
+      }
+    } else {
+      const cx = (rd.x0 + rd.x1) / 2;
+      for (let z = rd.z0 + 6; z + 2.5 < rd.z1 - 6; z += 11) {
+        if (riverClearance(cx, z) < 4) continue;
+        mark(cx - 0.12, cx + 0.12, z, z + 2.5, Y_ROAD + 0.025, 0xfbbf24);
+      }
+    }
+  }
+
+  // zebra crossings in urban core
   for (const rx of ROADS) {
     for (const rz of ROADS) {
       if (rx !== 0) {
@@ -371,7 +700,7 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
     mark(cx - 1.7, cx + 1.7, b.iz0, b.iz1, Y_PATH, PATH);
   }
 
-  // ---------- buildings ----------
+  // ---------- urban buildings ----------
 
   const pushBox = (
     c: Chunk,
@@ -393,7 +722,6 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
     const y0 = WORLD.innerH;
     pushBox(c, b.x, y0 + b.h / 2, b.z, b.hw * 2, b.h, b.hd * 2, b.color, [b.style, b.seed, BAY[b.style], 0]);
 
-    // tall glass towers step back near the top instead of ending in one flat box
     let roofY = y0 + b.h;
     let rw = b.hw * 2;
     let rd = b.hd * 2;
@@ -416,7 +744,6 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
       }
     }
 
-    // rooftop plant: stair bulkhead and condensers break up the flat roofs from above
     if (b.style !== 5) {
       const n = 1 + Math.floor(hash(b.x, b.z, 1) * 2.99);
       for (let k = 0; k < n; k++) {
@@ -430,7 +757,7 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
     }
   }
 
-  // Menara Lestari: stepped art-deco shaft with a spire
+  // Menara Lestari
   {
     const { x: tx, z: tz } = TOWER_CENTER;
     const c = chunkAt(tx, tz);
@@ -448,7 +775,7 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
     c.detail.add(sphereGeo(0.9, 10, 8), trs(tx, y0 + 158.6, tz), 0xff8a8a, 2.2);
   }
 
-  // ---------- trees ----------
+  // ---------- trees (round & pine) ----------
 
   {
     const trunkD = makeInstanced(gl, cylGeo(0.17, 0.27, 2.7, 6), world.trees.length, false);
@@ -456,14 +783,137 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
       const base = getGroundY(world, t.x, t.z);
       trunkD.setMatrix(i, trs(t.x, base + 1.35 * t.s, t.z, 0, t.s));
       const c = chunkAt(t.x, t.z);
-      const r = 2.25 * t.s;
-      c.crowns.push({ m: trs(t.x, base + 3.55 * t.s, t.z, hash(t.x, t.z, 3) * 6.28, [r, r * 1.06, r]), color: t.tint });
-      c.crownBounds.add(t.x, base + 3.55 * t.s, t.z, r * 1.4, r * 1.4, r * 1.4);
+      if (t.pine) {
+        const r = 1.9 * t.s;
+        c.pines.push({ m: trs(t.x, base + 3.6 * t.s, t.z, hash(t.x, t.z, 3) * 6.28, [r, 1.45 * t.s, r]), color: t.tint });
+        c.pineBounds.add(t.x, base + 3.6 * t.s, t.z, r * 1.4, 2.5 * t.s, r * 1.4);
+      } else {
+        const r = 2.25 * t.s;
+        c.crowns.push({ m: trs(t.x, base + 3.55 * t.s, t.z, hash(t.x, t.z, 3) * 6.28, [r, r * 1.06, r]), color: t.tint });
+        c.crownBounds.add(t.x, base + 3.55 * t.s, t.z, r * 1.4, r * 1.4, r * 1.4);
+      }
     });
     trunkD.flush();
     const trunkMesh = instancedMesh(gfx, trunkD, gfx.litInst, true);
     setLitMaterial(trunkMesh, gfx.litInst, 0x6b4a2f);
     scene.addChild(trunkMesh);
+  }
+
+  // ---------- rural & village features (merged per chunk) ----------
+
+  for (const vs of world.villageStructures) {
+    const c = chunkAt(vs.x, vs.z);
+    buildVillageStructure(c.detail, vs, getGroundY(world, vs.x, vs.z));
+  }
+
+  for (const p of world.paddies) {
+    const c = chunkAt(p.x, p.z);
+    // earthen dike border
+    c.detail.add(boxGeo(p.w + 1.6, 0.22, p.d + 1.6), trs(p.x, 0.11, p.z), 0x7b6748);
+    // paddy bed
+    c.detail.add(planeXZ(p.w, p.d), trs(p.x, 0.23, p.z), p.flooded ? 0x45796e : 0x65943c);
+    // rice tufts
+    const stepX = 6.5;
+    const stepZ = 6.5;
+    for (let ox = -p.w / 2 + 3.5; ox <= p.w / 2 - 3.5; ox += stepX) {
+      for (let oz = -p.d / 2 + 3.5; oz <= p.d / 2 - 3.5; oz += stepZ) {
+        c.detail.add(boxGeo(1.6, 0.42, 1.6), trs(p.x + ox, 0.44, p.z + oz), p.flooded ? 0x5ea344 : 0x79b445);
+      }
+    }
+  }
+
+  for (const row of world.teaRows) {
+    const c = chunkAt(row.x, row.z);
+    const base = getGroundY(world, row.x, row.z);
+    c.detail.add(boxGeo(row.len, 1.15, 2.2), trs(row.x, base + 0.57, row.z, row.rot), 0x3b7a35);
+    c.detail.add(boxGeo(row.len - 0.6, 0.35, 1.7), trs(row.x, base + 1.25, row.z, row.rot), 0x549c45);
+  }
+
+  for (const f of world.fences) {
+    const cx = (f.x0 + f.x1) / 2;
+    const cz = (f.z0 + f.z1) / 2;
+    const len = Math.hypot(f.x1 - f.x0, f.z1 - f.z0);
+    const rot = Math.atan2(f.x1 - f.x0, f.z1 - f.z0);
+    const c = chunkAt(cx, cz);
+    c.detail.add(boxGeo(0.14, 0.12, len), trs(cx, 0.55, cz, rot), 0x8b5e3c);
+    c.detail.add(boxGeo(0.14, 0.12, len), trs(cx, 1.0, cz, rot), 0x8b5e3c);
+    const posts = Math.max(2, Math.round(len / 8));
+    for (let i = 0; i <= posts; i++) {
+      const t = i / posts;
+      const px = f.x0 + (f.x1 - f.x0) * t;
+      const pz = f.z0 + (f.z1 - f.z0) * t;
+      chunkAt(px, pz).detail.add(boxGeo(0.22, 1.25, 0.22), trs(px, 0.625, pz), 0x6b4a2f);
+    }
+  }
+  // hay bales in pasture
+  for (const [hx, hz] of [
+    [220, 680],
+    [232, 686],
+    [305, 725],
+    [292, 740],
+  ]) {
+    chunkAt(hx, hz).detail.add(cylGeo(0.95, 0.95, 1.4, 10), trs(hx, 0.95, hz, 0.3, 1, Math.PI / 2), 0xd4a84f);
+  }
+
+  // village sports field in Desa Sukamaju
+  {
+    const fx = -85;
+    const fz = -565;
+    const c = chunkAt(fx, fz);
+    c.detail.add(planeXZ(38, 26), trs(fx, 0.05, fz), 0x4b8f42);
+    for (const gx of [fx - 18, fx + 18]) {
+      c.detail.add(boxGeo(0.16, 2.2, 0.16), trs(gx, 1.1, fz - 3.2), 0xf8fafc);
+      c.detail.add(boxGeo(0.16, 2.2, 0.16), trs(gx, 1.1, fz + 3.2), 0xf8fafc);
+      c.detail.add(boxGeo(0.16, 0.16, 6.56), trs(gx, 2.2, fz), 0xf8fafc);
+    }
+  }
+
+  // bridges over Sungai Cisambung
+  for (const br of world.bridges) {
+    const c = chunkAt(br.x, br.z);
+    const w = br.span;
+    const d = br.halfW * 2;
+    // deck
+    c.detail.add(boxGeo(w, 0.28, d), trs(br.x, 0.58, br.z), 0x64748b);
+    // approach ramps
+    c.detail.add(
+      quadGeo([br.x - w / 2 - 8, Y_ROAD, br.z - d / 2], [br.x - w / 2 - 8, Y_ROAD, br.z + d / 2], [br.x - w / 2, 0.72, br.z + d / 2], [br.x - w / 2, 0.72, br.z - d / 2]),
+      undefined,
+      0x58616e,
+    );
+    c.detail.add(
+      quadGeo([br.x + w / 2, 0.72, br.z - d / 2], [br.x + w / 2, 0.72, br.z + d / 2], [br.x + w / 2 + 8, Y_ROAD, br.z + d / 2], [br.x + w / 2 + 8, Y_ROAD, br.z - d / 2]),
+      undefined,
+      0x58616e,
+    );
+    // guardrails & piers
+    for (const sz of [-br.halfW + 0.2, br.halfW - 0.2]) {
+      c.detail.add(boxGeo(w + 2, 0.9, 0.28), trs(br.x, 1.15, br.z + sz), 0xcbd5e1);
+    }
+    for (const sx of [-w * 0.28, 0, w * 0.28]) {
+      for (const sz of [-br.halfW + 1.2, br.halfW - 1.2]) {
+        c.detail.add(cylGeo(0.5, 0.6, 1.4, 8), trs(br.x + sx, -0.1, br.z + sz), 0x475569);
+      }
+    }
+  }
+
+  // wooden piers & moored boats
+  for (const p of world.piers) {
+    const c = chunkAt(p.x, p.z);
+    const base = trs(p.x, 0, p.z, p.rot);
+    const L = (x: number, y: number, z: number, ry = 0) => new Mat4().copy(base).multiply(trs(x, y, z, ry));
+    c.detail.add(boxGeo(p.w, 0.16, p.len), L(0, 0.37, p.len / 2), 0x9c7248);
+    for (let pz = 1; pz <= p.len - 1; pz += 5) {
+      for (const sx of [-p.w * 0.42, p.w * 0.42]) {
+        c.detail.add(cylGeo(0.14, 0.16, 1.1, 6), L(sx, 0.1, pz), 0x5c4028);
+      }
+    }
+    if (p.withBoat) {
+      const bMat = L(p.w / 2 + 2.4, 0.14, p.len - 4, 0.25);
+      c.detail.add(boxGeo(1.7, 0.45, 5.2), bMat, 0x7c4a2d);
+      c.detail.add(boxGeo(1.4, 0.12, 0.45), new Mat4().copy(bMat).multiply(trs(0, 0.25, -0.8)), 0xdcb98a);
+      c.detail.add(boxGeo(1.4, 0.12, 0.45), new Mat4().copy(bMat).multiply(trs(0, 0.25, 0.8)), 0xdcb98a);
+    }
   }
 
   // ---------- static props (merged per chunk) ----------
@@ -491,8 +941,9 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
     c.detail.add(cylGeo(0.1, 0.3, 1.5, 8), trs(f.x, y + 3.6, f.z), 0xdff3ff, 0.3);
   }
 
-  for (const sz of [-450, 450]) chunkAt(0, sz).detail.add(boxGeo(900, 1.1, 1.3), trs(0, 0.55, sz), 0x4e7c39);
-  for (const sx of [-450, 450]) chunkAt(sx, 0).detail.add(boxGeo(1.3, 1.1, 900), trs(sx, 0.55, 0), 0x4e7c39);
+  // outer province timber/hedge boundary at ±894
+  for (const sz of [-894, 894]) chunkAt(0, sz).detail.add(boxGeo(1788, 1.1, 1.3), trs(0, 0.55, sz), 0x4e7c39);
+  for (const sx of [-894, 894]) chunkAt(sx, 0).detail.add(boxGeo(1.3, 1.1, 1788), trs(sx, 0.55, 0), 0x4e7c39);
 
   const mergeProps = (
     x: number,
@@ -519,6 +970,7 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
 
   const lodMeshes: { mesh: Mesh; x: number; z: number; r: number; far: number }[] = [];
   const crown = crownGeo();
+  const pineCrown = pineCrownGeo();
   chunks.forEach((c, i) => {
     const [cx, cz] = chunkCenter(i);
     if (c.boxes.length) {
@@ -539,6 +991,15 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
       });
       data.flush();
       scene.addChild(instancedMesh(gfx, data, gfx.foliage, true, c.crownBounds.sphere()));
+    }
+    if (c.pines.length) {
+      const data = makeInstanced(gl, pineCrown, c.pines.length, true);
+      c.pines.forEach((t, k) => {
+        data.setMatrix(k, t.m);
+        data.setColor(k, t.color);
+      });
+      data.flush();
+      scene.addChild(instancedMesh(gfx, data, gfx.foliage, true, c.pineBounds.sphere()));
     }
     if (!c.detail.empty) {
       const mesh = solid(gfx, c.detail.build(), 0xffffff, { castShadow: true });
@@ -580,7 +1041,7 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
     scene.addChild(mesh);
   }
 
-  // ---------- landmark labels (one billboard mesh, camera-facing quads rewritten per frame) ----------
+  // ---------- landmark labels ----------
 
   let labelPos: Float32Array | null = null;
   let markLabelDirty: (() => void) | null = null;
@@ -654,8 +1115,6 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
         markLabelDirty!();
       }
 
-      // centre the shadow volume a little ahead of the player, snapped to whole shadow texels so
-      // shadow edges do not crawl while walking
       const ax = fx + Math.sin(yaw) * 28;
       const az = fz + Math.cos(yaw) * 28;
       const sx = Math.round((ax * lightRight[0] + az * lightRight[2]) / texel) * texel;
