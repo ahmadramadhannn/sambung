@@ -1,4 +1,4 @@
-import { WORLD, type WorldData, type BlockKind } from './layout';
+import { WORLD, type WorldData, type BlockKind, type ZoneKind } from './layout';
 import { LINES } from './transit';
 
 export interface MapSource {
@@ -21,6 +21,16 @@ const BLOCK_COLORS: Record<BlockKind, number> = {
   tower: 0x4b6480,
 };
 
+const ZONE_COLORS: Record<ZoneKind, [number, number]> = {
+  village: [0x5e4a34, 0.58],
+  remote: [0x1c453c, 0.65],
+  sawah: [0x2e613b, 0.58],
+  plantation: [0x235238, 0.62],
+  pasture: [0x476131, 0.55],
+  forest: [0x1a4236, 0.68],
+  lake: [0x1c3f56, 0.45],
+};
+
 function css(hex: number, alpha = 1): string {
   const r = (hex >> 16) & 255;
   const g = (hex >> 8) & 255;
@@ -29,10 +39,9 @@ function css(hex: number, alpha = 1): string {
 }
 
 /**
- * Canvas2D minimap. The static layer (background, blocks, lines, stops, labels) is
- * pre-rendered once to an offscreen canvas; each frame only the route, vehicles and
- * player arrow are redrawn on top. Replaces the previous PixiJS/WebGL version, which
- * cost a whole extra GL context (two when the big map was open) plus the pixi bundle.
+ * Canvas2D minimap. The static layer (background, zones, water, roads, blocks, lines,
+ * stops, labels) is pre-rendered once to an offscreen canvas; each frame only the route,
+ * vehicles and player arrow are redrawn on top.
  */
 export class Minimap {
   private readonly canvas: HTMLCanvasElement;
@@ -45,8 +54,7 @@ export class Minimap {
   private readonly pad = 6;
   private readonly getSource: () => MapSource;
   private readonly stopHits: { id: string; x: number; y: number }[] = [];
-  private readonly blocks: WorldData['blocks'];
-  private readonly landmarks: WorldData['landmarks'];
+  private readonly world: WorldData;
   private readonly onClick: (e: MouseEvent) => void;
   private raf = 0;
   private destroyed = false;
@@ -66,8 +74,7 @@ export class Minimap {
     this.detailed = detailed;
     this.getSource = getSource;
     this.ctx = canvas.getContext('2d')!;
-    this.blocks = world.blocks;
-    this.landmarks = world.landmarks;
+    this.world = world;
     this.scale = (size - this.pad * 2) / (WORLD.half * 2);
     this.vehR = detailed ? 4.5 : 3;
 
@@ -146,13 +153,63 @@ export class Minimap {
     const detailed = this.detailed;
     ctx.beginPath();
     ctx.roundRect(0, 0, size, size, 14);
-    ctx.fillStyle = css(0x0b1220, 0.88);
+    ctx.fillStyle = css(0x0b1220, 0.9);
     ctx.fill();
     ctx.strokeStyle = css(0x334155, 0.9);
     ctx.lineWidth = 1.5;
     ctx.stroke();
 
-    for (const b of this.blocks) {
+    // countryside & remote zones
+    for (const z of this.world.zones) {
+      const [x0, y0] = this.toMap(z.x0, z.z0);
+      const [x1, y1] = this.toMap(z.x1, z.z1);
+      const [col, alpha] = ZONE_COLORS[z.kind];
+      ctx.fillStyle = css(col, alpha);
+      ctx.beginPath();
+      ctx.roundRect(x0 + 1, y0 + 1, x1 - x0 - 2, y1 - y0 - 2, detailed ? 6 : 3);
+      ctx.fill();
+    }
+
+    // river & lake
+    if (this.world.river.length >= 2) {
+      ctx.beginPath();
+      this.world.river.forEach(([rx, rz], i) => {
+        const [mx, my] = this.toMap(rx, rz);
+        if (i === 0) ctx.moveTo(mx, my);
+        else ctx.lineTo(mx, my);
+      });
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = css(0x1e6b8c, 0.9);
+      ctx.lineWidth = Math.max(3, 34 * this.scale);
+      ctx.stroke();
+    }
+    {
+      const lk = this.world.lake;
+      const [lx, ly] = this.toMap(lk.x, lk.z);
+      ctx.beginPath();
+      ctx.ellipse(lx, ly, lk.rx * this.scale, lk.rz * this.scale, 0, 0, Math.PI * 2);
+      ctx.fillStyle = css(0x1e6b8c, 0.92);
+      ctx.fill();
+      if (lk.island) {
+        const [ix, iy] = this.toMap(lk.island.x, lk.island.z);
+        ctx.beginPath();
+        ctx.arc(ix, iy, Math.max(2, lk.island.r * this.scale), 0, Math.PI * 2);
+        ctx.fillStyle = css(0x3a6b4f);
+        ctx.fill();
+      }
+    }
+
+    // rural roads & dirt trails
+    for (const rd of this.world.ruralRoads) {
+      const [x0, y0] = this.toMap(rd.x0, rd.z0);
+      const [x1, y1] = this.toMap(rd.x1, rd.z1);
+      ctx.fillStyle = rd.kind === 'paved' ? css(0x475569, 0.8) : css(0x786246, 0.75);
+      ctx.fillRect(x0, y0, Math.max(1.2, x1 - x0), Math.max(1.2, y1 - y0));
+    }
+
+    // urban blocks
+    for (const b of this.world.blocks) {
       const [x0, y0] = this.toMap(b.x0, b.z0);
       const [x1, y1] = this.toMap(b.x1, b.z1);
       ctx.fillStyle = css(BLOCK_COLORS[b.kind], 0.95);
@@ -167,9 +224,9 @@ export class Minimap {
         if (i === 0) ctx.moveTo(mx, my);
         else ctx.lineTo(mx, my);
       });
-      ctx.closePath();
+      if (line.isLoop) ctx.closePath();
       ctx.strokeStyle = css(line.colorHex, 0.95);
-      ctx.lineWidth = detailed ? 3 : 2.2;
+      ctx.lineWidth = detailed ? 2.8 : 2.0;
       ctx.stroke();
     }
 
@@ -177,7 +234,7 @@ export class Minimap {
       for (const st of line.stops) {
         const [sx, sy] = this.toMap(st.x, st.z);
         ctx.beginPath();
-        ctx.arc(sx, sy, detailed ? 3 : 1.9, 0, Math.PI * 2);
+        ctx.arc(sx, sy, detailed ? 2.8 : 1.7, 0, Math.PI * 2);
         ctx.fillStyle = css(line.colorHex);
         ctx.fill();
         ctx.strokeStyle = css(0xffffff, 0.9);
@@ -187,8 +244,6 @@ export class Minimap {
     }
 
     if (detailed) {
-      // Labels claim a padded box; later labels try other sides and are dropped if nothing fits,
-      // so dense areas (Boulevard rows, central interchange) stay readable instead of overprinting.
       const boxes: { x0: number; y0: number; x1: number; y1: number }[] = [];
       const free = (b: { x0: number; y0: number; x1: number; y1: number }) =>
         b.x0 > 4 && b.x1 < size - 4 && b.y0 > 4 && b.y1 < size - 4 &&
@@ -196,12 +251,12 @@ export class Minimap {
       const drawLabel = (text: string, sx: number, sy: number, font: string, fill: string) => {
         ctx.font = font;
         const w = ctx.measureText(text).width;
-        const h = 12;
+        const h = 11;
         const candidates = [
-          { x: sx, y: sy - 8 - h, align: 'center' as const, baseline: 'alphabetic' as const, rect: { x0: sx - w / 2, y0: sy - 8 - h, x1: sx + w / 2, y1: sy - 8 } },
-          { x: sx, y: sy + 8, align: 'center' as const, baseline: 'top' as const, rect: { x0: sx - w / 2, y0: sy + 8, x1: sx + w / 2, y1: sy + 8 + h } },
-          { x: sx + 8, y: sy, align: 'left' as const, baseline: 'middle' as const, rect: { x0: sx + 8, y0: sy - h / 2, x1: sx + 8 + w, y1: sy + h / 2 } },
-          { x: sx - 8, y: sy, align: 'right' as const, baseline: 'middle' as const, rect: { x0: sx - 8 - w, y0: sy - h / 2, x1: sx - 8, y1: sy + h / 2 } },
+          { x: sx, y: sy - 7 - h, align: 'center' as const, baseline: 'alphabetic' as const, rect: { x0: sx - w / 2, y0: sy - 7 - h, x1: sx + w / 2, y1: sy - 7 } },
+          { x: sx, y: sy + 7, align: 'center' as const, baseline: 'top' as const, rect: { x0: sx - w / 2, y0: sy + 7, x1: sx + w / 2, y1: sy + 7 + h } },
+          { x: sx + 7, y: sy, align: 'left' as const, baseline: 'middle' as const, rect: { x0: sx + 7, y0: sy - h / 2, x1: sx + 7 + w, y1: sy + h / 2 } },
+          { x: sx - 7, y: sy, align: 'right' as const, baseline: 'middle' as const, rect: { x0: sx - 7 - w, y0: sy - h / 2, x1: sx - 7, y1: sy + h / 2 } },
         ];
         const pick = candidates.find((c) => free({ x0: c.rect.x0 - 2, y0: c.rect.y0 - 1, x1: c.rect.x1 + 2, y1: c.rect.y1 + 1 }));
         if (!pick) return false;
@@ -210,7 +265,7 @@ export class Minimap {
         ctx.textBaseline = pick.baseline;
         ctx.lineJoin = 'round';
         ctx.strokeStyle = css(0x0b1220, 0.92);
-        ctx.lineWidth = 3.5;
+        ctx.lineWidth = 3.2;
         ctx.strokeText(text, pick.x, pick.y);
         ctx.fillStyle = fill;
         ctx.fillText(text, pick.x, pick.y);
@@ -224,14 +279,21 @@ export class Minimap {
           if (seen.has(key)) continue;
           seen.add(key);
           const [sx, sy] = this.toMap(st.x, st.z);
-          drawLabel(st.name, sx, sy, '600 10px Inter, system-ui, sans-serif', css(0xf8fafc));
+          drawLabel(st.name, sx, sy, '600 9.5px Inter, system-ui, sans-serif', css(0xf8fafc));
         }
       }
-      for (const lm of this.landmarks) {
-        // a landmark sharing its name with a station is already labelled by the stop
+      for (const lm of this.world.landmarks) {
         if (seen.has(lm.name.toLowerCase())) continue;
         const [lx, ly] = this.toMap(lm.x, lm.z);
-        drawLabel(lm.name, lx, ly, '800 11px Inter, system-ui, sans-serif', css(lm.kind === 'tower' ? 0x7dd3fc : 0xfde68a));
+        const col =
+          lm.kind === 'tower'
+            ? 0x7dd3fc
+            : lm.kind === 'village'
+              ? 0xfcd34d
+              : lm.kind === 'remote' || lm.kind === 'forest' || lm.kind === 'lake' || lm.kind === 'plantation'
+                ? 0x5eead4
+                : 0xfde68a;
+        drawLabel(lm.name, lx, ly, '800 10px Inter, system-ui, sans-serif', css(col));
       }
     }
   }
@@ -301,4 +363,3 @@ export class Minimap {
     this.canvas.remove();
   }
 }
-

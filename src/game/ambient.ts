@@ -169,6 +169,19 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
       spawn(makeLoop(cx - 4.5, cz - 4.5, cx + 4.5, cz + 4.5), WORLD.innerH, INNER_PEDS);
     }
   }
+  // village pedestrians strolling along village lanes
+  const villageWalks: [number, number, number, number, number][] = [
+    [-65, -635, 65, -550, 4],
+    [195, -640, 320, -555, 3],
+    [-625, -455, -495, -378, 3],
+    [-630, -130, -500, 130, 4],
+    [-115, 625, 110, 710, 4],
+    [680, -145, 765, 145, 3],
+    [455, 632, 520, 702, 2],
+  ];
+  for (const [x0, z0, x1, z1, count] of villageWalks) {
+    spawn(makeLoop(x0, z0, x1, z1), 0, count);
+  }
   const NP = peds.length;
 
   // ---------- commuters waiting on platforms and stepping on / off vehicles ----------
