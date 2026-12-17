@@ -31,7 +31,7 @@ export interface JourneyOption {
   eta: number;
 }
 
-export const MODE_FARE: Record<LineMode, number> = { mrt: 8000, lrt: 6000, tram: 3000, bus: 4000 };
+export const MODE_FARE: Record<LineMode, number> = { mrt: 8000, lrt: 6000, tram: 3000, bus: 4000, angkot: 3000 };
 
 const STOPS = LINES.flatMap((line) => line.stops);
 const STOP_BY_ID = new Map(STOPS.map((stop) => [stop.id, stop]));

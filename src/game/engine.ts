@@ -5,6 +5,7 @@ import {
   createCollision,
   getGroundY,
   getLocation,
+  isInWater,
   DOCK_DEFS,
   WARUNG_DEFS,
   FOUNTAIN_DEFS,
@@ -58,8 +59,8 @@ const SPAWN = { x: 22, z: 110, yaw: Math.atan2(-22, 10) };
 
 const INTERACT_R = { stop: 6.5, dock: 4.8, warung: 4.6 };
 
-const MODE_WORD: Record<string, string> = { mrt: 'MRT', lrt: 'LRT', tram: 'Trem', bus: 'bus' };
-const MODE_LABEL: Record<string, string> = { mrt: 'MRT', lrt: 'LRT', tram: 'Trem', bus: 'TransKota' };
+const MODE_WORD: Record<string, string> = { mrt: 'MRT', lrt: 'LRT', tram: 'Trem', bus: 'bus', angkot: 'angkot' };
+const MODE_LABEL: Record<string, string> = { mrt: 'MRT', lrt: 'LRT', tram: 'Trem', bus: 'TransKota', angkot: 'Angkot Desa' };
 
 type Target =
   | { kind: 'stop'; stop: StopInfo }
@@ -186,7 +187,7 @@ export class GameEngine {
       fov: 62,
       aspect: window.innerWidth / window.innerHeight,
       near: 0.3,
-      far: 1600,
+      far: 2100,
     });
 
     const avoid: AvoidPoint[] = [];
@@ -610,7 +611,17 @@ export class GameEngine {
     }
 
     const state = useGame.getState();
-    state.completeTask(leg.mode === 'mrt' ? 'mrt' : leg.mode === 'lrt' ? 'lrt' : leg.mode === 'tram' ? 'tram' : 'bus');
+    state.completeTask(
+      leg.mode === 'mrt'
+        ? 'mrt'
+        : leg.mode === 'lrt'
+          ? 'lrt'
+          : leg.mode === 'tram'
+            ? 'tram'
+            : leg.mode === 'angkot'
+              ? 'angkot'
+              : 'bus',
+    );
     this.modesTried.add(leg.mode);
     if (this.modesTried.size >= 3) state.completeTask('moda3');
 
@@ -754,7 +765,8 @@ export class GameEngine {
       const v = this.vehicles[i];
       v.sim.update(dt);
       const p = v.sim.nosePose();
-      v.group.position.set(p.x, 0, p.z);
+      const gy = v.sim.line.mode === 'bus' || v.sim.line.mode === 'angkot' ? getGroundY(this.world, p.x, p.z) : 0;
+      v.group.position.set(p.x, gy, p.z);
       v.group.rotation.y = p.yaw;
       // the sky-reflecting glass shell turns the inside view milky, so hide it while riding along
       if (v.glass) v.glass.visible = this.riding?.vehicleIdx !== i;
@@ -808,10 +820,11 @@ export class GameEngine {
     if (!this.riding) return;
     const sim = this.vehicles[this.riding.vehicleIdx].sim;
     const pose = sim.carPose(0);
+    const gy = sim.line.mode === 'bus' || sim.line.mode === 'angkot' ? getGroundY(this.world, pose.x, pose.z) : 0;
     this.player.x = pose.x;
     this.player.z = pose.z;
     this.player.yaw = pose.yaw;
-    this.player.footY = RIDE_FLOOR_Y;
+    this.player.footY = gy + RIDE_FLOOR_Y;
     this.player.yOff = 0;
     this.player.air = false;
   }
@@ -827,6 +840,9 @@ export class GameEngine {
     }
 
     if (this.waitingStop && (iz !== 0 || ix !== 0)) this.cancelWaiting(true);
+
+    const prevX = this.player.x;
+    const prevZ = this.player.z;
 
     if (this.onBike) {
       const throttle = iz;
@@ -874,6 +890,14 @@ export class GameEngine {
     let [nx, nz] = this.collision.resolve(this.player.x, this.player.z, r);
     nx = Math.max(-WORLD.playHalf, Math.min(WORLD.playHalf, nx));
     nz = Math.max(-WORLD.playHalf, Math.min(WORLD.playHalf, nz));
+    if (isInWater(nx, nz) && getGroundY(this.world, nx, nz) < 0.2) {
+      if (!isInWater(nx, prevZ) || getGroundY(this.world, nx, prevZ) >= 0.2) nz = prevZ;
+      else if (!isInWater(prevX, nz) || getGroundY(this.world, prevX, nz) >= 0.2) nx = prevX;
+      else {
+        nx = prevX;
+        nz = prevZ;
+      }
+    }
     this.player.x = nx;
     this.player.z = nz;
 
@@ -1236,6 +1260,16 @@ export class GameEngine {
     if (!t.alun && Math.hypot(px - 60, pz + 180) < 46) st.completeTask('alun');
     if (!t.kampus && Math.hypot(px + 180, pz + 60) < 48) st.completeTask('kampus');
     if (!t.gudang && Math.hypot(px - 300, pz + 180) < 52) st.completeTask('gudang');
+    if (!t.desa || !t.terpencil || !t.sawah) {
+      for (const z of this.world.zones) {
+        if (px < z.x0 || px > z.x1 || pz < z.z0 || pz > z.z1) continue;
+        if (!t.desa && z.kind === 'village') st.completeTask('desa');
+        if (!t.terpencil && (z.kind === 'remote' || z.kind === 'plantation' || z.kind === 'forest' || z.kind === 'lake')) {
+          st.completeTask('terpencil');
+        }
+        if (!t.sawah && z.kind === 'sawah') st.completeTask('sawah');
+      }
+    }
   }
 
   private syncLocation() {

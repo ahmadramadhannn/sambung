@@ -20,10 +20,14 @@ export const TASKS: TaskDef[] = [
   { id: 'sepeda', title: 'Pinjam sepeda bersama', hint: 'Dock sepeda hijau tersebar di dua kota', points: 50, reward: 0 },
   { id: 'kopi', title: 'Ngopi di warung', hint: 'Warung di Pasar Lama, Taman Kota, atau Alun-Alun', points: 25, reward: 0 },
   { id: 'gudang', title: 'Intip Kawasan Gudang', hint: 'Sudut timur laut Kota Utara', points: 50, reward: 0 },
-  { id: 'moda3', title: 'Coba 3 moda transportasi berbeda', hint: 'Selesaikan perjalanan Trem, MRT, LRT, atau bus', points: 150, reward: 0 },
+  { id: 'moda3', title: 'Coba 3 moda transportasi berbeda', hint: 'Selesaikan perjalanan Trem, MRT, LRT, bus, atau angkot', points: 150, reward: 0 },
+  { id: 'angkot', title: 'Naik Angkutan Desa (D1/D2/D3)', hint: 'Hubungkan kota dengan desa dan kawasan terpencil', points: 75, reward: 10000 },
+  { id: 'desa', title: 'Sambangi kehidupan desa', hint: 'Kunjungi Desa Sukamaju, Cibodas, Cikaret, atau Rawa Indah', points: 75, reward: 10000 },
+  { id: 'terpencil', title: 'Tembus kawasan terpencil', hint: 'Jelajahi Bukit Kabut, Situ Rawa Biru, Perkebunan Teh, atau Hutan Lindung', points: 100, reward: 15000 },
+  { id: 'sawah', title: 'Susuri pematang sawah', hint: 'Kunjungi Hamparan Sawah Utara atau Sawah Barat', points: 50, reward: 0 },
   { id: 'first-ride', title: 'Perjalanan pertama', hint: 'Pilih tujuan di halte dan tiba di stasiun tujuan', points: 100, reward: 10000 },
   { id: 'transfer', title: 'Pindah tanpa tersesat', hint: 'Selesaikan perjalanan dengan minimal satu transfer', points: 150, reward: 15000 },
-  { id: 'explorer', title: 'Penjelajah dua kota', hint: 'Kunjungi 5 area berbeda', points: 200, reward: 20000 },
+  { id: 'explorer', title: 'Penjelajah provinsi', hint: 'Kunjungi 8 area berbeda di kota maupun desa', points: 200, reward: 20000 },
   { id: 'regular', title: 'Pelanggan setia', hint: 'Selesaikan 10 perjalanan transit', points: 250, reward: 25000 },
 ];
 
@@ -285,7 +289,7 @@ export const useGame = create<GameState>((set, get) => {
       if (state.discovered.includes(area)) return;
       set({ discovered: [...state.discovered, area] });
       persist();
-      if (get().discovered.length >= 5) get().completeTask('explorer');
+      if (get().discovered.length >= 8) get().completeTask('explorer');
     },
 
     savePlayer: (player) => {

@@ -8,7 +8,7 @@ import { WORLD } from './game/layout';
 
 const TOTAL_POINTS = TASKS.reduce((a, t) => a + t.points, 0);
 
-const MODE_TEXT: Record<string, string> = { mrt: 'MRT', lrt: 'LRT', tram: 'Trem', bus: 'Bus' };
+const MODE_TEXT: Record<string, string> = { mrt: 'MRT', lrt: 'LRT', tram: 'Trem', bus: 'Bus', angkot: 'Angkot' };
 
 function rankFor(points: number): string {
   if (points >= 900) return 'Juara Mobilitas';
@@ -52,19 +52,19 @@ function StartScreen({ engine }: { engine: GameEngine }) {
           SIMULASI TRANSPORTASI UMUM · PROVINSI BANTEN · {WORLD.loreAreaKm2.toLocaleString('id-ID')} KM²
         </div>
         <h1 className="start-title">SAMBUNG</h1>
-        <p className="start-tagline">Dua Kota, Satu Jaringan</p>
+        <p className="start-tagline">Kota, Desa &amp; Pedalaman — Satu Jaringan</p>
         <p className="start-desc">
-          Game simulasi angkutan umum: jelajahi Kota Utara dan Kota Selatan dengan MRT, LRT, trem, dan bus
-          TransKota. Jalan kaki, pinjam sepeda bersama, naik transit dari halte ke halte, dan selesaikan tugas
-          perjalanan — tanpa perlu mobil atau motor pribadi.
+          Game simulasi angkutan umum: jelajahi Kota Utara, Kota Selatan, desa-desa di pinggiran, hingga kawasan
+          terpencil seperti Bukit Kabut, Situ Rawa Biru, persawahan, dan perkebunan dengan MRT, LRT, trem, bus
+          TransKota, serta angkutan desa.
         </p>
         <div className="start-stats">
           <div>
-            <b>2</b>
-            <span>kota</span>
+            <b>2 + 7</b>
+            <span>kota &amp; desa</span>
           </div>
           <div>
-            <b>5</b>
+            <b>{LINES.length}</b>
             <span>lin transit</span>
           </div>
           <div>
@@ -449,7 +449,7 @@ function MapOverlay({ engine, onClose }: { engine: GameEngine; onClose: () => vo
           <div>
             <h2>Peta Jaringan</h2>
             <p>
-              Kota Utara &amp; Kota Selatan · {WORLD.loreAreaKm2.toLocaleString('id-ID')} km² · {LINES.length} lin transit
+              Kota, Desa &amp; Pedalaman · {WORLD.loreAreaKm2.toLocaleString('id-ID')} km² · {LINES.length} lin transit
             </p>
           </div>
           <button className="overlay-close" onClick={onClose}>
@@ -479,7 +479,7 @@ function HelpOverlay({ onClose }: { onClose: () => void }) {
         <div className="overlay-head">
           <div>
             <h2>Bantuan &amp; Kontrol</h2>
-            <p>Sambung — Dua Kota, Satu Jaringan</p>
+            <p>Sambung — Kota, Desa &amp; Pedalaman</p>
           </div>
           <button className="overlay-close" onClick={onClose}>
             Tutup <kbd>H</kbd>

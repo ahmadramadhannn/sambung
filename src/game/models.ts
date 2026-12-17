@@ -486,6 +486,8 @@ export function vehicleDoors(mode: LineMode, len: number): { z: number; w: numbe
         { z: 0, w: 1.3 },
         { z: -(len / 2 - 1.3), w: 1.3 },
       ];
+    case 'angkot':
+      return [{ z: 0.7, w: 1.05 }];
     default:
       return [
         { z: len / 2 - 1.4, w: 1.0 },
@@ -722,6 +724,21 @@ export function buildVehicle(gfx: Gfx, line: LineDef): Transform {
     solidB.add(boxGeo(1.45, 0.045, 0.14), trs(0, topY + 0.82, zc + 0.02), 0x334155);
   }
 
+  if (line.mode === 'angkot') {
+    // roof luggage rack on rural feeder minibuses
+    const topY = h + 0.04;
+    const rw = w * 0.68;
+    const rl = len * 0.45;
+    solidB.add(boxGeo(rw, 0.05, 0.08), trs(0, topY + 0.12, -rl / 2), 0x334155);
+    solidB.add(boxGeo(rw, 0.05, 0.08), trs(0, topY + 0.12, rl / 2), 0x334155);
+    for (const sx of [-rw / 2, rw / 2]) {
+      solidB.add(boxGeo(0.08, 0.05, rl), trs(sx, topY + 0.12, 0), 0x334155);
+      for (const sz of [-rl / 2, 0, rl / 2]) {
+        solidB.add(cylGeo(0.035, 0.04, 0.14, 6), trs(sx, topY + 0.05, sz), 0x475569);
+      }
+    }
+  }
+
   const glassShell = glassMesh(gfx, glass.build(), 0x23384f, 0.6);
   glassShell.name = 'glass';
   addChildren(group, solid(gfx, solidB.build(), 0xffffff, { castShadow: true }), glassShell, buildVehicleSigns(gfx, line));
@@ -746,6 +763,7 @@ const MODE_CAR_DIM: Record<LineMode, { len: number; w: number }> = {
   lrt: { len: 12, w: 2.7 },
   tram: { len: 15, w: 2.5 },
   bus: { len: 11, w: 2.8 },
+  angkot: { len: 6.8, w: 2.2 },
 };
 
 export function stopFrame(stop: StopInfo): { yaw: number; sideSign: number } {

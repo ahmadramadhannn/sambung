@@ -1,5 +1,5 @@
 export type Pt = [number, number];
-export type LineMode = 'mrt' | 'lrt' | 'tram' | 'bus';
+export type LineMode = 'mrt' | 'lrt' | 'tram' | 'bus' | 'angkot';
 
 export interface StopInfo {
   id: string;
@@ -211,6 +211,9 @@ export const LINE_COLORS = {
   tram: '#dc2626',
   b1: '#ea580c',
   b2: '#c98a0b',
+  d1: '#16a34a',
+  d2: '#0284c7',
+  d3: '#9333ea',
 } as const;
 
 function buildMrt(): LineDef {
@@ -396,7 +399,117 @@ function buildB2(): LineDef {
   });
 }
 
-export const LINES: LineDef[] = [buildMrt(), buildLrt(), buildTram(), buildB1(), buildB2()];
+function buildD1(): LineDef {
+  return buildLine({
+    id: 'd1',
+    code: 'D1',
+    name: 'Angkutan Desa Utara & Bukit',
+    mode: 'angkot',
+    color: LINE_COLORS.d1,
+    isLoop: true,
+    pts: [
+      [0, -360],
+      [-240, -360],
+      [-600, -360],
+      [-600, -600],
+      [0, -600],
+    ],
+    stopSpecs: [
+      { name: 'Stasiun Utara', x: -28, z: -368, dir: 0, toward: 'Loop Desa Utara' },
+      { name: 'Harapan Barat', x: -150, z: -368, dir: 0, toward: 'Loop Desa Utara' },
+      { name: 'Kampung Lereng', x: -545, z: -368, dir: 0, toward: 'Loop Desa Utara' },
+      { name: 'Bukit Kabut', x: -560, z: -608, dir: 0, toward: 'Loop Desa Utara' },
+      { name: 'Desa Sukamaju', x: -18, z: -608, dir: 0, toward: 'Loop Desa Utara' },
+      { name: 'Sawah Utara', x: -8, z: -490, dir: 0, toward: 'Loop Desa Utara' },
+    ],
+    speed: 9.0,
+    dwell: 2.0,
+    cars: 1,
+    carLen: 6.8,
+    carGap: 0,
+    carW: 2.2,
+    carH: 2.55,
+    vehicleCount: 3,
+    phases: [0.05, 0.38, 0.72],
+  });
+}
+
+function buildD2(): LineDef {
+  return buildLine({
+    id: 'd2',
+    code: 'D2',
+    name: 'Angkutan Timur & Situ',
+    mode: 'angkot',
+    color: LINE_COLORS.d2,
+    isLoop: true,
+    pts: [
+      [360, -360],
+      [240, -360],
+      [240, -600],
+      [660, -600],
+      [660, 600],
+      [360, 600],
+    ],
+    stopSpecs: [
+      { name: 'Desa Mekar Jaya', x: 232, z: -560, dir: 0, toward: 'Loop Timur & Situ' },
+      { name: 'Perkebunan Teh', x: 668, z: -495, dir: 0, toward: 'Loop Timur & Situ' },
+      { name: 'Desa Rawa Indah', x: 668, z: 0, dir: 0, toward: 'Loop Timur & Situ' },
+      { name: 'Situ Rawa Biru', x: 668, z: 565, dir: 0, toward: 'Loop Timur & Situ' },
+      { name: 'Peternakan Selatan', x: 410, z: 608, dir: 0, toward: 'Loop Timur & Situ' },
+      { name: 'Selatan Timur', x: 368, z: 200, dir: 0, toward: 'Loop Timur & Situ' },
+      { name: 'Harapan Timur', x: 368, z: -18, dir: 0, toward: 'Loop Timur & Situ' },
+    ],
+    speed: 9.0,
+    dwell: 2.0,
+    cars: 1,
+    carLen: 6.8,
+    carGap: 0,
+    carW: 2.2,
+    carH: 2.55,
+    vehicleCount: 4,
+    phases: [0.04, 0.29, 0.54, 0.79],
+  });
+}
+
+function buildD3(): LineDef {
+  return buildLine({
+    id: 'd3',
+    code: 'D3',
+    name: 'Angkutan Barat & Selatan',
+    mode: 'angkot',
+    color: LINE_COLORS.d3,
+    isLoop: true,
+    pts: [
+      [0, 360],
+      [-360, 360],
+      [-360, -120],
+      [-600, -120],
+      [-600, 600],
+      [0, 600],
+    ],
+    stopSpecs: [
+      { name: 'Selatan Permai', x: -20, z: 368, dir: 0, toward: 'Loop Barat & Selatan' },
+      { name: 'Taman Selatan', x: -300, z: 368, dir: 0, toward: 'Loop Barat & Selatan' },
+      { name: 'Pasar Lama', x: -368, z: 180, dir: 0, toward: 'Loop Barat & Selatan' },
+      { name: 'Harapan Barat', x: -368, z: -18, dir: 0, toward: 'Loop Barat & Selatan' },
+      { name: 'Desa Cibodas', x: -608, z: 0, dir: 0, toward: 'Loop Barat & Selatan' },
+      { name: 'Hutan Lindung', x: -608, z: 220, dir: 0, toward: 'Loop Barat & Selatan' },
+      { name: 'Sawah Barat', x: -608, z: 520, dir: 0, toward: 'Loop Barat & Selatan' },
+      { name: 'Desa Cikaret', x: -32, z: 608, dir: 0, toward: 'Loop Barat & Selatan' },
+    ],
+    speed: 9.0,
+    dwell: 2.0,
+    cars: 1,
+    carLen: 6.8,
+    carGap: 0,
+    carW: 2.2,
+    carH: 2.55,
+    vehicleCount: 4,
+    phases: [0.06, 0.31, 0.56, 0.81],
+  });
+}
+
+export const LINES: LineDef[] = [buildMrt(), buildLrt(), buildTram(), buildB1(), buildB2(), buildD1(), buildD2(), buildD3()];
 
 export function getLine(id: string): LineDef {
   return LINES.find((l) => l.id === id)!;
