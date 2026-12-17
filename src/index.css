@@ -267,6 +267,12 @@ kbd {
   border-color: rgba(34, 197, 94, 0.55);
 }
 
+.mode-tapin {
+  color: #6ee7b7;
+  border-color: rgba(16, 185, 129, 0.6);
+  background: rgba(6, 40, 32, 0.78);
+}
+
 .mode-ride {
   color: #e2e8f0;
 }
@@ -372,6 +378,9 @@ kbd {
 
 .mini-btn-row {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 224px;
   gap: 8px;
 }
 
@@ -380,19 +389,35 @@ kbd {
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  padding: 7px 12px;
+  gap: 7px;
+  padding: 7px 11px;
   border-radius: 10px;
   font: 600 12px/1 Inter, system-ui, sans-serif;
   color: #e2e8f0;
   background: rgba(10, 18, 32, 0.72);
   border: 1px solid rgba(148, 163, 184, 0.25);
   backdrop-filter: blur(10px);
-  transition: background 0.15s ease;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
 .mini-btn:hover {
   background: rgba(30, 48, 76, 0.85);
+}
+
+.mini-btn-icon {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+.mini-btn-muted {
+  color: #fca5a5;
+  border-color: rgba(248, 113, 113, 0.45);
+  background: rgba(45, 16, 22, 0.78);
+}
+
+.mini-btn-muted:hover {
+  background: rgba(69, 24, 32, 0.88);
 }
 
 .guide-bar {
@@ -586,6 +611,23 @@ kbd {
 
 .prompt-alight {
   border-left-color: #a78bfa;
+}
+
+.prompt-gate {
+  border-left-color: #10b981;
+}
+
+.prompt-ticket {
+  border-left-color: #0ea5e9;
+}
+
+.prompt-warn {
+  border-left-color: #ef4444;
+}
+
+.prompt-warn .keycap {
+  background: linear-gradient(180deg, #fecaca, #f87171);
+  box-shadow: 0 3px 0 #b91c1c, 0 6px 14px rgba(239, 68, 68, 0.35);
 }
 
 .prompt-cancel {
@@ -977,6 +1019,66 @@ kbd {
   color: #fbbf24;
   font-size: 13px;
   font-variant-numeric: tabular-nums;
+}
+
+.kiosk-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: linear-gradient(90deg, rgba(14, 116, 144, 0.24), rgba(15, 23, 42, 0.72));
+  border: 1px solid rgba(56, 189, 248, 0.35);
+}
+
+.kiosk-card {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+
+.kiosk-card-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 28px;
+  border-radius: 7px;
+  background: linear-gradient(135deg, #38bdf8, #0284c7);
+  color: #04121f;
+  font: 900 12px/1 Inter, system-ui, sans-serif;
+  letter-spacing: 0.06em;
+}
+
+.kiosk-card-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.kiosk-card-sub {
+  margin-top: 1px;
+  font-size: 11.5px;
+  color: #7dd3fc;
+}
+
+.kiosk-topup {
+  cursor: pointer;
+  flex: none;
+  padding: 9px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(74, 222, 128, 0.55);
+  background: rgba(20, 83, 45, 0.6);
+  color: #bbf7d0;
+  font: 700 12.5px/1 Inter, system-ui, sans-serif;
+  transition: background 0.15s ease, transform 0.15s ease;
+}
+
+.kiosk-topup:hover {
+  background: rgba(22, 101, 52, 0.85);
+  transform: translateY(-1px);
 }
 
 .journey-options {

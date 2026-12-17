@@ -1,5 +1,5 @@
 export type Pt = [number, number];
-export type LineMode = 'mrt' | 'lrt' | 'tram' | 'bus' | 'angkot';
+export type LineMode = 'mrt' | 'lrt' | 'tram' | 'bus' | 'angkot' | 'train';
 
 export interface StopInfo {
   id: string;
@@ -214,6 +214,7 @@ export const LINE_COLORS = {
   d1: '#16a34a',
   d2: '#0284c7',
   d3: '#9333ea',
+  k1: '#db2777',
 } as const;
 
 function buildMrt(): LineDef {
@@ -245,7 +246,7 @@ function buildMrt(): LineDef {
     isLoop: false,
     pts,
     stopSpecs: specs,
-    speed: 16,
+    speed: 23,
     dwell: 2.6,
     cars: 3,
     carLen: 16,
@@ -285,7 +286,7 @@ function buildLrt(): LineDef {
     isLoop: false,
     pts,
     stopSpecs: specs,
-    speed: 12.5,
+    speed: 18.5,
     dwell: 2.4,
     cars: 2,
     carLen: 12,
@@ -317,7 +318,7 @@ function buildTram(): LineDef {
       { name: 'Taman Kota', x: 60, z: 248, dir: 0, toward: 'Loop Trem' },
       { name: 'Pasar Lama', x: -128.5, z: 180, dir: 0, toward: 'Loop Trem' },
     ],
-    speed: 7.5,
+    speed: 11.5,
     dwell: 2.2,
     cars: 1,
     carLen: 15,
@@ -352,7 +353,7 @@ function buildB1(): LineDef {
       { name: 'Alun-Alun Utara', x: 40, z: -128.5, dir: 0, toward: 'Loop Utara' },
       { name: 'Kampus Utara', x: -180, z: -108.5, dir: 0, toward: 'Loop Utara' },
     ],
-    speed: 8.5,
+    speed: 14.5,
     dwell: 2.0,
     cars: 1,
     carLen: 11,
@@ -387,7 +388,7 @@ function buildB2(): LineDef {
       { name: 'Taman Selatan', x: -300, z: 351.5, dir: 0, toward: 'Loop Selatan' },
       { name: 'Pasar Lama', x: -231.5, z: 180, dir: 0, toward: 'Loop Selatan' },
     ],
-    speed: 8.5,
+    speed: 14.5,
     dwell: 2.0,
     cars: 1,
     carLen: 11,
@@ -422,7 +423,7 @@ function buildD1(): LineDef {
       { name: 'Desa Sukamaju', x: -18, z: -608, dir: 0, toward: 'Loop Desa Utara' },
       { name: 'Sawah Utara', x: -8, z: -490, dir: 0, toward: 'Loop Desa Utara' },
     ],
-    speed: 9.0,
+    speed: 13.0,
     dwell: 2.0,
     cars: 1,
     carLen: 6.8,
@@ -459,7 +460,7 @@ function buildD2(): LineDef {
       { name: 'Selatan Timur', x: 368, z: 200, dir: 0, toward: 'Loop Timur & Situ' },
       { name: 'Harapan Timur', x: 368, z: -18, dir: 0, toward: 'Loop Timur & Situ' },
     ],
-    speed: 9.0,
+    speed: 13.0,
     dwell: 2.0,
     cars: 1,
     carLen: 6.8,
@@ -497,7 +498,7 @@ function buildD3(): LineDef {
       { name: 'Sawah Barat', x: -608, z: 520, dir: 0, toward: 'Loop Barat & Selatan' },
       { name: 'Desa Cikaret', x: -32, z: 608, dir: 0, toward: 'Loop Barat & Selatan' },
     ],
-    speed: 9.0,
+    speed: 13.0,
     dwell: 2.0,
     cars: 1,
     carLen: 6.8,
@@ -509,7 +510,44 @@ function buildD3(): LineDef {
   });
 }
 
-export const LINES: LineDef[] = [buildMrt(), buildLrt(), buildTram(), buildB1(), buildB2(), buildD1(), buildD2(), buildD3()];
+function buildK1(): LineDef {
+  return buildLine({
+    id: 'k1',
+    code: 'K1',
+    name: 'Kereta Komuter Banten',
+    mode: 'train',
+    color: LINE_COLORS.k1,
+    isLoop: true,
+    pts: [
+      [-415, -415],
+      [615, -415],
+      [615, 415],
+      [-415, 415],
+    ],
+    stopSpecs: [
+      { name: 'Stasiun Utara', x: 24, z: -410.5, dir: 0, toward: 'Loop Komuter', canopy: true },
+      { name: 'Gerbang Kebun', x: 295, z: -410.5, dir: 0, toward: 'Loop Komuter', canopy: true },
+      { name: 'Desa Rawa Indah', x: 619.5, z: 32, dir: 0, toward: 'Loop Komuter', canopy: true },
+      { name: 'Gerbang Situ', x: 619.5, z: 320, dir: 0, toward: 'Loop Komuter', canopy: true },
+      { name: 'Lembah Cisambung', x: 320, z: 419.5, dir: 0, toward: 'Loop Komuter', canopy: true },
+      { name: 'Selatan Permai', x: -26, z: 419.5, dir: 0, toward: 'Loop Komuter', canopy: true },
+      { name: 'Taman Selatan', x: -295, z: 419.5, dir: 0, toward: 'Loop Komuter', canopy: true },
+      { name: 'Harapan Barat', x: -419.5, z: -32, dir: 0, toward: 'Loop Komuter', canopy: true },
+      { name: 'Kampung Lereng', x: -419.5, z: -320, dir: 0, toward: 'Loop Komuter', canopy: true },
+    ],
+    speed: 29,
+    dwell: 3.0,
+    cars: 4,
+    carLen: 15,
+    carGap: 0.8,
+    carW: 3.1,
+    carH: 3.85,
+    vehicleCount: 4,
+    phases: [0.04, 0.29, 0.54, 0.79],
+  });
+}
+
+export const LINES: LineDef[] = [buildMrt(), buildLrt(), buildK1(), buildTram(), buildB1(), buildB2(), buildD1(), buildD2(), buildD3()];
 
 export function getLine(id: string): LineDef {
   return LINES.find((l) => l.id === id)!;

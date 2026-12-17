@@ -1,6 +1,6 @@
 import { Mat4, Mesh, Transform, type Texture } from 'ogl';
 import type { LineDef, LineMode, StopInfo } from './transit';
-import type { DockDef, WarungDef } from './layout';
+import type { CircleCollider, ColliderDef, DockDef, WarungDef } from './layout';
 import {
   GeoBuilder,
   addChildren,
@@ -358,8 +358,8 @@ function paintArt(ctx: CanvasRenderingContext2D, spec: ArtSpec, w: number, h: nu
     setFittedFont(ctx, spec.sub, 700, 25, w - 40, FONT);
     ctx.fillText(spec.sub, w / 2, 242);
     ctx.fillStyle = 'rgba(255,255,255,0.82)';
-    setFittedFont(ctx, 'ANGKUTAN KOTA · SAMBUNG', 700, 14, w - 48, FONT);
-    ctx.fillText('ANGKUTAN KOTA · SAMBUNG', w / 2, 288);
+    setFittedFont(ctx, 'JARINGAN TRANSIT · SAMBUNG', 700, 14, w - 48, FONT);
+    ctx.fillText('JARINGAN TRANSIT · SAMBUNG', w / 2, 288);
     ctx.restore();
     ctx.strokeStyle = 'rgba(15,23,42,0.25)';
     ctx.lineWidth = 3;
@@ -471,6 +471,7 @@ const GLASS_DARK = 0x2c4763;
 export function vehicleDoors(mode: LineMode, len: number): { z: number; w: number }[] {
   switch (mode) {
     case 'mrt':
+    case 'train':
       return [
         { z: len / 4, w: 1.5 },
         { z: -len / 4, w: 1.5 },
@@ -563,7 +564,10 @@ export function buildVehicle(gfx: Gfx, line: LineDef): Transform {
   const len = line.carLen;
   const h = line.carH;
   const lc = line.colorHex;
-  const rail = line.mode === 'mrt' || line.mode === 'lrt';
+  const isTrain = line.mode === 'train';
+  const isMrt = line.mode === 'mrt';
+  const isLrt = line.mode === 'lrt';
+  const rail = isMrt || isLrt || isTrain;
   const doors = vehicleDoors(line.mode, len);
   const wheelZ = len / 2 - 2.4;
 
@@ -576,6 +580,16 @@ export function buildVehicle(gfx: Gfx, line: LineDef): Transform {
   const glass = new GeoBuilder();
   const wheel = cylGeo(0.32, 0.32, 0.26, 14);
   const hub = cylGeo(0.15, 0.15, 0.28, 10);
+  const steelWheel = cylGeo(0.38, 0.38, 0.18, 14);
+
+  const addPantograph = (zc: number, topY: number) => {
+    solidB.add(boxGeo(0.9, 0.06, 0.5), trs(0, topY + 0.02, zc), 0x3b4350);
+    for (const sx of [-1, 1]) solidB.add(cylGeo(0.07, 0.09, 0.12, 6), trs(sx * 0.3, topY + 0.1, zc), 0x9aa4b2);
+    solidB.add(tubeGeo([0, topY + 0.14, zc - 0.85], [0, topY + 0.78, zc + 0.1], 0.028, 5), undefined, 0x475569);
+    solidB.add(tubeGeo([0, topY + 0.14, zc + 0.85], [0, topY + 0.78, zc - 0.1], 0.028, 5), undefined, 0x475569);
+    solidB.add(tubeGeo([0, topY + 0.78, zc - 0.1], [0, topY + 0.62, zc + 0.15], 0.024, 5), undefined, 0x475569);
+    solidB.add(boxGeo(1.45, 0.045, 0.14), trs(0, topY + 0.82, zc + 0.02), 0x334155);
+  };
 
   for (let k = 0; k < line.cars; k++) {
     const z0 = -(k * (len + line.carGap) + len / 2);
@@ -584,25 +598,31 @@ export function buildVehicle(gfx: Gfx, line: LineDef): Transform {
 
     // underframe, line-coloured lower hull, interior floor
     solidB.add(boxGeo(w - 0.08, 0.36, len - 0.3), at(0, 0.3, 0), 0x20252c);
-    solidB.add(boxGeo(w, 0.4, len - 0.02), at(0, 0.64, 0), lc);
+    solidB.add(boxGeo(w, 0.4, len - 0.02), at(0, 0.64, 0), isTrain ? 0x1e293b : lc);
     solidB.add(boxGeo(w - 0.24, 0.05, len - 0.26), at(0, 0.86, 0), 0x475569);
 
-    // belt ring (hollow so the cabin stays open) with a white stripe wrapping around
+    // belt ring (hollow so the cabin stays open) with a crisp accent stripe
+    const beltColor = isTrain ? lc : lc;
+    const stripeColor = isTrain ? 0xfbbf24 : 0xf8fafc;
     for (const sx of [-1, 1]) {
-      solidB.add(boxGeo(0.1, 0.3, len - 0.02), at(sx * (w / 2 - 0.05), 0.99, 0), lc);
-      solidB.add(boxGeo(0.025, 0.09, len), at(sx * (w / 2 + 0.01), 1.1, 0), 0xf8fafc);
+      solidB.add(boxGeo(0.1, 0.3, len - 0.02), at(sx * (w / 2 - 0.05), 0.99, 0), beltColor);
+      solidB.add(boxGeo(0.025, 0.09, len), at(sx * (w / 2 + 0.01), 1.1, 0), stripeColor);
     }
     for (const sz of [-1, 1]) {
-      solidB.add(boxGeo(w, 0.3, 0.1), at(0, 0.99, sz * (len / 2 - 0.05)), lc);
-      solidB.add(boxGeo(w + 0.03, 0.09, 0.025), at(0, 1.1, sz * (len / 2 + 0.01)), 0xf8fafc);
+      solidB.add(boxGeo(w, 0.3, 0.1), at(0, 0.99, sz * (len / 2 - 0.05)), beltColor);
+      solidB.add(boxGeo(w + 0.03, 0.09, 0.025), at(0, 1.1, sz * (len / 2 + 0.01)), stripeColor);
     }
 
-    // white upper band framing the window strip
+    // upper band framing the window strip (stainless steel look for train)
+    const upperColor = isTrain ? 0xdbe2ea : 0xf1f5f9;
     for (const sx of [-1, 1]) {
-      solidB.add(boxGeo(0.1, h - winTop, len), at(sx * (w / 2 - 0.05), (winTop + h) / 2, 0), 0xf1f5f9);
+      solidB.add(boxGeo(0.1, h - winTop, len), at(sx * (w / 2 - 0.05), (winTop + h) / 2, 0), upperColor);
+      if (isTrain) {
+        solidB.add(boxGeo(0.03, 0.14, len - 0.4), at(sx * (w / 2 + 0.01), winTop + 0.12, 0), lc);
+      }
     }
     for (const sz of [-1, 1]) {
-      solidB.add(boxGeo(w, h - winTop, 0.1), at(0, (winTop + h) / 2, sz * (len / 2 - 0.05)), 0xf1f5f9);
+      solidB.add(boxGeo(w, h - winTop, 0.1), at(0, (winTop + h) / 2, sz * (len / 2 - 0.05)), upperColor);
     }
 
     // glass shell (kept as one mesh so the engine can hide it from inside)
@@ -628,8 +648,8 @@ export function buildVehicle(gfx: Gfx, line: LineDef): Transform {
       for (let j = 1; j <= n; j++) mullions.push(pillars[i] + (span * j) / (n + 1));
     }
     for (const sx of [-1, 1]) {
-      for (const p of pillars) solidB.add(boxGeo(0.12, winH, 0.12), at(sx * (w / 2 - 0.05), winMid, p), 0xe2e8f0);
-      for (const m of mullions) solidB.add(boxGeo(0.1, winH, 0.07), at(sx * (w / 2 - 0.05), winMid, m), 0xcbd5e1);
+      for (const p of pillars) solidB.add(boxGeo(0.12, winH, 0.12), at(sx * (w / 2 - 0.05), winMid, p), isTrain ? 0xcbd5e1 : 0xe2e8f0);
+      for (const m of mullions) solidB.add(boxGeo(0.1, winH, 0.07), at(sx * (w / 2 - 0.05), winMid, m), isTrain ? 0x94a3b8 : 0xcbd5e1);
     }
 
     // doors: dark surround with two tinted leaves per side
@@ -645,18 +665,30 @@ export function buildVehicle(gfx: Gfx, line: LineDef): Transform {
       }
     }
 
-    // wheels, hubs and dark arch lips
-    for (const sx of [-1, 1]) {
-      for (const wz of [-1, 1]) {
-        solidB.add(wheel, at(sx * (w / 2 - 0.1), 0.32, wz * wheelZ, 0, 0, Math.PI / 2), 0x1c2027);
-        solidB.add(hub, at(sx * (w / 2 - 0.09), 0.32, wz * wheelZ, 0, 0, Math.PI / 2), 0x8d99a8);
-        solidB.add(boxGeo(0.05, 0.22, 1.02), at(sx * w / 2, 0.55, wz * wheelZ), 0x20252c);
+    // wheels & rail bogies
+    if (rail) {
+      for (const bz of [-wheelZ, wheelZ]) {
+        solidB.add(boxGeo(w * 0.78, 0.22, 2.2), at(0, 0.36, bz), 0x1e242c);
+        for (const wz of [-0.72, 0.72]) {
+          solidB.add(cylGeo(0.1, 0.1, 2.25, 8), at(0, 0.38, bz + wz, 0, 0, Math.PI / 2), 0x475569);
+          for (const sx of [-1.08, 1.08]) {
+            solidB.add(steelWheel, at(sx, 0.38, bz + wz, 0, 0, Math.PI / 2), 0x94a3b8);
+          }
+        }
+      }
+    } else {
+      for (const sx of [-1, 1]) {
+        for (const wz of [-1, 1]) {
+          solidB.add(wheel, at(sx * (w / 2 - 0.1), 0.32, wz * wheelZ, 0, 0, Math.PI / 2), 0x1c2027);
+          solidB.add(hub, at(sx * (w / 2 - 0.09), 0.32, wz * wheelZ, 0, 0, Math.PI / 2), 0x8d99a8);
+          solidB.add(boxGeo(0.05, 0.22, 1.02), at(sx * w / 2, 0.55, wz * wheelZ), 0x20252c);
+        }
       }
     }
 
     // roof deck, livery edge stripes, AC pods and an interior light strip
-    solidB.add(boxGeo(w + 0.03, 0.1, len), at(0, h - 0.1, 0), 0xf8fafc);
-    solidB.add(boxGeo(w - 0.1, 0.06, len - 0.3), at(0, h - 0.02, 0), 0xe2e8f0);
+    solidB.add(boxGeo(w + 0.03, 0.1, len), at(0, h - 0.1, 0), isTrain ? 0xdbe2ea : 0xf8fafc);
+    solidB.add(boxGeo(w - 0.1, 0.06, len - 0.3), at(0, h - 0.02, 0), isTrain ? 0xcbd5e1 : 0xe2e8f0);
     solidB.add(boxGeo(w * 0.3, 0.03, len * 0.6), at(0, h - 0.19, 0), 0xfff4cf, 0.7);
     for (const sx of [-1, 1]) {
       solidB.add(boxGeo(0.09, 0.035, len - 0.8), at(sx * (w / 2 - 0.28), h + 0.015, 0), lc);
@@ -674,11 +706,24 @@ export function buildVehicle(gfx: Gfx, line: LineDef): Transform {
       solidB.add(boxGeo(w - 0.38, wsh, 0.05), at(0, 1.22 + wsh / 2, zf), GLASS_DARK);
       solidB.add(boxGeo(1.74, 0.38, 0.09), at(0, winTop + (h - winTop) * 0.5, zf), 0x0a0d12);
       for (const sx of [-1, 1]) {
-        solidB.add(boxGeo(0.4, 0.17, 0.07), at(sx * (w / 2 - 0.42), 0.86, zf + 0.02), 0xfff6d8, 1.4);
+        solidB.add(boxGeo(0.4, 0.17, 0.07), at(sx * (w / 2 - 0.42), 0.86, zf + 0.02), 0xfff6d8, 1.5);
         solidB.add(boxGeo(0.13, 0.12, 0.05), at(sx * (w / 2 - 0.14), 0.86, zf + 0.01), 0xffa726, 0.7);
       }
       solidB.add(boxGeo(0.72, 0.2, 0.05), at(0, 0.86, zf + 0.005), 0x1b2027);
       solidB.add(boxGeo(w - 0.04, 0.24, 0.16), at(0, 0.54, zf + 0.01), 0x262c35);
+
+      if (isTrain) {
+        // sculpted locomotive nose cone, yellow safety V-chevron, top cyclops headlight & rail plow
+        solidB.add(boxGeo(w - 0.16, 0.62, 0.42), at(0, 0.75, zf + 0.18, 0, -0.22), 0x1e293b);
+        solidB.add(boxGeo(w - 0.24, 0.18, 0.46), at(0, 0.96, zf + 0.2), 0xfbbf24);
+        solidB.add(boxGeo(w * 0.74, 0.3, 0.34), at(0, 0.26, zf + 0.22, 0, 0.38), 0x334155);
+        solidB.add(boxGeo(0.46, 0.2, 0.1), at(0, h - 0.12, zf + 0.03), 0xfff6d8, 1.9);
+      } else if (isMrt) {
+        // streamlined metro nose & glowing blue metro light bar
+        solidB.add(boxGeo(w - 0.22, 0.48, 0.3), at(0, 0.7, zf + 0.12, 0, -0.18), lc);
+        solidB.add(boxGeo(w * 0.65, 0.08, 0.1), at(0, 1.06, zf + 0.08), 0x7dd3fc, 1.4);
+      }
+
       if (!rail) {
         for (const sx of [-1, 1]) {
           solidB.add(
@@ -712,16 +757,12 @@ export function buildVehicle(gfx: Gfx, line: LineDef): Transform {
     }
   }
 
-  if (line.mode === 'tram') {
-    // roof-mounted pantograph
-    const zc = -len / 2;
-    const topY = h + 0.03;
-    solidB.add(boxGeo(0.9, 0.06, 0.5), trs(0, topY + 0.02, zc), 0x3b4350);
-    for (const sx of [-1, 1]) solidB.add(cylGeo(0.07, 0.09, 0.12, 6), trs(sx * 0.3, topY + 0.1, zc), 0x9aa4b2);
-    solidB.add(tubeGeo([0, topY + 0.14, zc - 0.85], [0, topY + 0.78, zc + 0.1], 0.028, 5), undefined, 0x475569);
-    solidB.add(tubeGeo([0, topY + 0.14, zc + 0.85], [0, topY + 0.78, zc - 0.1], 0.028, 5), undefined, 0x475569);
-    solidB.add(tubeGeo([0, topY + 0.78, zc - 0.1], [0, topY + 0.62, zc + 0.15], 0.024, 5), undefined, 0x475569);
-    solidB.add(boxGeo(1.45, 0.045, 0.14), trs(0, topY + 0.82, zc + 0.02), 0x334155);
+  if (line.mode === 'tram' || isLrt) {
+    addPantograph(-len / 2, h + 0.03);
+  }
+  if (isTrain) {
+    addPantograph(-len / 2, h + 0.03);
+    addPantograph(-(2 * (len + line.carGap) + len / 2), h + 0.03);
   }
 
   if (line.mode === 'angkot') {
@@ -761,6 +802,7 @@ function emptyParts(): PropParts {
 const MODE_CAR_DIM: Record<LineMode, { len: number; w: number }> = {
   mrt: { len: 16, w: 3.0 },
   lrt: { len: 12, w: 2.7 },
+  train: { len: 15, w: 3.1 },
   tram: { len: 15, w: 2.5 },
   bus: { len: 11, w: 2.8 },
   angkot: { len: 6.8, w: 2.2 },
@@ -815,6 +857,64 @@ function stopDz(stop: StopInfo): number {
   return stop.canopy ? -4.2 : -2.4;
 }
 
+export interface GateFlapSpec {
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  side: number;
+  w: number;
+}
+
+export interface RailStationLayout {
+  gateX: number;
+  gateZ: number;
+  ticketX: number;
+  ticketZ: number;
+  signalX: number;
+  signalZ: number;
+  flaps: GateFlapSpec[];
+}
+
+export function isRailMode(mode: LineMode): boolean {
+  return mode === 'train' || mode === 'mrt' || mode === 'lrt';
+}
+
+export function railStationLayout(stop: StopInfo, groundY: number): RailStationLayout | null {
+  if (!isRailMode(stop.mode)) return null;
+  const { yaw, sideSign: s } = stopFrame(stop);
+  const dz = stopDz(stop);
+  const gateLz = 5.95;
+  const ticketLz = 8.15;
+  const gatePos = stopLocal(stop, s * 0.05, dz + gateLz);
+  const ticketPos = stopLocal(stop, -s * 0.88, dz + ticketLz);
+  const signalPos = stopLocal(stop, -s * 1.95, dz - 17.4);
+
+  const p0 = -s * 1.24;
+  const p1 = -s * 0.36;
+  const p2 = s * 0.98;
+  const flapY = groundY + 0.62;
+  const hinge = (lx: number, side: number, w: number): GateFlapSpec => {
+    const p = stopLocal(stop, lx, dz + gateLz);
+    return { x: p.x, y: flapY, z: p.z, yaw, side, w };
+  };
+
+  return {
+    gateX: gatePos.x,
+    gateZ: gatePos.z,
+    ticketX: ticketPos.x,
+    ticketZ: ticketPos.z,
+    signalX: signalPos.x,
+    signalZ: signalPos.z,
+    flaps: [
+      hinge(p0 + s * 0.11, s, 0.3),
+      hinge(p1 - s * 0.11, -s, 0.3),
+      hinge(p1 + s * 0.11, s, 0.52),
+      hinge(p2 - s * 0.11, -s, 0.52),
+    ],
+  };
+}
+
 export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', routeStops: string[] = []): PropParts {
   const parts = emptyParts();
   const lc = cssHex(stop.lineColor);
@@ -838,13 +938,16 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
   const canopy = stop.canopy;
 
   // platform pad with a darker kerb rim
-  const pw = canopy ? 3.0 : 2.7;
-  const pl = canopy ? 12.8 : 6.0;
-  add(boxGeo(pw + 0.12, 0.06, pl + 0.12), L(0, 0.03, 0), 0x9aa3ad);
-  add(boxGeo(pw, 0.12, pl), L(0, 0.06, 0), 0xc7cdd5);
+  const isTrainStop = stop.mode === 'train';
+  const isMrtStop = stop.mode === 'mrt';
+  const pw = isTrainStop ? 3.5 : canopy ? 3.0 : 2.7;
+  const pl = isTrainStop ? 24.0 : canopy ? 12.8 : 6.0;
+  const padZ = isTrainStop ? -4.5 : 0;
+  add(boxGeo(pw + 0.12, 0.06, pl + 0.12), L(0, 0.03, padZ), 0x9aa3ad);
+  add(boxGeo(pw, 0.12, pl), L(0, 0.06, padZ), 0xc7cdd5);
   // tactile line-colour strip and white safety line on the track side
-  add(boxGeo(0.34, 0.05, pl - 0.2), L(s * (pw / 2 - 0.26), 0.135, 0), lc);
-  add(boxGeo(0.12, 0.03, pl - 0.9), L(s * (pw / 2 - 0.68), 0.135, 0), 0xf8fafc);
+  add(boxGeo(0.34, 0.05, pl - 0.2), L(s * (pw / 2 - 0.26), 0.135, padZ), lc);
+  add(boxGeo(0.12, 0.03, pl - 0.9), L(s * (pw / 2 - 0.68), 0.135, padZ), 0xf8fafc);
 
   const header = (lx: number, ly: number, lz: number, w: number, h: number) => {
     const [x, y, z] = W(lx, ly, lz);
@@ -869,14 +972,19 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
   };
 
   if (canopy) {
-    // ---- station: 13 m platform, back glass wall, full roof ----
-    const rw = 3.9;
-    const rd = 13.2;
-    for (const pz of [-5.75, -1.95, 1.95, 5.75]) {
-      add(boxGeo(0.16, 3.04, 0.16), L(-s * 1.32, 1.64, pz), steel);
-      add(boxGeo(0.28, 0.14, 0.28), L(-s * 1.32, 0.19, pz), steelMid);
+    // ---- station: grand rail / metro canopy ----
+    const rw = isTrainStop ? 4.4 : 3.9;
+    const rd = isTrainStop ? 20.0 : 13.2;
+    const cz = isTrainStop ? -4.2 : 0;
+    const colPosts = isTrainStop ? [-13.2, -8.2, -4.2, -0.2, 4.8] : [-5.75, -1.95, 1.95, 5.75];
+    for (const pz of colPosts) {
+      add(boxGeo(0.18, isTrainStop ? 3.5 : 3.04, 0.18), L(-s * (isTrainStop ? 1.52 : 1.32), isTrainStop ? 1.87 : 1.64, pz), steel);
+      add(boxGeo(0.3, 0.14, 0.3), L(-s * (isTrainStop ? 1.52 : 1.32), 0.19, pz), steelMid);
+      if (isTrainStop) {
+        add(boxGeo(rw - 0.4, 0.14, 0.14), L(0, 3.55, pz), steel);
+      }
     }
-    add(boxGeo(0.18, 0.22, 12.1), L(-s * 1.32, 3.05, 0), steel);
+    add(boxGeo(0.18, 0.22, rd - 1.1), L(-s * (isTrainStop ? 1.52 : 1.32), isTrainStop ? 3.5 : 3.05, cz), steel);
 
     const bays: [number, number][] = [
       [-3.85, 3.5],
@@ -884,28 +992,139 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
       [3.85, 3.5],
     ];
     for (const [bz, bl] of bays) {
-      parts.glass.add(boxGeo(0.05, 1.62, bl), L(-s * 1.31, 1.68, bz));
-      add(boxGeo(0.09, 0.08, bl + 0.12), L(-s * 1.31, 0.84, bz), alu);
-      add(boxGeo(0.09, 0.08, bl + 0.12), L(-s * 1.31, 2.52, bz), alu);
-      add(boxGeo(0.03, 0.28, bl - 0.06), L(-s * 1.265, 1.15, bz), 0xe6edf5);
+      const bx = -s * (isTrainStop ? 1.5 : 1.31);
+      parts.glass.add(boxGeo(0.05, 1.62, bl), L(bx, 1.68, bz));
+      add(boxGeo(0.09, 0.08, bl + 0.12), L(bx, 0.84, bz), alu);
+      add(boxGeo(0.09, 0.08, bl + 0.12), L(bx, 2.52, bz), alu);
+      add(boxGeo(0.03, 0.28, bl - 0.06), L(bx + s * 0.045, 1.15, bz), 0xe6edf5);
     }
 
-    add(boxGeo(rw, 0.28, rd), L(0, 3.3, 0), white);
-    add(boxGeo(rw - 0.5, 0.07, rd - 0.5), L(0, 3.465, 0), lc);
-    add(boxGeo(0.8, 0.05, rd * 0.62), L(0, 3.52, 0), 0xdbeafe, 0.35);
-    add(boxGeo(0.34, 0.045, rd - 2.4), L(0, 3.135, 0), 0xfff4cf, 0.85);
-    header(s * (rw / 2 + 0.035), 3.3, -1.2, 4.4, 0.773);
+    const roofY = isTrainStop ? 3.76 : 3.3;
+    add(boxGeo(rw, 0.28, rd), L(0, roofY, cz), white);
+    if (isTrainStop) {
+      // pitched railway station canopy ridge
+      add(boxGeo(rw * 0.56, 0.38, rd - 0.2), L(0, roofY + 0.28, cz), 0x1e293b);
+    }
+    add(boxGeo(rw - 0.5, 0.07, rd - 0.5), L(0, roofY + (isTrainStop ? 0.49 : 0.165), cz), lc);
+    add(boxGeo(0.8, 0.05, rd * 0.62), L(0, roofY + 0.22, cz), 0xdbeafe, 0.35);
+    add(boxGeo(0.34, 0.045, rd - 2.4), L(0, roofY - 0.165, cz), 0xfff4cf, 0.85);
+    header(s * (rw / 2 + 0.035), roofY, isTrainStop ? -1.8 : -1.2, 4.6, 0.8);
 
     bench(-s * 0.82, 0.7, 2.6);
+    if (isTrainStop) bench(-s * 0.82, -7.8, 3.2);
 
-    add(boxGeo(0.05, 1.64, 1.3), L(-s * 1.27, 1.68, -3.85), dark);
-    poster('posterRoute', -s * 1.235, 1.68, -3.85, 1.18, 1.53);
-    add(boxGeo(0.05, 1.64, 1.3), L(-s * 1.27, 1.68, 3.85), dark);
-    poster('posterBrand', -s * 1.235, 1.68, 3.85, 1.18, 1.53);
+    const wallX = -s * (isTrainStop ? 1.46 : 1.27);
+    const posterX = -s * (isTrainStop ? 1.425 : 1.235);
+    add(boxGeo(0.05, 1.64, 1.3), L(wallX, 1.68, -3.85), dark);
+    poster('posterRoute', posterX, 1.68, -3.85, 1.18, 1.53);
+    add(boxGeo(0.05, 1.64, 1.3), L(wallX, 1.68, 3.85), dark);
+    poster('posterBrand', posterX, 1.68, 3.85, 1.18, 1.53);
 
-    add(boxGeo(0.12, 2.52, 0.12), L(-s * 1.15, 1.38, 6.12), steel);
-    add(boxGeo(0.26, 0.14, 0.26), L(-s * 1.15, 0.19, 6.12), steelMid);
-    badge(-s * 1.15, 2.94, 6.12, 0.62);
+    // tall station totem (placed at concourse entrance for rail modes so fare gates stay clear)
+    const isRail = isRailMode(stop.mode);
+    const pylonZ = isRail ? 8.85 : 6.12;
+    const pylonH = isMrtStop || isTrainStop ? 3.5 : 2.52;
+    add(boxGeo(0.14, pylonH, 0.14), L(-s * 1.15, 0.12 + pylonH / 2, pylonZ), steel);
+    add(boxGeo(0.28, 0.14, 0.28), L(-s * 1.15, 0.19, pylonZ), steelMid);
+    badge(-s * 1.15, pylonH + 0.44, pylonZ, isMrtStop || isTrainStop ? 0.82 : 0.62);
+
+    if (isMrtStop) {
+      // half-height metro platform screen doors along the track edge (leaving door gaps clear)
+      const edgeX = s * (pw / 2 - 0.14);
+      for (const [z0, z1] of [
+        [-6.1, -3.9],
+        [-2.2, 2.2],
+        [4.0, 6.1],
+      ]) {
+        const lenS = z1 - z0;
+        const midZ = (z0 + z1) / 2;
+        add(boxGeo(0.12, 0.42, lenS), L(edgeX, 0.33, midZ), steel);
+        parts.glass.add(boxGeo(0.05, 0.72, lenS - 0.12), L(edgeX, 0.9, midZ));
+        add(boxGeo(0.09, 0.06, lenS), L(edgeX, 1.28, midZ), lc);
+      }
+    }
+
+    if (isTrainStop) {
+      const [sx, sy, sz] = W(-s * 1.15, pylonH + 1.15, pylonZ);
+      parts.signs.push({ text: 'STASIUN KA', bg: '#db2777', w: 2.1, h: 0.56, x: sx, y: sy, z: sz, rotY: faceYaw });
+    } else if (isMrtStop) {
+      const [sx, sy, sz] = W(-s * 1.15, pylonH + 1.15, pylonZ);
+      parts.signs.push({ text: 'METRO MRT', bg: '#2563eb', w: 2.1, h: 0.56, x: sx, y: sy, z: sz, rotY: faceYaw });
+    } else if (stop.mode === 'lrt') {
+      const [sx, sy, sz] = W(-s * 1.15, pylonH + 0.98, pylonZ);
+      parts.signs.push({ text: 'STASIUN LRT', bg: '#0d9488', w: 1.9, h: 0.5, x: sx, y: sy, z: sz, rotY: faceYaw });
+    }
+
+    if (isRail) {
+      // ---- entrance concourse apron ----
+      const concourseLen = isTrainStop ? 2.4 : 2.95;
+      const concourseZ = isTrainStop ? 8.65 : 7.82;
+      add(boxGeo(pw + 0.12, 0.06, concourseLen + 0.12), L(0, 0.03, concourseZ), 0x9aa3ad);
+      add(boxGeo(pw, 0.12, concourseLen), L(0, 0.06, concourseZ), 0xd4dae2);
+
+      // ---- 2-lane RFID turnstile fare gates (Gerbang Tiket) at lz = 5.95 ----
+      const gateZ = 5.95;
+      const pedX = [-s * 1.24, -s * 0.36, s * 0.98];
+      for (const px of pedX) {
+        add(boxGeo(0.22, 0.96, 1.24), L(px, 0.6, gateZ), 0xcbd5e1);
+        add(boxGeo(0.24, 0.12, 1.28), L(px, 0.18, gateZ), steel);
+        add(boxGeo(0.24, 0.06, 1.26), L(px, 1.09, gateZ), 0x1e293b);
+        // glowing contactless tap-in sensor pad
+        add(boxGeo(0.14, 0.03, 0.22), L(px, 1.13, gateZ + 0.42), 0x38bdf8, 1.1);
+        add(boxGeo(0.14, 0.03, 0.22), L(px, 1.13, gateZ - 0.42), 0x22c55e, 1.1);
+        add(boxGeo(0.1, 0.08, 0.05), L(px, 1.02, gateZ + 0.64), 0x22c55e, 1.4);
+      }
+      // overhead slim gate portal arch
+      add(boxGeo(0.08, 1.42, 0.08), L(-s * 1.24, 1.78, gateZ), steel);
+      add(boxGeo(0.08, 1.42, 0.08), L(s * 0.98, 1.78, gateZ), steel);
+      add(boxGeo(2.38, 0.14, 0.14), L(-s * 0.13, 2.48, gateZ), steel);
+      const [gx, gy, gz] = W(-s * 0.13, 2.74, gateZ);
+      parts.signs.push({ text: 'TAP KARTU', bg: '#0f766e', w: 1.55, h: 0.42, x: gx, y: gy, z: gz, rotY: yaw });
+
+      // ---- ticket & top-up vending machine (Mesin Tiket KMT) ----
+      const tkX = -s * 0.88;
+      const tkZ = 8.15;
+      add(boxGeo(0.76, 1.82, 0.56), L(tkX, 1.03, tkZ), 0x1e293b);
+      add(boxGeo(0.78, 0.22, 0.58), L(tkX, 1.86, tkZ), lc);
+      // glowing touchscreen & contactless top-up reader facing approaching passengers (+Z)
+      add(boxGeo(0.46, 0.48, 0.04), L(tkX, 1.38, tkZ + 0.28), 0x38bdf8, 1.15);
+      add(boxGeo(0.18, 0.16, 0.05), L(tkX + s * 0.2, 0.95, tkZ + 0.28), 0xfbbf24, 0.9);
+      add(boxGeo(0.28, 0.08, 0.04), L(tkX - s * 0.14, 0.92, tkZ + 0.28), 0x0f172a);
+      const [tx, ty, tz] = W(tkX, 2.24, tkZ);
+      parts.signs.push({ text: 'TIKET', bg: '#0284c7', w: 1.05, h: 0.36, x: tx, y: ty, z: tz, rotY: yaw });
+
+      // ---- overhead digital departure display board (Papan Jadwal) ----
+      const schedZ = isTrainStop ? 3.8 : 4.55;
+      add(boxGeo(1.72, 0.48, 0.12), L(0, roofY - 0.52, schedZ), 0x0f172a);
+      add(boxGeo(0.06, 0.32, 0.06), L(-0.62, roofY - 0.22, schedZ), steel);
+      add(boxGeo(0.06, 0.32, 0.06), L(0.62, roofY - 0.22, schedZ), steel);
+      for (const sy of [0.09, -0.05, -0.16]) {
+        add(boxGeo(1.42, 0.055, 0.14), L(0, roofY - 0.52 + sy, schedZ), sy > 0 ? 0xfbbf24 : 0x38bdf8, 1.2);
+      }
+
+      if (isTrainStop) {
+        // perimeter platform safety railings along back and north/south ends of K1 station
+        const railBackX = -s * (pw / 2 - 0.14);
+        add(boxGeo(0.08, 0.08, 21.8), L(railBackX, 0.98, -5.5), alu);
+        add(boxGeo(0.08, 0.06, 21.8), L(railBackX, 0.55, -5.5), steelMid);
+        for (let rz = -16.2; rz <= 5.2; rz += 2.65) {
+          add(boxGeo(0.1, 0.92, 0.1), L(railBackX, 0.56, rz), steel);
+        }
+        add(boxGeo(pw - 0.3, 0.08, 0.08), L(0, 0.98, -16.35), alu);
+        add(boxGeo(pw - 0.3, 0.06, 0.08), L(0, 0.55, -16.35), steelMid);
+
+        // side station Loket / Pos Petugas Stasiun annex outside the back edge at the concourse
+        const annexX = -s * 2.55;
+        const annexZ = 7.9;
+        add(boxGeo(2.2, 0.12, 3.8), L(annexX, 0.06, annexZ), 0xc7cdd5);
+        add(boxGeo(1.65, 2.35, 2.5), L(annexX, 1.29, annexZ), 0xe2e8f0);
+        add(boxGeo(2.1, 0.18, 2.95), L(annexX, 2.56, annexZ), lc);
+        add(boxGeo(0.06, 0.95, 1.45), L(annexX + s * 0.84, 1.5, annexZ), GLASS_DARK);
+        add(boxGeo(0.28, 0.08, 1.65), L(annexX + s * 0.94, 1.0, annexZ), wood);
+        const [lx, ly, lz] = W(annexX, 2.98, annexZ);
+        parts.signs.push({ text: 'LOKET KA', bg: '#be185d', w: 1.5, h: 0.42, x: lx, y: ly, z: lz, rotY: faceYaw });
+      }
+    }
 
     add(cylGeo(0.24, 0.21, 0.62, 10), L(-s * 1.02, 0.43, -5.95), steel);
     add(cylGeo(0.26, 0.26, 0.06, 10), L(-s * 1.02, 0.77, -5.95), steelMid);
@@ -945,6 +1164,80 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
     add(cylGeo(0.24, 0.24, 0.05, 10), L(-s * 0.95, 0.725, -2.55), steelMid);
   }
   return parts;
+}
+
+export function stationColliders(stops: readonly StopInfo[]): { boxes: ColliderDef[]; circles: CircleCollider[] } {
+  const boxes: ColliderDef[] = [];
+  const circles: CircleCollider[] = [];
+
+  for (const stop of stops) {
+    const { yaw, sideSign: s } = stopFrame(stop);
+    const dz = stopDz(stop);
+    const at = (lx: number, lz: number) => stopLocal(stop, lx, dz + lz);
+    const addBox = (lx: number, lz: number, hw: number, hd: number) => {
+      const p = at(lx, lz);
+      boxes.push({ x: p.x, z: p.z, hw, hd, rot: yaw });
+    };
+    const addCircle = (lx: number, lz: number, r: number) => {
+      const p = at(lx, lz);
+      circles.push({ x: p.x, z: p.z, r });
+    };
+
+    const isTrain = stop.mode === 'train';
+    const isMrt = stop.mode === 'mrt';
+    const pw = isTrain ? 3.5 : stop.canopy ? 3.0 : 2.7;
+
+    if (stop.canopy) {
+      // rear glass windscreen & poster wall
+      addBox(-s * (isTrain ? 1.52 : 1.32), 0, 0.14, 5.8);
+      // platform bench(es)
+      addBox(-s * 0.82, 0.7, 0.26, 1.3);
+      if (isTrain) {
+        addBox(-s * 0.82, -7.8, 0.26, 1.6);
+        for (const pz of [-13.2, -8.2]) addCircle(-s * 1.52, pz, 0.16);
+      }
+      // station totem & trash bin
+      const pylonZ = isRailMode(stop.mode) ? 8.85 : 6.12;
+      addCircle(-s * 1.15, pylonZ, 0.15);
+      addCircle(-s * 1.02, -5.95, 0.25);
+
+      if (isMrt) {
+        const edgeX = s * (pw / 2 - 0.14);
+        for (const [z0, z1] of [
+          [-6.1, -3.9],
+          [-2.2, 2.2],
+          [4.0, 6.1],
+        ]) {
+          addBox(edgeX, (z0 + z1) / 2, 0.08, (z1 - z0) / 2);
+        }
+      }
+
+      if (isRailMode(stop.mode)) {
+        // 3 turnstile fare-gate pedestals (leaving main Lane 2 >= 1.12m clear to walk through)
+        for (const px of [-s * 1.24, -s * 0.36, s * 0.98]) {
+          addBox(px, 5.95, 0.11, 0.62);
+        }
+        // Mesin Tiket KMT vending kiosk
+        addBox(-s * 0.88, 8.15, 0.39, 0.29);
+
+        if (isTrain) {
+          // K1 perimeter safety railings
+          addBox(-s * (pw / 2 - 0.14), -5.5, 0.08, 10.9);
+          addBox(0, -16.35, (pw - 0.3) / 2, 0.08);
+          // Loket KA ticket booth annex
+          addBox(-s * 2.55, 7.9, 0.84, 1.26);
+        }
+      }
+    } else {
+      // curbside bus / angkot / tram shelter back windscreen, bench, totem, and bin
+      addBox(-s * 0.98, 0, 0.12, 2.12);
+      addBox(-s * 0.58, 0, 0.26, 1.15);
+      addCircle(-s * 1.0, 2.82, 0.12);
+      addCircle(-s * 0.95, -2.55, 0.23);
+    }
+  }
+
+  return { boxes, circles };
 }
 
 export function dockPropParts(dock: DockDef, groundY: number): PropParts {

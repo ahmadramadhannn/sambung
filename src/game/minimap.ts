@@ -218,16 +218,35 @@ export class Minimap {
 
     ctx.lineJoin = 'round';
     for (const line of LINES) {
-      ctx.beginPath();
-      line.pts.forEach(([px, pz], i) => {
-        const [mx, my] = this.toMap(px, pz);
-        if (i === 0) ctx.moveTo(mx, my);
-        else ctx.lineTo(mx, my);
-      });
-      if (line.isLoop) ctx.closePath();
+      const isRail = line.mode === 'mrt' || line.mode === 'lrt' || line.mode === 'train';
+      const drawPath = () => {
+        ctx.beginPath();
+        line.pts.forEach(([px, pz], i) => {
+          const [mx, my] = this.toMap(px, pz);
+          if (i === 0) ctx.moveTo(mx, my);
+          else ctx.lineTo(mx, my);
+        });
+        if (line.isLoop) ctx.closePath();
+      };
+      if (isRail) {
+        drawPath();
+        ctx.strokeStyle = css(0x0f172a, 0.85);
+        ctx.lineWidth = detailed ? 5.0 : 3.4;
+        ctx.stroke();
+      }
+      drawPath();
       ctx.strokeStyle = css(line.colorHex, 0.95);
-      ctx.lineWidth = detailed ? 2.8 : 2.0;
+      ctx.lineWidth = detailed ? (isRail ? 3.2 : 2.6) : isRail ? 2.2 : 1.8;
       ctx.stroke();
+      if (isRail && detailed) {
+        drawPath();
+        ctx.save();
+        ctx.setLineDash([2, 5]);
+        ctx.strokeStyle = css(0xffffff, 0.55);
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.restore();
+      }
     }
 
     for (const line of LINES) {

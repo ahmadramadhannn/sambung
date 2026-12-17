@@ -31,7 +31,7 @@ export interface JourneyOption {
   eta: number;
 }
 
-export const MODE_FARE: Record<LineMode, number> = { mrt: 8000, lrt: 6000, tram: 3000, bus: 4000, angkot: 3000 };
+export const MODE_FARE: Record<LineMode, number> = { mrt: 8000, lrt: 6000, tram: 3000, bus: 4000, angkot: 3000, train: 5000 };
 
 const STOPS = LINES.flatMap((line) => line.stops);
 const STOP_BY_ID = new Map(STOPS.map((stop) => [stop.id, stop]));
@@ -116,7 +116,7 @@ export function planJourney(fromId: string, destinationId: string): JourneyPlan 
 
     for (const transfer of CLUSTERS.get(clusterId(stop)) ?? []) {
       if (transfer.id !== stop.id) {
-        const walkCost = 15 + Math.hypot(stop.x - transfer.x, stop.z - transfer.z) / 4.4;
+        const walkCost = 15 + Math.hypot(stop.x - transfer.x, stop.z - transfer.z) / 3.8;
         push(transfer.id, current.cost + walkCost, null);
       }
     }

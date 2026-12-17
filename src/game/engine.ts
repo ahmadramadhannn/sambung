@@ -6,6 +6,7 @@ import {
   getGroundY,
   getLocation,
   isInWater,
+  resolveCircleObb,
   DOCK_DEFS,
   WARUNG_DEFS,
   FOUNTAIN_DEFS,
@@ -28,16 +29,33 @@ import {
 } from './journey';
 import { buildCity, type CityVisuals } from './cityView';
 import { buildAmbient, type Ambient } from './ambient';
-import { buildCharacter, buildVehicle, RIDE_FLOOR_Y, type CharacterModel } from './models';
+import {
+  buildCharacter,
+  buildVehicle,
+  isRailMode,
+  railStationLayout,
+  stationColliders,
+  RIDE_FLOOR_Y,
+  type CharacterModel,
+} from './models';
 import { createGfx, cylGeo, lin3, makeGeometry, ringGeo, type GameMesh, type Gfx, type GL } from './render';
 import { useGame, type PromptState, type RideState } from './store';
 import type { MapSource } from './minimap';
+import {
+  disposeAmbientAudio,
+  playCrossingBell,
+  playTapBeep,
+  playTicketChime,
+  playTrainBell,
+  playVehicleHorn,
+  updateAmbientAudio,
+} from './audio';
 
 const MOVE = {
-  walk: 4.4,
-  sprint: 7.8,
-  bike: 10.5,
-  bikeReverse: 3.2,
+  walk: 3.8,
+  sprint: 6.0,
+  bike: 9.0,
+  bikeReverse: 3.0,
   radius: 0.45,
   bikeRadius: 0.55,
   jumpV: 6.2,
@@ -57,13 +75,15 @@ const CAM = {
 
 const SPAWN = { x: 22, z: 110, yaw: Math.atan2(-22, 10) };
 
-const INTERACT_R = { stop: 6.5, dock: 4.8, warung: 4.6 };
+const INTERACT_R = { stop: 6.5, dock: 4.8, warung: 4.6, gate: 2.6, ticket: 2.5 };
 
-const MODE_WORD: Record<string, string> = { mrt: 'MRT', lrt: 'LRT', tram: 'Trem', bus: 'bus', angkot: 'angkot' };
-const MODE_LABEL: Record<string, string> = { mrt: 'MRT', lrt: 'LRT', tram: 'Trem', bus: 'TransKota', angkot: 'Angkot Desa' };
+const MODE_WORD: Record<string, string> = { mrt: 'MRT', lrt: 'LRT', train: 'Kereta', tram: 'Trem', bus: 'bus', angkot: 'angkot' };
+const MODE_LABEL: Record<string, string> = { mrt: 'MRT', lrt: 'LRT', train: 'Kereta Komuter', tram: 'Trem', bus: 'TransKota', angkot: 'Angkot Desa' };
 
 type Target =
   | { kind: 'stop'; stop: StopInfo }
+  | { kind: 'gate'; stop: StopInfo }
+  | { kind: 'ticket'; stop: StopInfo }
   | { kind: 'dock'; dock: DockDef }
   | { kind: 'warung'; warung: WarungDef };
 
@@ -116,9 +136,12 @@ export class GameEngine {
   private readonly visuals: CityVisuals;
   private readonly ambient: Ambient;
   private readonly vehicles: { sim: VehicleSim; group: Transform; glass: Transform | null }[] = [];
+  private readonly vehicleSims: VehicleSim[] = [];
   private readonly shadowCasters: GameMesh[] = [];
   private readonly charModel: CharacterModel;
   private readonly stopViews: StopView[] = [];
+  private readonly gateViews: StopView[] = [];
+  private readonly ticketViews: StopView[] = [];
   private readonly dockViews: RingView[] = [];
   private readonly warungViews: RingView[] = [];
   // in-world waypoint: a light column and bobbing arrow over the platform to walk to next
@@ -161,6 +184,10 @@ export class GameEngine {
   private lastBike: boolean | null = null;
   private locTimer = 0;
   private taskTimer = 0;
+  private crossingBellTimer = 0;
+  private globalHornTimer = 1.8;
+  private ambientHornTimer = 3.2;
+  private readonly vehicleHornTimers: number[] = [];
   private animPhase = 0;
   private time = 0;
   private raf = 0;
@@ -191,13 +218,17 @@ export class GameEngine {
     });
 
     const avoid: AvoidPoint[] = [];
-    for (const line of LINES) for (const st of line.stops) avoid.push({ x: st.x, z: st.z, r: 4.5 });
+    for (const line of LINES) for (const st of line.stops) avoid.push({ x: st.x, z: st.z, r: line.mode === 'train' ? 14 : 4.5 });
     for (const d of DOCK_DEFS) avoid.push({ x: d.x, z: d.z, r: 5 });
     for (const w of WARUNG_DEFS) avoid.push({ x: w.x, z: w.z, r: 4.5 });
     for (const f of FOUNTAIN_DEFS) avoid.push({ x: f.x, z: f.z, r: f.r + 2 });
     avoid.push({ x: TOWER_CENTER.x, z: TOWER_CENTER.z, r: 22 });
     this.world = generateWorld(avoid);
-    this.collision = createCollision(this.world.colliders);
+    const stCol = stationColliders(LINES.flatMap((line) => line.stops));
+    this.collision = createCollision(
+      [...this.world.colliders, ...stCol.boxes],
+      [...this.world.circles, ...stCol.circles],
+    );
     this.visuals = buildCity(this.gfx, this.scene, this.world, LINES);
 
     for (const line of LINES) {
@@ -207,10 +238,12 @@ export class GameEngine {
         const glass = group.children.find((child) => child.name === 'glass') ?? null;
         this.scene.addChild(group);
         this.vehicles.push({ sim, group, glass });
+        this.vehicleSims.push(sim);
+        this.vehicleHornTimers.push(2 + i * 1.3);
       }
     }
 
-    this.ambient = buildAmbient(this.gfx, this.scene, this.world, this.vehicles.map((v) => v.sim));
+    this.ambient = buildAmbient(this.gfx, this.scene, this.world, this.vehicleSims);
 
     const savedPlayer = useGame.getState().savedPlayer;
     if (savedPlayer) {
@@ -238,15 +271,16 @@ export class GameEngine {
 
   private buildRings() {
     const geo = makeGeometry(this.gl, ringGeo(1.25, 1.62, 30));
-    const makeRing = (x: number, z: number, color: number) => {
+    const smallGeo = makeGeometry(this.gl, ringGeo(0.74, 1.0, 24));
+    const makeRing = (x: number, z: number, color: number, small = false, yOff = 0.07) => {
       const gy = getGroundY(this.world, x, z);
-      const ring = new Mesh(this.gl, { geometry: geo, program: this.gfx.unlit, renderOrder: 2 });
+      const ring = new Mesh(this.gl, { geometry: small ? smallGeo : geo, program: this.gfx.unlit, renderOrder: 2 });
       const col = lin3(color);
       ring.onBeforeRender(() => {
         this.gfx.unlit.uniforms.uColor.value = col;
         this.gfx.unlit.uniforms.uOpacity.value = 0.85;
       });
-      ring.position.set(x, gy + 0.07, z);
+      ring.position.set(x, gy + yOff, z);
       ring.visible = false;
       this.scene.addChild(ring);
       return ring;
@@ -254,6 +288,12 @@ export class GameEngine {
     for (const line of LINES) {
       for (const stop of line.stops) {
         this.stopViews.push({ stop, ring: makeRing(stop.x, stop.z, line.colorHex) });
+        const gy = getGroundY(this.world, stop.x, stop.z);
+        const layout = railStationLayout(stop, gy);
+        if (layout) {
+          this.gateViews.push({ stop, ring: makeRing(layout.gateX, layout.gateZ, 0x10b981, true, 0.14) });
+          this.ticketViews.push({ stop, ring: makeRing(layout.ticketX, layout.ticketZ, 0x0ea5e9, true, 0.14) });
+        }
       }
     }
     for (const dock of this.world.docks) {
@@ -430,6 +470,7 @@ export class GameEngine {
   dispose() {
     this.disposed = true;
     cancelAnimationFrame(this.raf);
+    disposeAmbientAudio();
     this.resizeObs?.disconnect();
     this.resizeObs = null;
     window.removeEventListener('resize', this.onResize);
@@ -537,6 +578,10 @@ export class GameEngine {
       if (opening && document.pointerLockElement === this.canvas) document.exitPointerLock();
       return;
     }
+    if (e.code === 'KeyN') {
+      st.toggleAmbientMute();
+      return;
+    }
     if (e.code === 'Escape') {
       st.closeOverlays();
       return;
@@ -571,8 +616,14 @@ export class GameEngine {
     const leg = journey?.plan.legs[journey.legIndex];
     if (!journey || !leg || !stop || leg.fromStop.id !== stop.id) return;
     const state = useGame.getState();
+    if (isRailMode(stop.mode) && !state.tappedIn) {
+      playTapBeep(false);
+      state.pushToast('Tap-In di Gerbang Tiket (TAP KARTU) stasiun terlebih dahulu!', 'warn');
+      return;
+    }
     if (!state.spend(leg.fare)) return;
 
+    if (isRailMode(stop.mode)) playTrainBell();
     this.riding = { vehicleIdx: vi };
     this.rideAlign = true;
     this.waitingStop = null;
@@ -592,12 +643,13 @@ export class GameEngine {
     const journey = this.activeJourney;
     const leg = journey?.plan.legs[journey.legIndex];
     this.riding = null;
-    this.player.x = stop.x;
-    this.player.z = stop.z;
+    const [safeX, safeZ] = this.collision.resolve(stop.x, stop.z, this.onBike ? MOVE.bikeRadius : MOVE.radius);
+    this.player.x = safeX;
+    this.player.z = safeZ;
     this.player.air = false;
     this.player.yOff = 0;
     this.player.vy = 0;
-    this.player.footY = getGroundY(this.world, stop.x, stop.z);
+    this.player.footY = getGroundY(this.world, safeX, safeZ);
     this.player.yaw = Math.atan2(stop.x - stop.px, stop.z - stop.pz);
     this.camYaw = this.player.yaw;
     this.lastSafe = { x: this.player.x, z: this.player.z, yaw: this.player.yaw };
@@ -616,11 +668,13 @@ export class GameEngine {
         ? 'mrt'
         : leg.mode === 'lrt'
           ? 'lrt'
-          : leg.mode === 'tram'
-            ? 'tram'
-            : leg.mode === 'angkot'
-              ? 'angkot'
-              : 'bus',
+          : leg.mode === 'train'
+            ? 'train'
+            : leg.mode === 'tram'
+              ? 'tram'
+              : leg.mode === 'angkot'
+                ? 'angkot'
+                : 'bus',
     );
     this.modesTried.add(leg.mode);
     if (this.modesTried.size >= 3) state.completeTask('moda3');
@@ -668,12 +722,17 @@ export class GameEngine {
     g.completeTask('kopi');
   }
 
-  private openJourneyPicker(stop: StopInfo) {
+  private openJourneyPicker(stop: StopInfo, fromKiosk = false) {
     const state = useGame.getState();
+    if (fromKiosk) {
+      playTicketChime();
+      state.completeTask('ticket');
+    }
     state.openJourneyPicker({
       stopId: stop.id,
       stopName: stop.name,
       lineCode: stop.lineCode,
+      fromKiosk,
       options: this.getJourneyOptions(stop.id),
     });
     if (document.pointerLockElement === this.canvas) document.exitPointerLock();
@@ -697,11 +756,26 @@ export class GameEngine {
       if (this.onBike) this.returnBike();
       return;
     }
-    if (target.kind === 'stop') {
+    if (target.kind === 'ticket') {
+      this.openJourneyPicker(target.stop, true);
+    } else if (target.kind === 'gate') {
+      if (st.tappedIn) {
+        playTapBeep(true);
+        st.tapOut();
+      } else {
+        playTapBeep(true);
+        st.tapIn(target.stop.name);
+      }
+    } else if (target.kind === 'stop') {
       const journey = this.activeJourney;
       const leg = journey?.plan.legs[journey.legIndex];
       if (!leg || leg.fromStop.id !== target.stop.id) {
         this.openJourneyPicker(target.stop);
+        return;
+      }
+      if (isRailMode(target.stop.mode) && !st.tappedIn) {
+        playTapBeep(false);
+        st.pushToast(`Tap-In kartu dulu di gerbang ${target.stop.name}!`, 'warn');
         return;
       }
       const vi = this.findVehicleAtStop(target.stop);
@@ -765,7 +839,12 @@ export class GameEngine {
       const v = this.vehicles[i];
       v.sim.update(dt);
       const p = v.sim.nosePose();
-      const gy = v.sim.line.mode === 'bus' || v.sim.line.mode === 'angkot' ? getGroundY(this.world, p.x, p.z) : 0;
+      const gy =
+        v.sim.line.mode === 'bus' || v.sim.line.mode === 'angkot'
+          ? getGroundY(this.world, p.x, p.z)
+          : v.sim.line.mode === 'train'
+            ? 0.14
+            : 0.1;
       v.group.position.set(p.x, gy, p.z);
       v.group.rotation.y = p.yaw;
       // the sky-reflecting glass shell turns the inside view milky, so hide it while riding along
@@ -783,6 +862,8 @@ export class GameEngine {
       this.targetNow = null;
       if (playing) {
         for (const sv of this.stopViews) sv.ring.visible = false;
+        for (const gv of this.gateViews) gv.ring.visible = false;
+        for (const tv of this.ticketViews) tv.ring.visible = false;
         for (const dv of this.dockViews) dv.ring.visible = false;
         for (const wv of this.warungViews) wv.ring.visible = false;
       }
@@ -794,7 +875,15 @@ export class GameEngine {
     this.updateGuideMarker();
     this.updateModel(dt, st.perspective === 'first');
     this.updateCamera(dt, playing);
-    this.visuals.update(this.camera, this.player.x, this.player.z, this.camYaw);
+    const ambientActive = playing && !st.ambientMuted;
+    const crossStatus = this.visuals.update(this.camera, this.player.x, this.player.z, this.camYaw, dt, this.vehicleSims, !!st.tappedIn);
+    if (this.crossingBellTimer > 0) this.crossingBellTimer -= dt;
+    if (ambientActive && !this.riding && crossStatus.anyActiveNearPlayer && this.crossingBellTimer <= 0) {
+      const vol = Math.max(0.015, 0.075 * (1 - crossStatus.nearestActiveDist / 58));
+      playCrossingBell(vol);
+      this.crossingBellTimer = 0.68;
+    }
+    this.updateSceneAudio(dt, ambientActive);
 
     if (playing) {
       this.saveTimer -= dt;
@@ -816,17 +905,145 @@ export class GameEngine {
     this.syncUi();
   }
 
+  private updateSceneAudio(dt: number, playing: boolean) {
+    if (!playing) {
+      updateAmbientAudio({ active: false, dt, tramHum: 0, wheelRumble: 0, motorPitch: 1, dieselPurr: 0, stationChatter: 0 });
+      return;
+    }
+
+    const lx = this.player.x;
+    const lz = this.player.z;
+    if (this.globalHornTimer > 0) this.globalHornTimer -= dt;
+    if (this.ambientHornTimer > 0) this.ambientHornTimer -= dt;
+
+    let tramHum = 0;
+    let wheelRumble = 0;
+    let dieselPurr = 0;
+    let motorPitch = 0.92;
+
+    let bestHornIdx = -1;
+    let bestHornDist = Number.POSITIVE_INFINITY;
+    let bestHornMax = 55;
+
+    for (let i = 0; i < this.vehicles.length; i++) {
+      if (this.vehicleHornTimers[i] > 0) this.vehicleHornTimers[i] -= dt;
+      const sim = this.vehicles[i].sim;
+      const line = sim.line;
+      const isRidingThis = this.riding?.vehicleIdx === i;
+      const totalLen = line.cars * line.carLen + (line.cars - 1) * line.carGap;
+      const nose = sim.nosePose();
+      const sin = Math.sin(nose.yaw);
+      const cos = Math.cos(nose.yaw);
+      const rx = nose.x - sin * totalLen;
+      const rz = nose.z - cos * totalLen;
+      const vx = sin * totalLen;
+      const vz = cos * totalLen;
+      const t = isRidingThis ? 1 : Math.max(0, Math.min(1, ((lx - rx) * vx + (lz - rz) * vz) / (totalLen * totalLen || 1)));
+      const d = isRidingThis ? 0 : Math.hypot(lx - (rx + vx * t), lz - (rz + vz * t));
+      const moving = sim.dwell <= 0;
+      const speedFactor = moving ? 1.0 : 0.25;
+
+      if (line.mode === 'tram') {
+        const c = Math.max(0, 1 - d / 56);
+        tramHum = Math.max(tramHum, c * (0.28 + 0.72 * speedFactor));
+        wheelRumble = Math.max(wheelRumble, c * speedFactor);
+        if (c > 0.15) motorPitch = Math.max(motorPitch, moving ? 1.15 : 0.85);
+      } else if (line.mode === 'mrt' || line.mode === 'lrt' || line.mode === 'train') {
+        const maxD = line.mode === 'train' ? 78 : 54;
+        const c = Math.max(0, 1 - d / maxD);
+        tramHum = Math.max(tramHum, c * 0.62 * speedFactor);
+        wheelRumble = Math.max(wheelRumble, c * speedFactor * (line.mode === 'train' ? 1.0 : 0.72));
+        if (c > 0.25) motorPitch = Math.max(motorPitch, moving ? 1.08 : 0.84);
+      } else {
+        const c = Math.max(0, 1 - d / 40);
+        dieselPurr = Math.max(dieselPurr, c * (0.34 + 0.66 * speedFactor));
+        wheelRumble = Math.max(wheelRumble, c * 0.45 * speedFactor);
+      }
+
+      // Yield horn if player stands directly in front of an approaching vehicle
+      if (!this.riding && moving && this.globalHornTimer <= 0 && this.vehicleHornTimers[i] <= 0) {
+        const dx = lx - nose.x;
+        const dz = lz - nose.z;
+        const ahead = dx * sin + dz * cos;
+        const lat = Math.abs(dx * cos - dz * sin);
+        if (ahead > 1.5 && ahead < 18 && lat < line.carW / 2 + 2.2) {
+          playVehicleHorn(line.mode, line.mode === 'train' ? 0.085 : 0.065, true);
+          this.vehicleHornTimers[i] = 6.5;
+          this.globalHornTimer = 2.4;
+        }
+      }
+
+      const maxHornD = line.mode === 'train' ? 105 : 54;
+      if (moving && d < maxHornD && d > 3 && this.vehicleHornTimers[i] <= 0 && d < bestHornDist) {
+        bestHornDist = d;
+        bestHornIdx = i;
+        bestHornMax = maxHornD;
+      }
+    }
+
+    if (this.ambientHornTimer <= 0 && this.globalHornTimer <= 0 && bestHornIdx >= 0) {
+      const sim = this.vehicles[bestHornIdx].sim;
+      const vol = (1 - bestHornDist / bestHornMax) * (sim.line.mode === 'train' ? 0.072 : 0.044);
+      const dbl = sim.line.mode === 'angkot' || (sim.line.mode === 'bus' && Math.random() < 0.45);
+      playVehicleHorn(sim.line.mode, vol, dbl);
+      this.vehicleHornTimers[bestHornIdx] = 10 + Math.random() * 6;
+      this.globalHornTimer = 2.8;
+      this.ambientHornTimer = 4.2 + Math.random() * 5.2;
+    }
+
+    const people = this.ambient.nearbyPeople(lx, lz, 26);
+    const nearStation = this.stopViews.some((sv) => Math.hypot(lx - sv.stop.x, lz - sv.stop.z) < 22);
+    const rawChatter = Math.min(1, people.intensity + (nearStation && people.commuters > 0 ? 0.16 : 0));
+    const stationChatter = this.riding ? rawChatter * 0.25 : rawChatter;
+
+    updateAmbientAudio({
+      active: true,
+      dt,
+      tramHum,
+      wheelRumble,
+      motorPitch,
+      dieselPurr,
+      stationChatter,
+    });
+  }
+
   private followVehicle() {
     if (!this.riding) return;
     const sim = this.vehicles[this.riding.vehicleIdx].sim;
     const pose = sim.carPose(0);
-    const gy = sim.line.mode === 'bus' || sim.line.mode === 'angkot' ? getGroundY(this.world, pose.x, pose.z) : 0;
+    const gy =
+      sim.line.mode === 'bus' || sim.line.mode === 'angkot'
+        ? getGroundY(this.world, pose.x, pose.z)
+        : sim.line.mode === 'train'
+          ? 0.14
+          : 0.1;
     this.player.x = pose.x;
     this.player.z = pose.z;
     this.player.yaw = pose.yaw;
     this.player.footY = gy + RIDE_FLOOR_Y;
     this.player.yOff = 0;
     this.player.air = false;
+  }
+
+  private resolveVehicleCollisions(px: number, pz: number, r: number): [number, number] {
+    let x = px;
+    let z = pz;
+    for (const { sim } of this.vehicles) {
+      const line = sim.line;
+      const totalLen = line.cars * line.carLen + (line.cars - 1) * line.carGap;
+      const hw = line.carW / 2;
+      const hd = totalLen / 2;
+      const p = sim.nosePose();
+      const sin = Math.sin(p.yaw);
+      const cos = Math.cos(p.yaw);
+      const cx = p.x - sin * hd;
+      const cz = p.z - cos * hd;
+      const ex = Math.abs(cos) * hw + Math.abs(sin) * hd;
+      const ez = Math.abs(sin) * hw + Math.abs(cos) * hd;
+      if (Math.abs(x - cx) >= ex + r || Math.abs(z - cz) >= ez + r) continue;
+      [x, z] = resolveCircleObb(x, z, r, cx, cz, hw, hd, cos, sin);
+    }
+    return [x, z];
   }
 
   private updatePlayer(dt: number) {
@@ -888,6 +1105,9 @@ export class GameEngine {
 
     const r = this.onBike ? MOVE.bikeRadius : MOVE.radius;
     let [nx, nz] = this.collision.resolve(this.player.x, this.player.z, r);
+    [nx, nz] = this.resolveVehicleCollisions(nx, nz, r);
+    [nx, nz] = this.ambient.resolveCollisions(nx, nz, r);
+    [nx, nz] = this.collision.resolve(nx, nz, r);
     nx = Math.max(-WORLD.playHalf, Math.min(WORLD.playHalf, nx));
     nz = Math.max(-WORLD.playHalf, Math.min(WORLD.playHalf, nz));
     if (isInWater(nx, nz) && getGroundY(this.world, nx, nz) < 0.2) {
@@ -928,6 +1148,14 @@ export class GameEngine {
 
     const px = this.player.x;
     const pz = this.player.z;
+    const st = useGame.getState();
+
+    // auto-clear paid-zone Tap-In if player walks away (>36 m) from all rail stations without riding
+    if (st.tappedIn) {
+      const nearAnyRail = this.stopViews.some((sv) => isRailMode(sv.stop.mode) && Math.hypot(px - sv.stop.x, pz - sv.stop.z) < 36);
+      if (!nearAnyRail) st.tapOut(true);
+    }
+
     let bestD = Number.POSITIVE_INFINITY;
     let target: Target | null = null;
     let targetRing: Mesh | null = null;
@@ -968,6 +1196,31 @@ export class GameEngine {
       }
     }
 
+    // Prioritize station Mesin Tiket and Gerbang Tiket when standing directly in front of them
+    let bestKioskD = Number.POSITIVE_INFINITY;
+    for (const tv of this.ticketViews) {
+      const d = Math.hypot(px - tv.ring.position.x, pz - tv.ring.position.z);
+      if (d < INTERACT_R.ticket && d < bestKioskD) {
+        bestKioskD = d;
+        target = { kind: 'ticket', stop: tv.stop };
+        targetRing = tv.ring;
+      }
+    }
+    if (target?.kind !== 'ticket') {
+      const legStopId = this.activeJourney?.plan.legs[this.activeJourney.legIndex]?.fromStop.id;
+      let bestGateD = Number.POSITIVE_INFINITY;
+      for (const gv of this.gateViews) {
+        const d = Math.hypot(px - gv.ring.position.x, pz - gv.ring.position.z);
+        const allowTapOut = st.tappedIn && (legStopId !== gv.stop.id || d < 1.5);
+        const needsTapIn = !st.tappedIn;
+        if (d < INTERACT_R.gate && d < bestGateD && (needsTapIn || allowTapOut)) {
+          bestGateD = d;
+          target = { kind: 'gate', stop: gv.stop };
+          targetRing = gv.ring;
+        }
+      }
+    }
+
     // pulse rings near the player; the boarding platform of the active journey stays marked from further away
     const pulse = 1 + 0.07 * Math.sin(this.time * 4.2);
     const setRing = (ring: Mesh, s: number) => ring.scale.set(s, s, s);
@@ -978,6 +1231,16 @@ export class GameEngine {
       const near = d < 9 || guide;
       sv.ring.visible = near;
       if (near) setRing(sv.ring, sv.ring === targetRing ? pulse * 1.08 : guide && d >= 9 ? pulse * 1.3 : pulse);
+    }
+    for (const gv of this.gateViews) {
+      const near = Math.hypot(px - gv.ring.position.x, pz - gv.ring.position.z) < 8;
+      gv.ring.visible = near;
+      if (near) setRing(gv.ring, gv.ring === targetRing ? pulse * 1.08 : pulse);
+    }
+    for (const tv of this.ticketViews) {
+      const near = Math.hypot(px - tv.ring.position.x, pz - tv.ring.position.z) < 8;
+      tv.ring.visible = near;
+      if (near) setRing(tv.ring, tv.ring === targetRing ? pulse * 1.08 : pulse);
     }
     for (const dv of this.dockViews) {
       const near = Math.hypot(px - dv.x, pz - dv.z) < 8;
@@ -999,6 +1262,16 @@ export class GameEngine {
         text: 'Batalkan menunggu',
         sub: `${MODE_WORD[this.waitingStop.mode]} ${this.waitingStop.lineCode} · ${eta < 1 ? 'tiba di halte' : formatEta(eta)}`,
       };
+    } else if (target?.kind === 'ticket') {
+      prompt = {
+        tone: 'ticket',
+        text: 'Mesin Tiket & Kartu Sambung',
+        sub: `${target.stop.name} · Cek jadwal, isi saldo (+Rp25rb), & beli tiket`,
+      };
+    } else if (target?.kind === 'gate') {
+      prompt = st.tappedIn
+        ? { tone: 'gate', text: 'Tap-Out di Gerbang Tiket', sub: `Keluar stasiun · masuk dari ${st.tappedIn}` }
+        : { tone: 'gate', text: 'Tap-In Kartu di Gerbang Tiket', sub: `${target.stop.name} · Buka palang sebelum naik ${MODE_WORD[target.stop.mode]}` };
     } else if (target?.kind === 'stop') {
       const stop = target.stop;
       const journey = this.activeJourney;
@@ -1013,6 +1286,12 @@ export class GameEngine {
               noKey: true,
             }
           : { tone: 'plan', text: 'Pilih tujuan perjalanan', sub: `${stop.name} · ${MODE_WORD[stop.mode]} ${stop.lineCode}` };
+      } else if (isRailMode(stop.mode) && !st.tappedIn) {
+        prompt = {
+          tone: 'warn',
+          text: 'Tap-In di Gerbang Tiket dulu',
+          sub: `${stop.name} · Sentuhkan Kartu Sambung di turnstile TAP KARTU`,
+        };
       } else {
         const vi = this.findVehicleAtStop(stop);
         const eta = this.etaToStop(stop.lineId, stop);
@@ -1035,6 +1314,8 @@ export class GameEngine {
 
   private updateRidingInteraction() {
     for (const sv of this.stopViews) sv.ring.visible = false;
+    for (const gv of this.gateViews) gv.ring.visible = false;
+    for (const tv of this.ticketViews) tv.ring.visible = false;
     for (const dv of this.dockViews) dv.ring.visible = false;
     for (const wv of this.warungViews) wv.ring.visible = false;
     this.targetNow = null;

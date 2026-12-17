@@ -15,12 +15,15 @@ export const TASKS: TaskDef[] = [
   { id: 'mrt', title: 'Selesaikan perjalanan MRT (M1)', hint: 'Lintas cepat utara–selatan', points: 75, reward: 0 },
   { id: 'bus', title: 'Jajal bus TransKota', hint: 'Tiba di tujuan dengan B1 atau B2', points: 75, reward: 0 },
   { id: 'lrt', title: 'Jajal LRT (L1)', hint: 'Lin timur–barat di Boulevard Persatuan', points: 75, reward: 0 },
+  { id: 'train', title: 'Naik Kereta Komuter (K1)', hint: 'Lintasi jembatan sungai & pedesaan naik kereta api', points: 100, reward: 10000 },
+  { id: 'ticket', title: 'Gunakan Mesin Tiket & KMT', hint: 'Cek jadwal, isi saldo, atau beli tiket di Mesin Tiket stasiun', points: 50, reward: 5000 },
+  { id: 'gate', title: 'Tap-In di Gerbang Tiket', hint: 'Sentuhkan Kartu Sambung di turnstile sebelum naik kereta/MRT/LRT', points: 50, reward: 5000 },
   { id: 'alun', title: 'Mampir ke Alun-Alun Utara', hint: 'Plaza dengan air mancur di Kota Utara', points: 50, reward: 0 },
   { id: 'kampus', title: 'Kunjungi Kampus Utara', hint: 'Di sisi barat Stasiun Persatuan', points: 75, reward: 0 },
   { id: 'sepeda', title: 'Pinjam sepeda bersama', hint: 'Dock sepeda hijau tersebar di dua kota', points: 50, reward: 0 },
   { id: 'kopi', title: 'Ngopi di warung', hint: 'Warung di Pasar Lama, Taman Kota, atau Alun-Alun', points: 25, reward: 0 },
   { id: 'gudang', title: 'Intip Kawasan Gudang', hint: 'Sudut timur laut Kota Utara', points: 50, reward: 0 },
-  { id: 'moda3', title: 'Coba 3 moda transportasi berbeda', hint: 'Selesaikan perjalanan Trem, MRT, LRT, bus, atau angkot', points: 150, reward: 0 },
+  { id: 'moda3', title: 'Coba 3 moda transportasi berbeda', hint: 'Selesaikan perjalanan Trem, MRT, LRT, Kereta, bus, atau angkot', points: 150, reward: 0 },
   { id: 'angkot', title: 'Naik Angkutan Desa (D1/D2/D3)', hint: 'Hubungkan kota dengan desa dan kawasan terpencil', points: 75, reward: 10000 },
   { id: 'desa', title: 'Sambangi kehidupan desa', hint: 'Kunjungi Desa Sukamaju, Cibodas, Cikaret, atau Rawa Indah', points: 75, reward: 10000 },
   { id: 'terpencil', title: 'Tembus kawasan terpencil', hint: 'Jelajahi Bukit Kabut, Situ Rawa Biru, Perkebunan Teh, atau Hutan Lindung', points: 100, reward: 15000 },
@@ -39,7 +42,7 @@ export interface Toast {
   kind: ToastKind;
 }
 
-export type PromptTone = 'board' | 'wait' | 'dock' | 'coffee' | 'alight' | 'cancel' | 'plan';
+export type PromptTone = 'board' | 'wait' | 'dock' | 'coffee' | 'alight' | 'cancel' | 'plan' | 'gate' | 'ticket' | 'warn';
 
 export interface PromptState {
   text: string;
@@ -76,6 +79,7 @@ export interface JourneyPickerState {
   stopId: string;
   stopName: string;
   lineCode: string;
+  fromKiosk?: boolean;
   options: JourneyOption[];
 }
 
@@ -96,6 +100,7 @@ interface GameState {
   activeJourney: ActiveJourneyHud | null;
   journeyPicker: JourneyPickerState | null;
   onBike: boolean;
+  tappedIn: string | null;
   toasts: Toast[];
   tasks: Record<string, boolean>;
   points: number;
@@ -107,15 +112,20 @@ interface GameState {
   showMap: boolean;
   showHelp: boolean;
   locked: boolean;
+  ambientMuted: boolean;
   start: () => void;
   toggleMap: () => void;
   toggleHelp: () => void;
+  toggleAmbientMute: () => void;
   closeOverlays: () => void;
   setLocked: (v: boolean) => void;
   togglePerspective: () => void;
   completeTask: (id: string) => void;
   addPoints: (amount: number) => void;
   spend: (amount: number) => boolean;
+  topUp: (amount?: number) => void;
+  tapIn: (stationName: string) => void;
+  tapOut: (silent?: boolean) => void;
   completeJourney: (plan: JourneyPlan) => void;
   discover: (area: string) => void;
   savePlayer: (player: PlayerSnapshot) => void;
@@ -141,6 +151,7 @@ interface SavedProgress {
   distanceKm: number;
   discovered: string[];
   player: PlayerSnapshot | null;
+  ambientMuted?: boolean;
 }
 
 function loadProgress(): SavedProgress {
@@ -152,6 +163,7 @@ function loadProgress(): SavedProgress {
     distanceKm: 0,
     discovered: [],
     player: null,
+    ambientMuted: false,
   };
   try {
     const raw = localStorage.getItem(PROGRESS_KEY) ?? localStorage.getItem(OLD_PROGRESS_KEY);
@@ -177,6 +189,7 @@ function loadProgress(): SavedProgress {
         data.player && Number.isFinite(data.player.x) && Number.isFinite(data.player.z) && Number.isFinite(data.player.yaw)
           ? data.player
           : null,
+      ambientMuted: Boolean(data.ambientMuted),
     };
   } catch {
     return empty;
@@ -200,6 +213,7 @@ export const useGame = create<GameState>((set, get) => {
           distanceKm: state.distanceKm,
           discovered: state.discovered,
           player: state.savedPlayer,
+          ambientMuted: state.ambientMuted,
         } satisfies SavedProgress),
       );
     } catch {
@@ -218,6 +232,7 @@ export const useGame = create<GameState>((set, get) => {
     activeJourney: null,
     journeyPicker: null,
     onBike: false,
+    tappedIn: null,
     toasts: [],
     tasks: initial.tasks,
     points: initial.points,
@@ -229,10 +244,17 @@ export const useGame = create<GameState>((set, get) => {
     showMap: false,
     showHelp: false,
     locked: false,
+    ambientMuted: Boolean(initial.ambientMuted),
 
     start: () => set({ phase: 'playing' }),
     toggleMap: () => set((state) => ({ showMap: !state.showMap, showHelp: false, journeyPicker: null })),
     toggleHelp: () => set((state) => ({ showHelp: !state.showHelp, showMap: false, journeyPicker: null })),
+    toggleAmbientMute: () => {
+      const next = !get().ambientMuted;
+      set({ ambientMuted: next });
+      persist();
+      get().pushToast(next ? 'Suara ambient & kendaraan dimatikan.' : 'Suara ambient & kendaraan dinyalakan.', 'info');
+    },
     closeOverlays: () => set({ showMap: false, showHelp: false, journeyPicker: null }),
     setLocked: (locked) => set({ locked }),
     togglePerspective: () => set((state) => ({ perspective: state.perspective === 'third' ? 'first' : 'third' })),
@@ -264,12 +286,33 @@ export const useGame = create<GameState>((set, get) => {
     spend: (amount) => {
       const state = get();
       if (state.wallet < amount) {
-        state.pushToast(`Saldo kurang. Butuh Rp${amount.toLocaleString('id-ID')}.`, 'warn');
+        state.pushToast(`Saldo kurang. Butuh Rp${amount.toLocaleString('id-ID')}. Isi saldo di Mesin Tiket.`, 'warn');
         return false;
       }
       set({ wallet: state.wallet - amount });
       persist();
       return true;
+    },
+
+    topUp: (amount = 25000) => {
+      if (amount <= 0) return;
+      set((state) => ({ wallet: state.wallet + amount }));
+      persist();
+      get().completeTask('ticket');
+      get().pushToast(`Saldo Kartu Sambung +Rp${amount.toLocaleString('id-ID')} berhasil diisi!`, 'success');
+    },
+
+    tapIn: (stationName) => {
+      set({ tappedIn: stationName });
+      get().completeTask('gate');
+      get().pushToast(`Tap-In berhasil di ${stationName}. Gerbang terbuka!`, 'success');
+    },
+
+    tapOut: (silent = false) => {
+      const prev = get().tappedIn;
+      if (!prev) return;
+      set({ tappedIn: null });
+      if (!silent) get().pushToast(`Tap-Out selesai (masuk dari ${prev}). Terima kasih!`, 'info');
     },
 
     completeJourney: (plan) => {
@@ -315,6 +358,7 @@ export const useGame = create<GameState>((set, get) => {
         distanceKm: 0,
         discovered: [],
         savedPlayer: null,
+        tappedIn: null,
       });
       get().pushToast('Progres direset — mulai lagi dari nol.', 'info');
     },

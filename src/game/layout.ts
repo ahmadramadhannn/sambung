@@ -60,6 +60,14 @@ export interface BridgeDef {
   name: string;
 }
 
+export interface RailCrossingDef {
+  x: number;
+  z: number;
+  /** 'ns' if road runs North-South crossing East-West rail, 'ew' if road runs East-West crossing North-South rail */
+  roadAxis: 'ns' | 'ew';
+  roadHalf: number;
+}
+
 export interface LakeDef {
   id: string;
   name: string;
@@ -216,6 +224,13 @@ export interface ColliderDef {
   z: number;
   hw: number;
   hd: number;
+  rot?: number;
+}
+
+export interface CircleCollider {
+  x: number;
+  z: number;
+  r: number;
 }
 
 export interface AvoidPoint {
@@ -239,6 +254,7 @@ export interface WorldData {
   hills: HillMoundDef[];
   buildings: BuildingDef[];
   colliders: ColliderDef[];
+  circles: CircleCollider[];
   trees: TreeDef[];
   lamps: LampDef[];
   labels: LabelDef[];
@@ -304,6 +320,28 @@ export const BRIDGE_DEFS: BridgeDef[] = [
   { x: 490, z: 0, span: 48, halfW: 6, name: 'Jembatan Cisambung' },
   { x: 520, z: 360, span: 46, halfW: 6, name: 'Jembatan Rawa Indah' },
   { x: 540, z: 600, span: 46, halfW: 6, name: 'Jembatan Situ' },
+];
+
+export const RAIL_BRIDGE_DEFS: BridgeDef[] = [
+  { x: 523, z: -415, span: 56, halfW: 3.4, name: 'Jembatan Kereta Utara' },
+  { x: 525, z: 415, span: 56, halfW: 3.4, name: 'Jembatan Kereta Selatan' },
+];
+
+export const RAIL_CROSSINGS: RailCrossingDef[] = [
+  { x: -360, z: -415, roadAxis: 'ns', roadHalf: 5 },
+  { x: 0, z: -415, roadAxis: 'ns', roadHalf: 5 },
+  { x: 240, z: -415, roadAxis: 'ns', roadHalf: 5 },
+  { x: 360, z: -415, roadAxis: 'ns', roadHalf: 5 },
+  { x: -360, z: 415, roadAxis: 'ns', roadHalf: 5 },
+  { x: 0, z: 415, roadAxis: 'ns', roadHalf: 5 },
+  { x: 360, z: 415, roadAxis: 'ns', roadHalf: 5 },
+  { x: -415, z: -360, roadAxis: 'ew', roadHalf: 5 },
+  { x: -415, z: 0, roadAxis: 'ew', roadHalf: 5 },
+  { x: -415, z: 360, roadAxis: 'ew', roadHalf: 5 },
+  { x: 615, z: -360, roadAxis: 'ew', roadHalf: 5 },
+  { x: 615, z: 0, roadAxis: 'ew', roadHalf: 5 },
+  { x: 615, z: 110, roadAxis: 'ew', roadHalf: 3 },
+  { x: 615, z: 360, roadAxis: 'ew', roadHalf: 5 },
 ];
 
 export const RURAL_ROADS: RuralRoadDef[] = [
@@ -462,6 +500,9 @@ export function isInWater(x: number, z: number): boolean {
   for (const br of BRIDGE_DEFS) {
     if (Math.abs(x - br.x) <= br.span / 2 && Math.abs(z - br.z) <= br.halfW + 1) return false;
   }
+  for (const br of RAIL_BRIDGE_DEFS) {
+    if (Math.abs(x - br.x) <= br.span / 2 && Math.abs(z - br.z) <= br.halfW + 1) return false;
+  }
   if (riverClearance(x, z) < 0) return true;
   const dx = (x - LAKE_DEF.x) / LAKE_DEF.rx;
   const dz = (z - LAKE_DEF.z) / LAKE_DEF.rz;
@@ -469,6 +510,13 @@ export function isInWater(x: number, z: number): boolean {
     if (LAKE_DEF.island && Math.hypot(x - LAKE_DEF.island.x, z - LAKE_DEF.island.z) < LAKE_DEF.island.r) return false;
     return true;
   }
+  return false;
+}
+
+function nearRailCorridor(x: number, z: number, pad = 4): boolean {
+  const r = 3.2 + pad;
+  if (x >= -415 - r && x <= 615 + r && (Math.abs(z + 415) < r || Math.abs(z - 415) < r)) return true;
+  if (z >= -415 - r && z <= 415 + r && (Math.abs(x + 415) < r || Math.abs(x - 615) < r)) return true;
   return false;
 }
 
@@ -557,6 +605,7 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
     if (Math.abs(x) < 372 && Math.abs(z) < 372) return true;
     if (isBlocked(x, z, hw, hd)) return true;
     if (nearRuralRoad(x, z, Math.max(hw, hd) + 2)) return true;
+    if (nearRailCorridor(x, z, Math.max(hw, hd) + 3)) return true;
     if (!allowWater && (riverClearance(x, z) < Math.max(hw, hd) + 5 || isInWater(x, z))) return true;
     for (const vs of villageStructures) {
       if (Math.abs(x - vs.x) < hw + vs.w / 2 + 2.5 && Math.abs(z - vs.z) < hd + vs.d / 2 + 2.5) return true;
@@ -568,6 +617,7 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
     if (Math.abs(x) > WORLD.playHalf - 4 || Math.abs(z) > WORLD.playHalf - 4) return;
     if (isInWater(x, z) || riverClearance(x, z) < 3.5) return;
     if (nearRuralRoad(x, z, 2.2)) return;
+    if (nearRailCorridor(x, z, 3.2)) return;
     for (const a of avoid) {
       if (Math.abs(x - a.x) < a.r + 1.5 && Math.abs(z - a.z) < a.r + 1.5) return;
     }
@@ -1045,11 +1095,64 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
   }
 
   const colliders: ColliderDef[] = buildings.map((b) => ({ x: b.x, z: b.z, hw: b.hw, hd: b.hd }));
+  const circles: CircleCollider[] = [];
   colliders.push({ x: TOWER_CENTER.x, z: TOWER_CENTER.z, hw: 14, hd: 14 });
-  for (const f of fountains) colliders.push({ x: f.x, z: f.z, hw: f.r * 0.8, hd: f.r * 0.8 });
+  for (const f of fountains) circles.push({ x: f.x, z: f.z, r: f.r });
   for (const vs of villageStructures) {
-    if (vs.kind === 'saung') continue;
-    colliders.push({ x: vs.x, z: vs.z, hw: vs.w / 2, hd: vs.d / 2 });
+    if (vs.kind === 'saung') {
+      const cs = Math.cos(vs.rot);
+      const sn = Math.sin(vs.rot);
+      for (const sx of [-vs.w * 0.42, vs.w * 0.42]) {
+        for (const sz of [-vs.d * 0.42, vs.d * 0.42]) {
+          circles.push({ x: vs.x + sx * cs + sz * sn, z: vs.z - sx * sn + sz * cs, r: 0.14 });
+        }
+      }
+      continue;
+    }
+    colliders.push({ x: vs.x, z: vs.z, hw: vs.w / 2, hd: vs.d / 2, rot: vs.rot });
+    if (vs.kind === 'school') {
+      const lz = vs.d / 2 + 3.8;
+      circles.push({ x: vs.x + lz * Math.sin(vs.rot), z: vs.z + lz * Math.cos(vs.rot), r: 0.1 });
+    }
+  }
+  for (const t of trees) circles.push({ x: t.x, z: t.z, r: 0.27 * t.s });
+  for (const l of lamps) circles.push({ x: l.x, z: l.z, r: 0.12 });
+  for (const row of teaRows) {
+    colliders.push({ x: row.x, z: row.z, hw: row.len / 2, hd: 1.05, rot: row.rot });
+  }
+  for (const f of fences) {
+    const cx = (f.x0 + f.x1) / 2;
+    const cz = (f.z0 + f.z1) / 2;
+    const len = Math.hypot(f.x1 - f.x0, f.z1 - f.z0);
+    const rot = Math.atan2(f.x1 - f.x0, f.z1 - f.z0);
+    colliders.push({ x: cx, z: cz, hw: 0.16, hd: len / 2 + 0.12, rot });
+  }
+  for (const w of WARUNG_DEFS) colliders.push({ x: w.x, z: w.z, hw: 1.18, hd: 0.54, rot: w.rot });
+  for (const d of DOCK_DEFS) {
+    const cs = Math.cos(d.rot);
+    const sn = Math.sin(d.rot);
+    colliders.push({ x: d.x, z: d.z, hw: 1.85, hd: 0.55, rot: d.rot });
+    circles.push({ x: d.x - 1.95 * cs - 1.0 * sn, z: d.z + 1.95 * sn - 1.0 * cs, r: 0.12 });
+  }
+  for (const rc of RAIL_CROSSINGS) {
+    const rot = rc.roadAxis === 'ns' ? 0 : Math.PI / 2;
+    const cs = Math.cos(rot);
+    const sn = Math.sin(rot);
+    for (const sz of [-3.4, 3.4]) {
+      const px = sz < 0 ? -(rc.roadHalf + 1.0) : rc.roadHalf + 1.0;
+      colliders.push({
+        x: rc.x + px * cs + sz * sn,
+        z: rc.z - px * sn + sz * cs,
+        hw: 0.18,
+        hd: 0.18,
+        rot,
+      });
+    }
+  }
+  for (const br of BRIDGE_DEFS) {
+    for (const sz of [-br.halfW + 0.2, br.halfW - 0.2]) {
+      colliders.push({ x: br.x, z: br.z + sz, hw: br.span / 2 + 0.5, hd: 0.16 });
+    }
   }
 
   return {
@@ -1067,6 +1170,7 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
     hills: HILL_MOUNDS,
     buildings,
     colliders,
+    circles,
     trees,
     lamps,
     labels,
@@ -1085,6 +1189,9 @@ export function getGroundY(world: WorldData, x: number, z: number): number {
   }
   for (const br of world.bridges) {
     if (Math.abs(x - br.x) <= br.span / 2 && Math.abs(z - br.z) <= br.halfW + 0.5) return 0.72;
+  }
+  for (const br of RAIL_BRIDGE_DEFS) {
+    if (Math.abs(x - br.x) <= br.span / 2 && Math.abs(z - br.z) <= br.halfW + 0.5) return 0.14;
   }
   for (const p of world.piers) {
     const dx = x - p.x;
@@ -1124,6 +1231,14 @@ export function getLocation(world: WorldData, x: number, z: number): LocationInf
       return { city: 'Lembah Cisambung', area: br.name };
     }
   }
+  for (const br of RAIL_BRIDGE_DEFS) {
+    if (Math.abs(x - br.x) <= br.span / 2 + 4 && Math.abs(z - br.z) <= br.halfW + 4) {
+      return { city: 'Lembah Cisambung', area: br.name };
+    }
+  }
+  if (nearRailCorridor(x, z, 2)) {
+    return { city: 'Jalur Rel Provinsi', area: 'Koridor Kereta Komuter (K1)' };
+  }
   if (riverClearance(x, z) < 6) return { city: 'Lembah Cisambung', area: 'Sungai Cisambung' };
   for (const zone of world.zones) {
     if (x >= zone.x0 && x <= zone.x1 && z >= zone.z0 && z <= zone.z1) {
@@ -1133,24 +1248,118 @@ export function getLocation(world: WorldData, x: number, z: number): LocationInf
   return { city: 'Pedesaan Banten', area: 'Jalan Pedesaan' };
 }
 
+export function resolveCircleObb(
+  px: number,
+  pz: number,
+  r: number,
+  cx: number,
+  cz: number,
+  hw: number,
+  hd: number,
+  cos = 1,
+  sin = 0,
+): [number, number] {
+  const dx = px - cx;
+  const dz = pz - cz;
+  const lx = dx * cos - dz * sin;
+  const lz = dx * sin + dz * cos;
+  const nx = Math.max(-hw, Math.min(lx, hw));
+  const nz = Math.max(-hd, Math.min(lz, hd));
+  const ox = lx - nx;
+  const oz = lz - nz;
+  const d2 = ox * ox + oz * oz;
+  if (d2 >= r * r) return [px, pz];
+  if (d2 > 1e-8) {
+    const d = Math.sqrt(d2);
+    const push = r - d;
+    const pxL = (ox / d) * push;
+    const pzL = (oz / d) * push;
+    return [px + pxL * cos + pzL * sin, pz - pxL * sin + pzL * cos];
+  }
+  const penX = hw - Math.abs(lx);
+  const penZ = hd - Math.abs(lz);
+  let tx = lx;
+  let tz = lz;
+  if (penX < penZ) tx = Math.sign(lx || 1) * (hw + r);
+  else tz = Math.sign(lz || 1) * (hd + r);
+  return [cx + tx * cos + tz * sin, cz - tx * sin + tz * cos];
+}
+
+export function resolveCirclePoint(
+  px: number,
+  pz: number,
+  pr: number,
+  cx: number,
+  cz: number,
+  cr: number,
+): [number, number] {
+  const dx = px - cx;
+  const dz = pz - cz;
+  const minD = pr + cr;
+  const d2 = dx * dx + dz * dz;
+  if (d2 >= minD * minD) return [px, pz];
+  if (d2 > 1e-8) {
+    const d = Math.sqrt(d2);
+    const push = minD - d;
+    return [px + (dx / d) * push, pz + (dz / d) * push];
+  }
+  return [px + minD, pz];
+}
+
 export interface CollisionWorld {
   resolve(x: number, z: number, r: number): [number, number];
 }
 
-export function createCollision(colliders: ColliderDef[]): CollisionWorld {
+interface PreparedBox {
+  x: number;
+  z: number;
+  hw: number;
+  hd: number;
+  cos: number;
+  sin: number;
+  ex: number;
+  ez: number;
+}
+
+export function createCollision(colliders: ColliderDef[], circles: CircleCollider[] = []): CollisionWorld {
   const CELL = 24;
-  const map = new Map<string, number[]>();
-  colliders.forEach((c, i) => {
-    const x0 = Math.floor((c.x - c.hw) / CELL);
-    const x1 = Math.floor((c.x + c.hw) / CELL);
-    const z0 = Math.floor((c.z - c.hd) / CELL);
-    const z1 = Math.floor((c.z + c.hd) / CELL);
+  const boxes: PreparedBox[] = colliders.map((c) => {
+    const rot = c.rot ?? 0;
+    const cos = rot ? Math.cos(rot) : 1;
+    const sin = rot ? Math.sin(rot) : 0;
+    const ex = Math.abs(cos) * c.hw + Math.abs(sin) * c.hd;
+    const ez = Math.abs(sin) * c.hw + Math.abs(cos) * c.hd;
+    return { x: c.x, z: c.z, hw: c.hw, hd: c.hd, cos, sin, ex, ez };
+  });
+
+  const boxMap = new Map<string, number[]>();
+  boxes.forEach((b, i) => {
+    const x0 = Math.floor((b.x - b.ex) / CELL);
+    const x1 = Math.floor((b.x + b.ex) / CELL);
+    const z0 = Math.floor((b.z - b.ez) / CELL);
+    const z1 = Math.floor((b.z + b.ez) / CELL);
     for (let ix = x0; ix <= x1; ix++) {
       for (let iz = z0; iz <= z1; iz++) {
         const k = `${ix},${iz}`;
-        const arr = map.get(k);
+        const arr = boxMap.get(k);
         if (arr) arr.push(i);
-        else map.set(k, [i]);
+        else boxMap.set(k, [i]);
+      }
+    }
+  });
+
+  const circleMap = new Map<string, number[]>();
+  circles.forEach((c, i) => {
+    const x0 = Math.floor((c.x - c.r) / CELL);
+    const x1 = Math.floor((c.x + c.r) / CELL);
+    const z0 = Math.floor((c.z - c.r) / CELL);
+    const z1 = Math.floor((c.z + c.r) / CELL);
+    for (let ix = x0; ix <= x1; ix++) {
+      for (let iz = z0; iz <= z1; iz++) {
+        const k = `${ix},${iz}`;
+        const arr = circleMap.get(k);
+        if (arr) arr.push(i);
+        else circleMap.set(k, [i]);
       }
     }
   });
@@ -1159,37 +1368,30 @@ export function createCollision(colliders: ColliderDef[]): CollisionWorld {
     resolve(px, pz, r) {
       let x = px;
       let z = pz;
-      const seen = new Set<number>();
-      for (let pass = 0; pass < 2; pass++) {
-        const cx = Math.floor(x / CELL);
-        const cz = Math.floor(z / CELL);
-        for (let ix = cx - 1; ix <= cx + 1; ix++) {
-          for (let iz = cz - 1; iz <= cz + 1; iz++) {
-            const arr = map.get(`${ix},${iz}`);
-            if (!arr) continue;
-            for (const idx of arr) {
-              if (pass === 0) seen.add(idx);
-              else if (!seen.has(idx)) continue;
-              const c = colliders[idx];
-              const nx = Math.max(c.x - c.hw, Math.min(x, c.x + c.hw));
-              const nz = Math.max(c.z - c.hd, Math.min(z, c.z + c.hd));
-              const dx = x - nx;
-              const dz = z - nz;
-              const d2 = dx * dx + dz * dz;
-              if (d2 >= r * r) continue;
-              if (d2 > 1e-8) {
-                const d = Math.sqrt(d2);
-                const push = r - d;
-                x += (dx / d) * push;
-                z += (dz / d) * push;
-              } else {
-                const ox = c.hw - Math.abs(x - c.x);
-                const oz = c.hd - Math.abs(z - c.z);
-                if (ox < oz) x = c.x + Math.sign(x - c.x || 1) * (c.hw + r);
-                else z = c.z + Math.sign(z - c.z || 1) * (c.hd + r);
-              }
-            }
-          }
+      const seenBoxes = new Set<number>();
+      const seenCircles = new Set<number>();
+      const cx = Math.floor(x / CELL);
+      const cz = Math.floor(z / CELL);
+      for (let ix = cx - 1; ix <= cx + 1; ix++) {
+        for (let iz = cz - 1; iz <= cz + 1; iz++) {
+          const bArr = boxMap.get(`${ix},${iz}`);
+          if (bArr) for (const idx of bArr) seenBoxes.add(idx);
+          const cArr = circleMap.get(`${ix},${iz}`);
+          if (cArr) for (const idx of cArr) seenCircles.add(idx);
+        }
+      }
+      if (seenBoxes.size === 0 && seenCircles.size === 0) return [x, z];
+
+      for (let pass = 0; pass < 3; pass++) {
+        for (const idx of seenBoxes) {
+          const b = boxes[idx];
+          if (Math.abs(x - b.x) >= b.ex + r || Math.abs(z - b.z) >= b.ez + r) continue;
+          [x, z] = resolveCircleObb(x, z, r, b.x, b.z, b.hw, b.hd, b.cos, b.sin);
+        }
+        for (const idx of seenCircles) {
+          const c = circles[idx];
+          if (Math.abs(x - c.x) >= c.r + r || Math.abs(z - c.z) >= c.r + r) continue;
+          [x, z] = resolveCirclePoint(x, z, r, c.x, c.z, c.r);
         }
       }
       return [x, z];

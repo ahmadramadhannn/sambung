@@ -5,10 +5,11 @@ import { Minimap } from './game/minimap';
 import { LINES } from './game/transit';
 import { formatDuration, formatEta, formatRupiah } from './game/journey';
 import { WORLD } from './game/layout';
+import { playTicketChime } from './game/audio';
 
 const TOTAL_POINTS = TASKS.reduce((a, t) => a + t.points, 0);
 
-const MODE_TEXT: Record<string, string> = { mrt: 'MRT', lrt: 'LRT', tram: 'Trem', bus: 'Bus', angkot: 'Angkot' };
+const MODE_TEXT: Record<string, string> = { mrt: 'MRT', lrt: 'LRT', train: 'Kereta', tram: 'Trem', bus: 'Bus', angkot: 'Angkot' };
 
 function rankFor(points: number): string {
   if (points >= 900) return 'Juara Mobilitas';
@@ -55,8 +56,8 @@ function StartScreen({ engine }: { engine: GameEngine }) {
         <p className="start-tagline">Kota, Desa &amp; Pedalaman — Satu Jaringan</p>
         <p className="start-desc">
           Game simulasi angkutan umum: jelajahi Kota Utara, Kota Selatan, desa-desa di pinggiran, hingga kawasan
-          terpencil seperti Bukit Kabut, Situ Rawa Biru, persawahan, dan perkebunan dengan MRT, LRT, trem, bus
-          TransKota, serta angkutan desa.
+          terpencil seperti Bukit Kabut, Situ Rawa Biru, persawahan, dan perkebunan dengan MRT, LRT, kereta komuter,
+          trem, bus TransKota, serta angkutan desa.
         </p>
         <div className="start-stats">
           <div>
@@ -116,8 +117,9 @@ function StartScreen({ engine }: { engine: GameEngine }) {
               <kbd>V</kbd>
               <kbd>M</kbd>
               <kbd>H</kbd>
+              <kbd>N</kbd>
             </span>
-            <span>Kamera orang ke-3/ke-1 · peta · bantuan</span>
+            <span>Kamera · peta · bantuan · suara ambient</span>
           </div>
         </div>
         <button className="start-btn" onClick={() => engine.startGame()}>
@@ -137,12 +139,14 @@ function Hud({ engine }: { engine: GameEngine }) {
   const locked = useGame((s) => s.locked);
   const showMap = useGame((s) => s.showMap);
   const showHelp = useGame((s) => s.showHelp);
+  const ambientMuted = useGame((s) => s.ambientMuted);
   const riding = useGame((s) => s.riding);
   const activeJourney = useGame((s) => s.activeJourney);
   const journeyPicker = useGame((s) => s.journeyPicker);
   const waiting = useGame((s) => s.waiting);
   const prompt = useGame((s) => s.prompt);
   const onBike = useGame((s) => s.onBike);
+  const tappedIn = useGame((s) => s.tappedIn);
   const toasts = useGame((s) => s.toasts);
   const tasks = useGame((s) => s.tasks);
   const points = useGame((s) => s.points);
@@ -152,6 +156,7 @@ function Hud({ engine }: { engine: GameEngine }) {
   const closeOverlays = useGame((s) => s.closeOverlays);
   const toggleMap = useGame((s) => s.toggleMap);
   const toggleHelp = useGame((s) => s.toggleHelp);
+  const toggleAmbientMute = useGame((s) => s.toggleAmbientMute);
   const dismissToast = useGame((s) => s.dismissToast);
   const [tasksOpen, setTasksOpen] = useState(false);
 
@@ -193,6 +198,7 @@ function Hud({ engine }: { engine: GameEngine }) {
               </div>
             </div>
             {onBike && <div className="mode-chip mode-bike">Sepeda bersama</div>}
+            {tappedIn && <div className="mode-chip mode-tapin">Kartu Tap-In · {tappedIn}</div>}
             {riding && (
               <div className="mode-chip mode-ride" style={{ borderColor: riding.color }}>
                 Dalam {riding.modeLabel} {riding.code}
@@ -229,6 +235,28 @@ function Hud({ engine }: { engine: GameEngine }) {
               <button className="mini-btn" onClick={() => toggleHelp()}>
                 Bantuan <kbd>H</kbd>
               </button>
+              <button
+                className={`mini-btn ${ambientMuted ? 'mini-btn-muted' : ''}`}
+                onClick={() => toggleAmbientMute()}
+                aria-pressed={ambientMuted}
+                title={ambientMuted ? 'Nyalakan suara ambient & kendaraan (N)' : 'Bisukan suara ambient & kendaraan (N)'}
+              >
+                <svg className="mini-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                  {ambientMuted ? (
+                    <>
+                      <line x1="22" y1="9" x2="16" y2="15" />
+                      <line x1="16" y1="9" x2="22" y2="15" />
+                    </>
+                  ) : (
+                    <>
+                      <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                      <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+                    </>
+                  )}
+                </svg>
+                {ambientMuted ? 'Senyap' : 'Suara'} <kbd>N</kbd>
+              </button>
             </div>
           </div>
 
@@ -245,7 +273,9 @@ function Hud({ engine }: { engine: GameEngine }) {
                     <div className="guide-main">
                       {waiting
                         ? `Menunggu ${activeJourney.lineCode} di ${activeJourney.boardStop}`
-                        : `${activeJourney.legIndex > 0 ? 'Pindah ke ' : 'Naik '}${activeJourney.lineCode} di ${activeJourney.boardStop}`}
+                        : !tappedIn && (activeJourney.lineCode === 'K1' || activeJourney.lineCode === 'M1' || activeJourney.lineCode === 'L1')
+                          ? `Tap-In dulu di Gerbang Tiket ${activeJourney.boardStop}`
+                          : `${activeJourney.legIndex > 0 ? 'Pindah ke ' : 'Naik '}${activeJourney.lineCode} di ${activeJourney.boardStop}`}
                     </div>
                     <div className="guide-sub">
                       Tujuan {activeJourney.destinationName}
@@ -258,7 +288,7 @@ function Hud({ engine }: { engine: GameEngine }) {
                   <span className="guide-badge guide-badge-e">E</span>
                   <div className="guide-text">
                     <div className="guide-main">Naik angkutan umum pertamamu</div>
-                    <div className="guide-sub">Dekati halte berwarna → tekan E → pilih tujuan perjalanan</div>
+                    <div className="guide-sub">Stasiun rel: pakai Mesin Tiket &amp; Tap-In di gerbang lalu tekan E</div>
                   </div>
                 </>
               )}
@@ -347,6 +377,7 @@ function Hud({ engine }: { engine: GameEngine }) {
               <kbd>V</kbd> {perspective === 'third' ? 'orang ke-1' : 'orang ke-3'}
               <kbd>M</kbd> peta
               <kbd>H</kbd> bantuan
+              <kbd>N</kbd> {ambientMuted ? 'suara mati' : 'suara'}
             </div>
           </div>
 
@@ -364,6 +395,8 @@ function Hud({ engine }: { engine: GameEngine }) {
 function JourneyOverlay({ engine, onClose }: { engine: GameEngine; onClose: () => void }) {
   const picker = useGame((s) => s.journeyPicker);
   const wallet = useGame((s) => s.wallet);
+  const tappedIn = useGame((s) => s.tappedIn);
+  const topUp = useGame((s) => s.topUp);
   const [, refresh] = useState(0);
   useEffect(() => {
     const timer = window.setInterval(() => refresh((value) => value + 1), 1000);
@@ -371,20 +404,45 @@ function JourneyOverlay({ engine, onClose }: { engine: GameEngine; onClose: () =
   }, []);
   if (!picker) return null;
   const options = engine.getJourneyOptions(picker.stopId);
+  const isRailStation = picker.lineCode === 'K1' || picker.lineCode === 'M1' || picker.lineCode === 'L1';
   return (
     <div className="overlay-backdrop" onClick={onClose}>
       <div className="overlay-card journey-card" onClick={(event) => event.stopPropagation()}>
         <div className="overlay-head">
           <div>
-            <div className="journey-eyebrow">Rencana perjalanan</div>
-            <h2>Mau ke mana?</h2>
-            <p>Berangkat dari {picker.stopName} · halte {picker.lineCode}</p>
+            <div className="journey-eyebrow">
+              {picker.fromKiosk ? 'Mesin Tiket & Kartu Sambung · Loket KMT' : 'Rencana perjalanan'}
+            </div>
+            <h2>{picker.fromKiosk ? 'Tiket, Jadwal & Isi Saldo' : 'Mau ke mana?'}</h2>
+            <p>Berangkat dari {picker.stopName} · stasiun {picker.lineCode}</p>
           </div>
           <div className="journey-head-actions">
             <div className="journey-wallet">Saldo <b>{formatRupiah(wallet)}</b></div>
             <button className="overlay-close" onClick={onClose}>Tutup <kbd>Esc</kbd></button>
           </div>
         </div>
+        {(picker.fromKiosk || wallet < 10000 || isRailStation) && (
+          <div className="kiosk-bar">
+            <div className="kiosk-card">
+              <span className="kiosk-card-badge">KMT</span>
+              <div>
+                <div className="kiosk-card-title">Kartu Multi Trip · Sambung</div>
+                <div className="kiosk-card-sub">
+                  {tappedIn ? `Status: Sudah Tap-In (${tappedIn})` : 'Status: Siap Tap-In di Gerbang Tiket'}
+                </div>
+              </div>
+            </div>
+            <button
+              className="kiosk-topup"
+              onClick={() => {
+                playTicketChime();
+                topUp(25000);
+              }}
+            >
+              + Isi Saldo Rp25.000
+            </button>
+          </div>
+        )}
         <div className="journey-options">
           {options.map((option) => {
             const route = option.plan.legs.map((leg) => leg.code).join(' → ');
@@ -412,7 +470,11 @@ function JourneyOverlay({ engine, onClose }: { engine: GameEngine; onClose: () =
             );
           })}
         </div>
-        <div className="journey-footer">Tarif dibayar saat naik. Turun di halte lain akan membatalkan sisa perjalanan.</div>
+        <div className="journey-footer">
+          {isRailStation
+            ? 'Jangan lupa Tap-In Kartu Sambung di turnstile gerbang stasiun sebelum naik Kereta, MRT, atau LRT.'
+            : 'Tarif dibayar saat naik. Turun di halte lain akan membatalkan sisa perjalanan.'}
+        </div>
       </div>
     </div>
   );
@@ -554,6 +616,12 @@ function HelpOverlay({ onClose }: { onClose: () => void }) {
               </li>
               <li>
                 <span>
+                  <kbd>N</kbd>
+                </span>
+                Bisukan / nyalakan suara ambient &amp; kendaraan
+              </li>
+              <li>
+                <span>
                   <kbd>Esc</kbd>
                 </span>
                 Tutup jendela / lepas kunci kursor
@@ -563,15 +631,16 @@ function HelpOverlay({ onClose }: { onClose: () => void }) {
           <section>
             <h3>Naik Transportasi</h3>
             <ol className="help-steps">
-              <li>Dekati halte atau stasiun — tandai lingkaran berwarna di lantai.</li>
+              <li>Dekati halte, Mesin Tiket, atau Gerbang Tiket stasiun sesuai lingkaran berwarna di lantai.</li>
               <li>
-                Tekan <kbd>E</kbd>, pilih tujuan, lalu periksa rute, transfer, perkiraan kedatangan, dan tarif.
+                Untuk Kereta (K1), MRT (M1), dan LRT (L1), gunakan Mesin Tiket untuk beli tiket/isi saldo lalu Tap-In di
+                Gerbang Tiket (<kbd>E</kbd>).
               </li>
               <li>
-                Tekan <kbd>E</kbd> lagi untuk menunggu atau naik. Tarif terpotong saldo saat kamu naik.
+                Tekan <kbd>E</kbd> di peron untuk memilih tujuan, menunggu, atau naik. Tarif terpotong saldo saat naik.
               </li>
               <li>
-                Tekan <kbd>E</kbd> saat berhenti di halte tujuan. Untuk transfer, ikuti petunjuk platform berikutnya.
+                Tekan <kbd>E</kbd> saat berhenti di halte tujuan, lalu Tap-Out saat keluar gerbang stasiun.
               </li>
             </ol>
             <h3>Sepeda Bersama</h3>

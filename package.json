@@ -5,8 +5,9 @@
   "type": "module",
   "description": "Sambung — Kota, Desa & Pedalaman. Simulasi transportasi publik dua kota, desa sekitar, dan kawasan terpencil dalam satu provinsi.",
   "scripts": {
-    "dev": "vite --port 5176",
+    "dev": "vite --host 0.0.0.0 --port 3000",
     "build": "tsc --noEmit && vite build",
+    "lint": "tsc --noEmit",
     "preview": "vite preview"
   },
   "dependencies": {

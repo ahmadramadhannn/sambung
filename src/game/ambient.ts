@@ -1,5 +1,5 @@
 import { Mat4, Quat, Transform, Vec3, type Mesh } from 'ogl';
-import { WORLD, getGroundY, type WorldData } from './layout';
+import { WORLD, getGroundY, resolveCircleObb, resolveCirclePoint, type WorldData } from './layout';
 import { LINES, type VehicleSim } from './transit';
 import { stopPeopleSpots } from './models';
 import { instancedMesh, makeInstanced, setLitMaterial, type Gfx, type InstancedData, type RawGeo } from './render';
@@ -7,6 +7,8 @@ import { buildCyclistGeometry, buildPedArm, buildPedHead, buildPedLeg, buildPedT
 
 export interface Ambient {
   update(dt: number, camX: number, camZ: number): void;
+  resolveCollisions(x: number, z: number, r: number): [number, number];
+  nearbyPeople(x: number, z: number, maxDist?: number): { commuters: number; peds: number; intensity: number };
 }
 
 const JACKETS = [0xef6a3a, 0x2f80ed, 0x9b51e0, 0x27ae60, 0xe2b93b, 0xe5e7eb, 0xd9534f, 0x16a085, 0xf2994a, 0x5dade2];
@@ -67,6 +69,8 @@ function loopPoint(loop: PedLoop, s: number): LoopPoint {
 interface Ped {
   loop: PedLoop;
   s: number;
+  x: number;
+  z: number;
   speed: number;
   dir: number;
   phase: number;
@@ -142,6 +146,8 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
       peds.push({
         loop,
         s,
+        x: pt.x,
+        z: pt.z,
         speed: 1.2 + rng() * 0.85,
         dir,
         phase: rng() * Math.PI * 2,
@@ -366,6 +372,8 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
       const p = peds[i];
       p.s += p.dir * p.speed * dt;
       const pt = loopPoint(p.loop, p.s);
+      p.x = pt.x;
+      p.z = pt.z;
       if (Math.abs(pt.x - camX) > RANGE || Math.abs(pt.z - camZ) > RANGE) {
         if (!p.hidden) {
           p.hidden = true;
@@ -614,6 +622,58 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
       updatePeds(dt, camX, camZ);
       updateCommuters(dt, camX, camZ);
       updateCyclists(dt, camX, camZ);
+    },
+    resolveCollisions(px, pz, r) {
+      let x = px;
+      let z = pz;
+      for (let pass = 0; pass < 2; pass++) {
+        for (let i = 0; i < NP; i++) {
+          const p = peds[i];
+          if (p.hidden) continue;
+          if (Math.abs(x - p.x) > 1.5 || Math.abs(z - p.z) > 1.5) continue;
+          [x, z] = resolveCirclePoint(x, z, r, p.x, p.z, 0.28);
+        }
+        for (let j = 0; j < NC; j++) {
+          const c = commuters[j];
+          if (c.zeroed || c.state === 'inside' || c.state === 'gone') continue;
+          if (Math.abs(x - c.x) > 1.5 || Math.abs(z - c.z) > 1.5) continue;
+          [x, z] = resolveCirclePoint(x, z, r, c.x, c.z, 0.26);
+        }
+        for (let i = 0; i < CYCLISTS; i++) {
+          const c = cyclists[i];
+          if (c.hidden || Math.abs(c.x) > BIKE_END - 2) continue;
+          if (Math.abs(x - c.x) > 2.2 || Math.abs(z - c.z) > 1.5) continue;
+          [x, z] = resolveCircleObb(x, z, r, c.x, c.z, 0.85, 0.34);
+        }
+      }
+      return [x, z];
+    },
+    nearbyPeople(px, pz, maxDist = 26) {
+      let commCount = 0;
+      let pedCount = 0;
+      let weight = 0;
+      const maxD2 = maxDist * maxDist;
+      for (let j = 0; j < NC; j++) {
+        const c = commuters[j];
+        if (c.zeroed || c.state === 'inside' || c.state === 'gone') continue;
+        const dx = c.x - px;
+        const dz = c.z - pz;
+        const d2 = dx * dx + dz * dz;
+        if (d2 >= maxD2) continue;
+        commCount++;
+        weight += (1 - Math.sqrt(d2) / maxDist) * 0.42;
+      }
+      for (let i = 0; i < NP; i++) {
+        const p = peds[i];
+        if (p.hidden) continue;
+        const dx = p.x - px;
+        const dz = p.z - pz;
+        const d2 = dx * dx + dz * dz;
+        if (d2 >= maxD2) continue;
+        pedCount++;
+        weight += (1 - Math.sqrt(d2) / maxDist) * 0.24;
+      }
+      return { commuters: commCount, peds: pedCount, intensity: Math.min(1, weight) };
     },
   };
 }

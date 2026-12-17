@@ -1,16 +1,28 @@
-import { Mat4, Mesh, Vec3, type Camera, type Transform } from 'ogl';
+import { Mat4, Mesh, Transform, Vec3, type Camera } from 'ogl';
 import {
   WORLD,
   getGroundY,
   riverClearance,
   TOWER_CENTER,
+  RAIL_BRIDGE_DEFS,
+  RAIL_CROSSINGS,
   type BlockKind,
   type LabelTone,
   type VillageStructureDef,
   type WorldData,
 } from './layout';
-import type { LineDef } from './transit';
-import { LABEL_ASPECT, SpriteAtlas, StopArtAtlas, dockPropParts, stopPropParts, warungPropParts, type ArtSpec, type SignSpec } from './models';
+import type { LineDef, VehicleSim } from './transit';
+import {
+  LABEL_ASPECT,
+  SpriteAtlas,
+  StopArtAtlas,
+  dockPropParts,
+  railStationLayout,
+  stopPropParts,
+  warungPropParts,
+  type ArtSpec,
+  type SignSpec,
+} from './models';
 import {
   GeoBuilder,
   boxGeo,
@@ -33,8 +45,21 @@ import {
 
 const ROADS = WORLD.roads as readonly number[];
 
+export interface CrossingStatus {
+  nearestActiveDist: number;
+  anyActiveNearPlayer: boolean;
+}
+
 export interface CityVisuals {
-  update(camera: Camera, focusX: number, focusZ: number, yaw: number): void;
+  update(
+    camera: Camera,
+    focusX: number,
+    focusZ: number,
+    yaw: number,
+    dt?: number,
+    sims?: readonly VehicleSim[],
+    playerTappedIn?: boolean,
+  ): CrossingStatus;
 }
 
 const Y_WATER = 0.015;
@@ -43,7 +68,7 @@ const Y_ROAD = 0.03;
 const Y_DIRT = 0.036;
 const Y_CORRIDOR = 0.055;
 const Y_BIKE = 0.08;
-const Y_RAIL = 0.105;
+const Y_RAIL = 0.145;
 const Y_MARK = 0.132;
 const Y_PATH = WORLD.innerH + 0.016;
 
@@ -564,6 +589,17 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
     setDetail(mesh, gfx.lit, 1);
     scene.addChild(mesh);
 
+    // K1 commuter rail gravel ballast corridor
+    const ballast = new GeoBuilder();
+    addRect(ballast, -417.6, 617.6, -417.4, -412.6, Y_CORRIDOR);
+    addRect(ballast, -417.6, 617.6, 412.6, 417.4, Y_CORRIDOR);
+    addRect(ballast, -417.4, -412.6, -412.6, 412.6, Y_CORRIDOR);
+    addRect(ballast, 612.6, 617.4, -412.6, 412.6, Y_CORRIDOR);
+    const ballastMesh = solid(gfx, ballast.build(), 0x655c54);
+    ballastMesh.renderOrder = 2;
+    setDetail(ballastMesh, gfx.lit, 5);
+    scene.addChild(ballastMesh);
+
     const bike = new GeoBuilder();
     for (const [z0, z1] of [
       [4.5, 5.86],
@@ -576,14 +612,102 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
     setDetail(bikeMesh, gfx.lit, 1);
     scene.addChild(bikeMesh);
 
+    // raised twin steel rails for M1 (MRT), L1 (LRT), and K1 (Commuter Train)
     const rails = new GeoBuilder();
     for (const r of [-1.1, 1.1]) {
-      addRect(rails, r - 0.09, r + 0.09, -366, 366, Y_RAIL);
-      addRect(rails, -366, 366, r - 0.09, r + 0.09, Y_RAIL);
+      rails.add(boxGeo(0.14, 0.08, 732), trs(r, Y_RAIL, 0));
+      rails.add(boxGeo(732, 0.08, 0.14), trs(0, Y_RAIL, r));
+      // K1 outer commuter rail loop
+      rails.add(boxGeo(1032.4, 0.08, 0.14), trs(100, Y_RAIL, -415 + r));
+      rails.add(boxGeo(1032.4, 0.08, 0.14), trs(100, Y_RAIL, 415 + r));
+      rails.add(boxGeo(0.14, 0.08, 830), trs(-415 + r, Y_RAIL, 0));
+      rails.add(boxGeo(0.14, 0.08, 830), trs(615 + r, Y_RAIL, 0));
     }
-    const railsMesh = solid(gfx, rails.build(), 0xc3ccd6);
+    const railsMesh = solid(gfx, rails.build(), 0xcbd5e1);
     railsMesh.renderOrder = 4;
     scene.addChild(railsMesh);
+
+    // M1 Metro electrified third rail (yellow safety cover)
+    const thirdRail = new GeoBuilder();
+    thirdRail.add(boxGeo(0.12, 0.09, 720), trs(1.62, 0.16, 0), 0xeab308);
+    thirdRail.add(boxGeo(0.12, 0.09, 720), trs(-1.62, 0.16, 0), 0xeab308);
+    const thirdMesh = solid(gfx, thirdRail.build());
+    thirdMesh.renderOrder = 4;
+    scene.addChild(thirdMesh);
+
+    // Instanced railroad sleepers (ties) for M1, L1, and K1
+    const ties: { m: Mat4; color: number }[] = [];
+    const nearX = (x: number, z: number) =>
+      RAIL_CROSSINGS.some((c) => Math.abs(x - c.x) < c.roadHalf + 0.8 && Math.abs(z - c.z) < c.roadHalf + 0.8);
+    // M1 & L1 concrete sleepers (every 2.2m, skipping intersection center)
+    for (let t = -362; t <= 362; t += 2.2) {
+      if (Math.abs(t) > 10) {
+        ties.push({ m: trs(0, 0.085, t, 0), color: 0x94a3b8 });
+        ties.push({ m: trs(t, 0.085, 0, Math.PI / 2), color: 0x94a3b8 });
+      }
+    }
+    // K1 timber sleepers (every 2.0m around the loop)
+    for (let x = -414; x <= 614; x += 2.0) {
+      if (!nearX(x, -415)) ties.push({ m: trs(x, 0.085, -415, Math.PI / 2), color: 0x5c402c });
+      if (!nearX(x, 415)) ties.push({ m: trs(x, 0.085, 415, Math.PI / 2), color: 0x5c402c });
+    }
+    for (let z = -412; z <= 412; z += 2.0) {
+      if (!nearX(-415, z)) ties.push({ m: trs(-415, 0.085, z, 0), color: 0x5c402c });
+      if (!nearX(615, z)) ties.push({ m: trs(615, 0.085, z, 0), color: 0x5c402c });
+    }
+    if (ties.length) {
+      const tieData = makeInstanced(gl, boxGeo(2.9, 0.07, 0.3), ties.length, true);
+      ties.forEach((t, i) => {
+        tieData.setMatrix(i, t.m);
+        tieData.setColor(i, t.color);
+      });
+      tieData.flush();
+      const tieMesh = instancedMesh(gfx, tieData, gfx.litInst, false);
+      setLitMaterial(tieMesh, gfx.litInst, [1, 1, 1]);
+      tieMesh.renderOrder = 3;
+      scene.addChild(tieMesh);
+    }
+
+    // Overhead catenary masts & contact wire along K1 and L1
+    const catenary = new GeoBuilder();
+    const wireY = 4.95;
+    const mastH = 5.4;
+    const addPortal = (px: number, pz: number, rotY: number) => {
+      const base = trs(px, 0, pz, rotY);
+      const L = (x: number, y: number, z: number) => new Mat4().copy(base).multiply(trs(x, y, z));
+      catenary.add(boxGeo(0.22, mastH, 0.22), L(-2.45, mastH / 2, 0), 0x475569);
+      catenary.add(boxGeo(0.22, mastH, 0.22), L(2.45, mastH / 2, 0), 0x475569);
+      catenary.add(boxGeo(5.1, 0.16, 0.16), L(0, mastH - 0.15, 0), 0x64748b);
+      catenary.add(cylGeo(0.05, 0.05, 0.35, 6), L(0, wireY + 0.18, 0), 0x94a3b8);
+    };
+    for (let x = -390; x <= 590; x += 46) {
+      if (!nearX(x, -415) && Math.abs(x - 523) > 32) addPortal(x, -415, Math.PI / 2);
+      if (!nearX(x, 415) && Math.abs(x - 525) > 32) addPortal(x, 415, Math.PI / 2);
+    }
+    for (let z = -390; z <= 390; z += 46) {
+      if (!nearX(-415, z)) addPortal(-415, z, 0);
+      if (!nearX(615, z)) addPortal(615, z, 0);
+    }
+    // L1 LRT catenary poles along Boulevard Persatuan (clear of intersections and L1 station platforms)
+    for (let x = -345; x <= 345; x += 44) {
+      if (
+        Math.abs(x) < 28 ||
+        ROADS.some((r) => Math.abs(x - r) < 14) ||
+        Math.abs(Math.abs(x) - 180) < 14 ||
+        Math.abs(Math.abs(x) - 300) < 14
+      ) {
+        continue;
+      }
+      addPortal(x, 0, Math.PI / 2);
+    }
+    // Contact wires
+    catenary.add(boxGeo(1030, 0.04, 0.04), trs(100, wireY, -415), 0x334155);
+    catenary.add(boxGeo(1030, 0.04, 0.04), trs(100, wireY, 415), 0x334155);
+    catenary.add(boxGeo(0.04, 0.04, 830), trs(-415, wireY, 0), 0x334155);
+    catenary.add(boxGeo(0.04, 0.04, 830), trs(615, wireY, 0), 0x334155);
+    catenary.add(boxGeo(720, 0.04, 0.04), trs(0, wireY, 0), 0x334155);
+    const catMesh = solid(gfx, catenary.build(), 0xffffff, { castShadow: false });
+    scene.addChild(catMesh);
   }
 
   {
@@ -903,6 +1027,122 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
     }
   }
 
+  // Steel truss railway bridges over Sungai Cisambung
+  for (const br of RAIL_BRIDGE_DEFS) {
+    const c = chunkAt(br.x, br.z);
+    const w = br.span;
+    const d = br.halfW * 2;
+    const trussH = 5.0;
+    c.detail.add(boxGeo(w, 0.24, d), trs(br.x, 0.04, br.z), 0x334155);
+    for (const sx of [-w * 0.34, 0, w * 0.34]) {
+      for (const sz of [-br.halfW + 0.6, br.halfW - 0.6]) {
+        c.detail.add(cylGeo(0.55, 0.68, 1.2, 8), trs(br.x + sx, -0.35, br.z + sz), 0x64748b);
+      }
+    }
+    const bays = 6;
+    const bw = w / bays;
+    for (const sz of [-br.halfW + 0.25, br.halfW - 0.25]) {
+      c.detail.add(boxGeo(w, 0.28, 0.28), trs(br.x, trussH, br.z + sz), 0x334155);
+      c.detail.add(boxGeo(w, 0.28, 0.28), trs(br.x, 0.3, br.z + sz), 0x334155);
+      for (let i = 0; i <= bays; i++) {
+        const vx = br.x - w / 2 + i * bw;
+        c.detail.add(boxGeo(0.24, trussH, 0.24), trs(vx, trussH / 2 + 0.15, br.z + sz), 0x475569);
+        if (i < bays) {
+          const midX = vx + bw / 2;
+          const diagLen = Math.hypot(bw, trussH - 0.3);
+          const ang = Math.atan2(bw, trussH - 0.3) * (i % 2 === 0 ? 1 : -1);
+          c.detail.add(boxGeo(0.16, diagLen, 0.16), trs(midX, trussH / 2 + 0.15, br.z + sz, 0, 1, 0, ang), 0x64748b);
+        }
+      }
+    }
+    for (let i = 0; i <= bays; i++) {
+      const vx = br.x - w / 2 + i * bw;
+      c.detail.add(boxGeo(0.22, 0.22, d), trs(vx, trussH, br.z), 0x475569);
+    }
+  }
+
+  // Railway level crossing gates & warning beacons (Palang Pintu Kereta — animated per train)
+  const k1Line = lines.find((l) => l.id === 'k1');
+  const k1Length = k1Line?.length ?? 3720;
+  const k1TrainLen = k1Line ? k1Line.cars * k1Line.carLen + (k1Line.cars - 1) * k1Line.carGap : 62.4;
+  interface DynamicCrossing {
+    x: number;
+    z: number;
+    s: number;
+    closed: number;
+    arms: { pivot: Transform; dir: number }[];
+    lampsA: Mesh[];
+    lampsB: Mesh[];
+  }
+  const dynamicCrossings: DynamicCrossing[] = [];
+  for (const rc of RAIL_CROSSINGS) {
+    const c = chunkAt(rc.x, rc.z);
+    const rot = rc.roadAxis === 'ns' ? 0 : Math.PI / 2;
+    const base = trs(rc.x, 0, rc.z, rot);
+    const L = (x: number, y: number, z: number, ry = 0, rz = 0) =>
+      new Mat4().copy(base).multiply(trs(x, y, z, ry, 1, 0, rz));
+    // concrete crossing deck pad & stationary gate posts + lamp housings
+    c.detail.add(boxGeo(rc.roadHalf * 2 + 0.8, 0.08, 4.4), L(0, 0.07, 0), 0x64748b);
+
+    const crossGroup = new Transform();
+    crossGroup.position.set(rc.x, 0, rc.z);
+    crossGroup.rotation.y = rot;
+    scene.addChild(crossGroup);
+
+    const arms: { pivot: Transform; dir: number }[] = [];
+    const lampsA: Mesh[] = [];
+    const lampsB: Mesh[] = [];
+
+    for (const sz of [-3.4, 3.4]) {
+      const px = sz < 0 ? -(rc.roadHalf + 1.0) : rc.roadHalf + 1.0;
+      c.detail.add(boxGeo(0.32, 2.9, 0.32), L(px, 1.45, sz), 0x334155);
+      c.detail.add(boxGeo(0.58, 0.34, 0.28), L(px, 2.65, sz), 0x111827);
+      // dark unlit lens backing inside lamp housing
+      c.detail.add(sphereGeo(0.1, 8, 6), L(px - Math.sign(px) * 0.14, 2.65, sz + Math.sign(sz) * 0.14), 0x450a0a);
+      c.detail.add(sphereGeo(0.1, 8, 6), L(px + Math.sign(px) * 0.14, 2.65, sz + Math.sign(sz) * 0.14), 0x450a0a);
+
+      // alternating bright red warning beacons
+      const lA = solid(gfx, sphereGeo(0.125, 8, 6), 0xff2a2a, { emissive: 2.4 });
+      lA.position.set(px - Math.sign(px) * 0.14, 2.65, sz + Math.sign(sz) * 0.15);
+      lA.visible = false;
+      crossGroup.addChild(lA);
+      lampsA.push(lA);
+
+      const lB = solid(gfx, sphereGeo(0.125, 8, 6), 0xff2a2a, { emissive: 2.4 });
+      lB.position.set(px + Math.sign(px) * 0.14, 2.65, sz + Math.sign(sz) * 0.15);
+      lB.visible = false;
+      crossGroup.addChild(lB);
+      lampsB.push(lB);
+
+      // movable barrier arm (rotates around local Z from +63 deg open to 0 deg closed across road)
+      const dir = -Math.sign(px);
+      const pivot = new Transform();
+      pivot.position.set(px, 1.15, sz);
+      pivot.rotation.z = dir * 1.1;
+      const armGeo = new GeoBuilder();
+      // counterweight behind hinge
+      armGeo.add(boxGeo(0.6, 0.24, 0.2), trs(-dir * 0.35, 0, 0), 0xfbbf24);
+      // red-and-white striped boom spanning across the road lane
+      for (let s = 0; s < 4; s++) {
+        armGeo.add(boxGeo(1.08, 0.12, 0.12), trs(dir * (0.65 + s * 1.12), 0, 0), s % 2 === 0 ? 0xdc2626 : 0xf8fafc);
+      }
+      const armMesh = solid(gfx, armGeo.build(), 0xffffff, { castShadow: true });
+      pivot.addChild(armMesh);
+      crossGroup.addChild(pivot);
+      arms.push({ pivot, dir });
+    }
+
+    dynamicCrossings.push({
+      x: rc.x,
+      z: rc.z,
+      s: k1Line ? k1Line.poly.project(rc.x, rc.z).s : 0,
+      closed: 0,
+      arms,
+      lampsA,
+      lampsB,
+    });
+  }
+
   // wooden piers & moored boats
   for (const p of world.piers) {
     const c = chunkAt(p.x, p.z);
@@ -962,13 +1202,86 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
     for (const s of parts.signs) signs.push(s);
     for (const a of parts.art) artSpecs.push(a);
   };
+  interface FlapGroup {
+    lineId: string;
+    stopId: string;
+    stopS: number;
+    gateX: number;
+    gateZ: number;
+    open: number;
+    flaps: { idx: number; x: number; y: number; z: number; yaw: number; side: number; w: number }[];
+  }
+  const flapGroups: FlapGroup[] = [];
+  let totalFlaps = 0;
+
+  interface BlockSignal {
+    stopS: number;
+    red: Mesh;
+    green: Mesh;
+    isRed: boolean;
+  }
+  const blockSignals: BlockSignal[] = [];
+
   for (const line of lines) {
     const route: string[] = [];
     for (const stop of line.stops) if (!route.includes(stop.name)) route.push(stop.name);
     for (const stop of line.stops) {
-      mergeProps(stop.x, stop.z, stopPropParts(stop, getGroundY(world, stop.x, stop.z), line.name, route));
+      const gy = getGroundY(world, stop.x, stop.z);
+      mergeProps(stop.x, stop.z, stopPropParts(stop, gy, line.name, route));
+      const layout = railStationLayout(stop, gy);
+      if (layout) {
+        flapGroups.push({
+          lineId: line.id,
+          stopId: stop.id,
+          stopS: stop.s,
+          gateX: layout.gateX,
+          gateZ: layout.gateZ,
+          open: 0,
+          flaps: layout.flaps.map((f) => ({ idx: totalFlaps++, ...f })),
+        });
+        if (stop.mode === 'train') {
+          // trackside block signal (Sinyal Blok) at the departure end of every K1 station
+          const sx = layout.signalX;
+          const sz = layout.signalZ;
+          const rot = Math.atan2(stop.tangentX, stop.tangentZ);
+          const c = chunkAt(sx, sz);
+          c.detail.add(cylGeo(0.08, 0.1, 4.3, 8), trs(sx, gy + 2.15, sz), 0x475569);
+          c.detail.add(boxGeo(0.36, 0.78, 0.24), trs(sx, gy + 4.15, sz, rot), 0x0f172a);
+
+          const red = solid(gfx, sphereGeo(0.11, 8, 6), 0xff2626, { emissive: 2.3 });
+          red.position.set(sx, gy + 4.32, sz);
+          red.visible = false;
+          scene.addChild(red);
+
+          const green = solid(gfx, sphereGeo(0.11, 8, 6), 0x22c55e, { emissive: 2.2 });
+          green.position.set(sx, gy + 3.98, sz);
+          green.visible = true;
+          scene.addChild(green);
+
+          blockSignals.push({ stopS: stop.s, red, green, isRed: false });
+        }
+      }
     }
   }
+
+  // instanced acrylic turnstile barrier flaps across all rail stations
+  const flapData = totalFlaps > 0 ? makeInstanced(gl, boxGeo(1, 0.54, 0.05), totalFlaps, true) : null;
+  if (flapData) {
+    for (const fg of flapGroups) {
+      for (const f of fg.flaps) {
+        const cx = f.x + Math.cos(f.yaw) * f.side * (f.w / 2);
+        const cz = f.z - Math.sin(f.yaw) * f.side * (f.w / 2);
+        flapData.setMatrix(f.idx, trs(cx, f.y, cz, f.yaw, [f.w, 1, 1]));
+        flapData.setColor(f.idx, 0x38bdf8);
+      }
+    }
+    flapData.flush();
+    const flapMesh = instancedMesh(gfx, flapData, gfx.litInst, false);
+    setLitMaterial(flapMesh, gfx.litInst, [1, 1, 1]);
+    flapMesh.frustumCulled = false;
+    scene.addChild(flapMesh);
+  }
+
   for (const dock of world.docks) mergeProps(dock.x, dock.z, dockPropParts(dock, getGroundY(world, dock.x, dock.z)));
   for (const w of world.warungs) mergeProps(w.x, w.z, warungPropParts(w, getGroundY(world, w.x, w.z)));
 
@@ -1098,8 +1411,11 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
   const texel = (gfx.shadowExtent * 2) / gfx.shadowSize;
   const focus = new Vec3();
 
+  let animTime = 0;
+
   return {
-    update(camera, fx, fz, yaw) {
+    update(camera, fx, fz, yaw, dt = 0.016, sims = [], playerTappedIn = false) {
+      animTime += dt;
       sky.position.copy(camera.position);
       if (labelPos) {
         const q = camera.quaternion;
@@ -1121,6 +1437,95 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
         markLabelDirty!();
       }
 
+      // animate railway crossing gates & warning beacons when K1 trains approach
+      let nearestActiveDist = Number.POSITIVE_INFINITY;
+      let anyActiveNearPlayer = false;
+      const flashA = Math.floor(animTime * 3.6) % 2 === 0;
+      for (const cr of dynamicCrossings) {
+        let active = false;
+        for (const sim of sims) {
+          if (sim.line.id !== 'k1') continue;
+          const ahead = (cr.s - sim.s + k1Length) % k1Length;
+          const passed = (sim.s - cr.s + k1Length) % k1Length;
+          if (ahead < 95 || passed < k1TrainLen + 14) {
+            active = true;
+            break;
+          }
+        }
+        const target = active ? 1 : 0;
+        if (Math.abs(target - cr.closed) > 0.002) {
+          cr.closed += (target - cr.closed) * Math.min(1, dt * 3.4);
+          if (Math.abs(target - cr.closed) < 0.003) cr.closed = target;
+          for (const arm of cr.arms) {
+            arm.pivot.rotation.z = arm.dir * 1.1 * (1 - cr.closed);
+          }
+        }
+        const lampsOn = active || cr.closed > 0.08;
+        for (let i = 0; i < cr.lampsA.length; i++) {
+          cr.lampsA[i].visible = lampsOn && flashA;
+          cr.lampsB[i].visible = lampsOn && !flashA;
+        }
+        if (active) {
+          const d = Math.hypot(fx - cr.x, fz - cr.z);
+          if (d < nearestActiveDist) nearestActiveDist = d;
+          if (d < 56) anyActiveNearPlayer = true;
+        }
+      }
+
+      // update K1 trackside block signals (Red while train occupies block ahead, else Green)
+      for (const sig of blockSignals) {
+        let occupied = false;
+        for (const sim of sims) {
+          if (sim.line.id !== 'k1') continue;
+          const passed = (sim.s - sig.stopS + k1Length) % k1Length;
+          if (passed < 95) {
+            occupied = true;
+            break;
+          }
+        }
+        if (occupied !== sig.isRed) {
+          sig.isRed = occupied;
+          sig.red.visible = occupied;
+          sig.green.visible = !occupied;
+        }
+      }
+
+      // animate station fare gate flaps when tapped-in player or arriving rail commuters pass
+      if (flapData) {
+        let dirty = false;
+        for (const fg of flapGroups) {
+          const playerNear = Math.hypot(fx - fg.gateX, fz - fg.gateZ) < 3.4 && playerTappedIn;
+          let commuterFlow = false;
+          for (const sim of sims) {
+            if (sim.line.id !== fg.lineId) continue;
+            if (sim.atStop?.id === fg.stopId) {
+              commuterFlow = true;
+              break;
+            }
+            const passed = (sim.s - fg.stopS + sim.line.length) % sim.line.length;
+            if (passed < 42) {
+              commuterFlow = true;
+              break;
+            }
+          }
+          const target = playerNear || commuterFlow ? 1 : 0;
+          if (Math.abs(target - fg.open) > 0.005) {
+            fg.open += (target - fg.open) * Math.min(1, dt * 8.5);
+            if (Math.abs(target - fg.open) < 0.008) fg.open = target;
+            const col = fg.open > 0.45 ? 0x4ade80 : 0x38bdf8;
+            for (const f of fg.flaps) {
+              const ang = f.yaw + f.side * fg.open * 1.44;
+              const cx = f.x + Math.cos(ang) * f.side * (f.w / 2);
+              const cz = f.z - Math.sin(ang) * f.side * (f.w / 2);
+              flapData.setMatrix(f.idx, trs(cx, f.y, cz, ang, [f.w, 1, 1]));
+              flapData.setColor(f.idx, col);
+            }
+            dirty = true;
+          }
+        }
+        if (dirty) flapData.flush();
+      }
+
       const ax = fx + Math.sin(yaw) * 28;
       const az = fz + Math.cos(yaw) * 28;
       const sx = Math.round((ax * lightRight[0] + az * lightRight[2]) / texel) * texel;
@@ -1140,6 +1545,8 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
         const d = Math.hypot(camera.position.x - l.x, camera.position.z - l.z) - l.r;
         l.mesh.visible = d < l.far;
       }
+
+      return { nearestActiveDist, anyActiveNearPlayer };
     },
   };
 }
