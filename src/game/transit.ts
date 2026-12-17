@@ -416,7 +416,7 @@ function buildD1(): LineDef {
     ],
     stopSpecs: [
       { name: 'Stasiun Utara', x: -28, z: -368, dir: 0, toward: 'Loop Desa Utara' },
-      { name: 'Harapan Barat', x: -150, z: -368, dir: 0, toward: 'Loop Desa Utara' },
+      { name: 'Hutan Kota Utara', x: -260, z: -368, dir: 0, toward: 'Loop Desa Utara' },
       { name: 'Kampung Lereng', x: -545, z: -368, dir: 0, toward: 'Loop Desa Utara' },
       { name: 'Bukit Kabut', x: -560, z: -608, dir: 0, toward: 'Loop Desa Utara' },
       { name: 'Desa Sukamaju', x: -18, z: -608, dir: 0, toward: 'Loop Desa Utara' },

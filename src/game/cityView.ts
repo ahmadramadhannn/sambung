@@ -868,6 +868,12 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
     }
   }
 
+  // Bukit Kabut hillside stepping trail up to Gardu Pandang
+  for (let z = -648; z >= -726; z -= 3.2) {
+    const y = getGroundY(world, -760, z);
+    chunkAt(-760, z).detail.add(boxGeo(3.2, 0.14, 1.4), trs(-760, y + 0.06, z), 0x8d6e4c);
+  }
+
   // bridges over Sungai Cisambung
   for (const br of world.bridges) {
     const c = chunkAt(br.x, br.z);

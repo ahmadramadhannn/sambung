@@ -115,7 +115,10 @@ export function planJourney(fromId: string, destinationId: string): JourneyPlan 
     }
 
     for (const transfer of CLUSTERS.get(clusterId(stop)) ?? []) {
-      if (transfer.id !== stop.id) push(transfer.id, current.cost + 35, null);
+      if (transfer.id !== stop.id) {
+        const walkCost = 15 + Math.hypot(stop.x - transfer.x, stop.z - transfer.z) / 4.4;
+        push(transfer.id, current.cost + walkCost, null);
+      }
     }
   }
 

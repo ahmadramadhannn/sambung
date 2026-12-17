@@ -330,7 +330,7 @@ export const RURAL_ROADS: RuralRoadDef[] = [
 
   // Remote dirt / gravel trails (half width 3)
   { x0: -780, x1: -605, z0: -603, z1: -597, kind: 'dirt' },
-  { x0: -763, x1: -757, z0: -755, z1: -597, kind: 'dirt' },
+  { x0: -763, x1: -757, z0: -650, z1: -597, kind: 'dirt' },
   { x0: -815, x1: -605, z0: -3, z1: 3, kind: 'dirt' },
   { x0: -783, x1: -777, z0: -210, z1: 250, kind: 'dirt' },
   { x0: 665, x1: 815, z0: -483, z1: -477, kind: 'dirt' },
@@ -472,8 +472,9 @@ export function isInWater(x: number, z: number): boolean {
   return false;
 }
 
-function nearRuralRoad(x: number, z: number, pad = 2.5): boolean {
+function nearRuralRoad(x: number, z: number, pad = 2.5, pavedOnly = false): boolean {
   for (const rd of RURAL_ROADS) {
+    if (pavedOnly && rd.kind !== 'paved') continue;
     const hw = (rd.kind === 'paved' ? 5 : 3) + pad;
     const cx = (rd.x0 + rd.x1) / 2;
     const cz = (rd.z0 + rd.z1) / 2;
@@ -1095,7 +1096,7 @@ export function getGroundY(world: WorldData, x: number, z: number): number {
     if (Math.abs(lx) <= p.w / 2 && lz >= -1 && lz <= p.len) return 0.45;
   }
   const hill = hillHeightAt(world.hills, x, z);
-  if (hill > 0.01 && !nearRuralRoad(x, z, 1)) return hill;
+  if (hill > 0.01 && !nearRuralRoad(x, z, 1, true)) return hill;
   return 0;
 }
 
