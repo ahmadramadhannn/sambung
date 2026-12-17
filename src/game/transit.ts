@@ -139,6 +139,56 @@ interface LineConfig {
   carH: number;
   vehicleCount: number;
   phases: number[];
+  cornerRadius?: number;
+}
+
+export function vehicleWheelZ(mode: LineMode, len: number): number {
+  return mode === 'angkot' ? len / 2 - 1.55 : len / 2 - 2.4;
+}
+
+function wrapAngle(a: number): number {
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+function filletLoop(pts: Pt[], radius: number, segs = 6): Pt[] {
+  if (radius <= 0 || pts.length < 3) return pts;
+  const n = pts.length;
+  const out: Pt[] = [];
+  for (let i = 0; i < n; i++) {
+    const prev = pts[(i - 1 + n) % n];
+    const curr = pts[i];
+    const next = pts[(i + 1) % n];
+    const d1x = curr[0] - prev[0];
+    const d1z = curr[1] - prev[1];
+    const l1 = Math.hypot(d1x, d1z) || 1;
+    const d2x = next[0] - curr[0];
+    const d2z = next[1] - curr[1];
+    const l2 = Math.hypot(d2x, d2z) || 1;
+    const u1x = d1x / l1;
+    const u1z = d1z / l1;
+    const u2x = d2x / l2;
+    const u2z = d2z / l2;
+    if (u1x * u2x + u1z * u2z > 0.995) {
+      out.push(curr);
+      continue;
+    }
+    const r = Math.min(radius, l1 * 0.4, l2 * 0.4);
+    const p0x = curr[0] - u1x * r;
+    const p0z = curr[1] - u1z * r;
+    const p1x = curr[0] + u2x * r;
+    const p1z = curr[1] + u2z * r;
+    for (let k = 0; k <= segs; k++) {
+      const t = k / segs;
+      const it = 1 - t;
+      out.push([
+        it * it * p0x + 2 * it * t * curr[0] + t * t * p1x,
+        it * it * p0z + 2 * it * t * curr[1] + t * t * p1z,
+      ]);
+    }
+  }
+  return out;
 }
 
 function slug(s: string): string {
@@ -151,7 +201,8 @@ function slug(s: string): string {
 }
 
 function buildLine(cfg: LineConfig): LineDef {
-  const poly = new PolyPath(cfg.pts);
+  const pts = cfg.isLoop && cfg.cornerRadius ? filletLoop(cfg.pts, cfg.cornerRadius) : cfg.pts;
+  const poly = new PolyPath(pts);
   const stops: StopInfo[] = cfg.stopSpecs.map((sp) => {
     let s: number;
     if (sp.sFixed !== undefined) s = sp.sFixed;
@@ -189,7 +240,7 @@ function buildLine(cfg: LineConfig): LineDef {
     color: cfg.color,
     colorHex: parseInt(cfg.color.slice(1), 16),
     isLoop: cfg.isLoop,
-    pts: cfg.pts,
+    pts,
     length: poly.length,
     stops,
     speed: cfg.speed,
@@ -327,6 +378,7 @@ function buildTram(): LineDef {
     carH: 3.3,
     vehicleCount: 2,
     phases: [0.08, 0.58],
+    cornerRadius: 6.2,
   });
 }
 
@@ -362,6 +414,7 @@ function buildB1(): LineDef {
     carH: 3.1,
     vehicleCount: 3,
     phases: [0.04, 0.37, 0.7],
+    cornerRadius: 6.0,
   });
 }
 
@@ -385,7 +438,7 @@ function buildB2(): LineDef {
       { name: 'Selatan Timur', x: 351.5, z: 200, dir: 0, toward: 'Loop Selatan' },
       { name: 'Bundaran Selatan', x: 150, z: 351.5, dir: 0, toward: 'Loop Selatan' },
       { name: 'Selatan Permai', x: -20, z: 351.5, dir: 0, toward: 'Loop Selatan' },
-      { name: 'Taman Selatan', x: -300, z: 351.5, dir: 0, toward: 'Loop Selatan' },
+      { name: 'Taman Selatan', x: -300, z: 351.5, dir: 0, toward: 'Loop Selatan', sFixed: 1429.5 },
       { name: 'Pasar Lama', x: -231.5, z: 180, dir: 0, toward: 'Loop Selatan' },
     ],
     speed: 14.5,
@@ -397,6 +450,7 @@ function buildB2(): LineDef {
     carH: 3.1,
     vehicleCount: 3,
     phases: [0.02, 0.35, 0.68],
+    cornerRadius: 4.2,
   });
 }
 
@@ -432,6 +486,7 @@ function buildD1(): LineDef {
     carH: 2.55,
     vehicleCount: 3,
     phases: [0.05, 0.38, 0.72],
+    cornerRadius: 5.0,
   });
 }
 
@@ -469,6 +524,7 @@ function buildD2(): LineDef {
     carH: 2.55,
     vehicleCount: 4,
     phases: [0.04, 0.29, 0.54, 0.79],
+    cornerRadius: 5.0,
   });
 }
 
@@ -507,6 +563,7 @@ function buildD3(): LineDef {
     carH: 2.55,
     vehicleCount: 4,
     phases: [0.06, 0.31, 0.56, 0.81],
+    cornerRadius: 5.0,
   });
 }
 
@@ -553,9 +610,22 @@ export function getLine(id: string): LineDef {
   return LINES.find((l) => l.id === id)!;
 }
 
+export interface CarRigPose {
+  x: number;
+  z: number;
+  yaw: number;
+  fx: number;
+  fz: number;
+  rx: number;
+  rz: number;
+  frontSteer: number;
+  rearSteer: number;
+}
+
 export class VehicleSim {
   readonly line: LineDef;
   s: number;
+  travelled = 0;
   dwell = 0;
   atStop: StopInfo | null = null;
   nextIdx = 0;
@@ -585,20 +655,67 @@ export class VehicleSim {
     if (dist <= 0) dist += L;
     const step = line.speed * dt;
     if (dist <= step) {
+      this.travelled += dist;
       this.s = target.s;
       this.dwell = line.dwell;
       this.atStop = target;
     } else {
+      this.travelled += step;
       this.s += step;
       if (this.s >= L) this.s -= L;
     }
   }
 
-  carPose(k: number): { x: number; z: number; yaw: number } {
+  carRigPose(k: number): CarRigPose {
     const line = this.line;
     const behind = k * (line.carLen + line.carGap) + line.carLen / 2;
-    const p = line.poly.pointAt(this.s - behind);
-    return { x: p.x, z: p.z, yaw: Math.atan2(p.tx, p.tz) };
+    const wb = vehicleWheelZ(line.mode, line.carLen);
+    if (!line.isLoop) {
+      const nose = line.poly.pointAt(this.s);
+      const yaw = Math.atan2(nose.tx, nose.tz);
+      const sin = Math.sin(yaw);
+      const cos = Math.cos(yaw);
+      const x = nose.x - sin * behind;
+      const z = nose.z - cos * behind;
+      return {
+        x,
+        z,
+        yaw,
+        fx: x + sin * wb,
+        fz: z + cos * wb,
+        rx: x - sin * wb,
+        rz: z - cos * wb,
+        frontSteer: 0,
+        rearSteer: 0,
+      };
+    }
+    const sc = this.s - behind;
+    const cp = line.poly.pointAt(sc);
+    const fp = line.poly.pointAt(sc + wb);
+    const rp = line.poly.pointAt(sc - wb);
+    const dx = fp.x - rp.x;
+    const dz = fp.z - rp.z;
+    const x = (fp.x + rp.x) * 0.5;
+    const z = (fp.z + rp.z) * 0.5;
+    const yaw = Math.hypot(dx, dz) > 0.2 ? Math.atan2(dx, dz) : Math.atan2(cp.tx, cp.tz);
+    const fyaw = Math.atan2(fp.tx, fp.tz);
+    const ryaw = Math.atan2(rp.tx, rp.tz);
+    return {
+      x,
+      z,
+      yaw,
+      fx: fp.x,
+      fz: fp.z,
+      rx: rp.x,
+      rz: rp.z,
+      frontSteer: Math.max(-0.58, Math.min(0.58, wrapAngle(fyaw - yaw))),
+      rearSteer: Math.max(-0.48, Math.min(0.48, wrapAngle(ryaw - yaw))),
+    };
+  }
+
+  carPose(k: number): { x: number; z: number; yaw: number } {
+    const p = this.carRigPose(k);
+    return { x: p.x, z: p.z, yaw: p.yaw };
   }
 
   nosePose(): { x: number; z: number; yaw: number } {

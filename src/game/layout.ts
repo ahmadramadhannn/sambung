@@ -1188,7 +1188,15 @@ export function getGroundY(world: WorldData, x: number, z: number): number {
     if (x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1) return WORLD.slabH;
   }
   for (const br of world.bridges) {
-    if (Math.abs(x - br.x) <= br.span / 2 && Math.abs(z - br.z) <= br.halfW + 0.5) return 0.72;
+    if (Math.abs(z - br.z) <= br.halfW + 0.5) {
+      const dx = Math.abs(x - br.x);
+      const halfSpan = br.span / 2;
+      if (dx <= halfSpan) return 0.72;
+      if (dx <= halfSpan + 8) {
+        const t = 1 - (dx - halfSpan) / 8;
+        return t * 0.72;
+      }
+    }
   }
   for (const br of RAIL_BRIDGE_DEFS) {
     if (Math.abs(x - br.x) <= br.span / 2 && Math.abs(z - br.z) <= br.halfW + 0.5) return 0.14;

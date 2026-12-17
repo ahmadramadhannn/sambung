@@ -16,7 +16,7 @@ import {
   type DockDef,
   type WarungDef,
 } from './layout';
-import { LINES, VehicleSim, isBoardable, type StopInfo } from './transit';
+import { LINES, VehicleSim, isBoardable, type CarRigPose, type StopInfo } from './transit';
 import {
   clusterId,
   destinationOptions,
@@ -39,6 +39,7 @@ import {
   RIDE_FLOOR_Y,
   BIKE_RIG,
   type CharacterModel,
+  type VehicleRig,
 } from './models';
 import {
   RIG,
@@ -148,7 +149,7 @@ export class GameEngine {
   private readonly collision: ReturnType<typeof createCollision>;
   private readonly visuals: CityVisuals;
   private readonly ambient: Ambient;
-  private readonly vehicles: { sim: VehicleSim; group: Transform; glass: Transform | null }[] = [];
+  private readonly vehicles: { sim: VehicleSim; rig: VehicleRig }[] = [];
   private readonly vehicleSims: VehicleSim[] = [];
   private readonly shadowCasters: GameMesh[] = [];
   private readonly charModel: CharacterModel;
@@ -253,10 +254,9 @@ export class GameEngine {
     for (const line of LINES) {
       for (let i = 0; i < line.vehicleCount; i++) {
         const sim = new VehicleSim(line, line.phases[i % line.phases.length]);
-        const group = buildVehicle(this.gfx, line);
-        const glass = group.children.find((child) => child.name === 'glass') ?? null;
-        this.scene.addChild(group);
-        this.vehicles.push({ sim, group, glass });
+        const rig = buildVehicle(this.gfx, line);
+        this.scene.addChild(rig.root);
+        this.vehicles.push({ sim, rig });
         this.vehicleSims.push(sim);
         this.vehicleHornTimers.push(2 + i * 1.3);
       }
@@ -859,17 +859,54 @@ export class GameEngine {
     for (let i = 0; i < this.vehicles.length; i++) {
       const v = this.vehicles[i];
       v.sim.update(dt);
-      const p = v.sim.nosePose();
-      const gy =
-        v.sim.line.mode === 'bus' || v.sim.line.mode === 'angkot'
-          ? getGroundY(this.world, p.x, p.z)
-          : v.sim.line.mode === 'train'
-            ? 0.14
-            : 0.1;
-      v.group.position.set(p.x, gy, p.z);
-      v.group.rotation.y = p.yaw;
-      // the sky-reflecting glass shell turns the inside view milky, so hide it while riding along
-      if (v.glass) v.glass.visible = this.riding?.vehicleIdx !== i;
+      const isRoad = v.sim.line.mode === 'bus' || v.sim.line.mode === 'angkot';
+      const railY = v.sim.line.mode === 'train' ? 0.14 : 0.1;
+      const ridingThis = this.riding?.vehicleIdx === i;
+      const halfLen = v.sim.line.carLen * 0.5;
+      let prevPose: CarRigPose | null = null;
+      let prevY = railY;
+
+      for (let k = 0; k < v.rig.cars.length; k++) {
+        const car = v.rig.cars[k];
+        const pose = v.sim.carRigPose(k);
+        let gy = railY;
+        let rx = 0;
+        if (isRoad) {
+          const gyF = getGroundY(this.world, pose.fx, pose.fz);
+          const gyR = getGroundY(this.world, pose.rx, pose.rz);
+          gy = (gyF + gyR) * 0.5;
+          const span = Math.hypot(pose.fx - pose.rx, pose.fz - pose.rz) || 1;
+          rx = Math.atan2(gyR - gyF, span);
+        }
+        car.group.position.set(pose.x, gy, pose.z);
+        car.group.rotation.x = rx;
+        car.group.rotation.y = pose.yaw;
+        // the sky-reflecting glass shell turns the inside view milky, so hide it while riding along
+        car.glass.visible = !ridingThis;
+
+        for (const p of car.frontSteerPivots) p.rotation.y = pose.frontSteer;
+        for (const p of car.rearSteerPivots) p.rotation.y = pose.rearSteer;
+        const spin = v.sim.travelled / car.wheelRadius;
+        for (const w of car.spinWheels) w.rotation.x = spin;
+
+        if (k > 0 && prevPose) {
+          const gw = v.rig.gangways[k - 1];
+          if (gw) {
+            const pSin = Math.sin(prevPose.yaw);
+            const pCos = Math.cos(prevPose.yaw);
+            const cSin = Math.sin(pose.yaw);
+            const cCos = Math.cos(pose.yaw);
+            const rearX = prevPose.x - pSin * halfLen;
+            const rearZ = prevPose.z - pCos * halfLen;
+            const frontX = pose.x + cSin * halfLen;
+            const frontZ = pose.z + cCos * halfLen;
+            gw.position.set((rearX + frontX) * 0.5, (prevY + gy) * 0.5, (rearZ + frontZ) * 0.5);
+            gw.rotation.y = Math.atan2(rearX - frontX, rearZ - frontZ);
+          }
+        }
+        prevPose = pose;
+        prevY = gy;
+      }
     }
 
     this.ambient.update(dt, this.camera.position.x, this.camera.position.z);
@@ -1031,10 +1068,10 @@ export class GameEngine {
   private followVehicle() {
     if (!this.riding) return;
     const sim = this.vehicles[this.riding.vehicleIdx].sim;
-    const pose = sim.carPose(0);
+    const pose = sim.carRigPose(0);
     const gy =
       sim.line.mode === 'bus' || sim.line.mode === 'angkot'
-        ? getGroundY(this.world, pose.x, pose.z)
+        ? (getGroundY(this.world, pose.fx, pose.fz) + getGroundY(this.world, pose.rx, pose.rz)) * 0.5
         : sim.line.mode === 'train'
           ? 0.14
           : 0.1;
@@ -1055,18 +1092,17 @@ export class GameEngine {
     let z = pz;
     for (const { sim } of this.vehicles) {
       const line = sim.line;
-      const totalLen = line.cars * line.carLen + (line.cars - 1) * line.carGap;
       const hw = line.carW / 2;
-      const hd = totalLen / 2;
-      const p = sim.nosePose();
-      const sin = Math.sin(p.yaw);
-      const cos = Math.cos(p.yaw);
-      const cx = p.x - sin * hd;
-      const cz = p.z - cos * hd;
-      const ex = Math.abs(cos) * hw + Math.abs(sin) * hd;
-      const ez = Math.abs(sin) * hw + Math.abs(cos) * hd;
-      if (Math.abs(x - cx) >= ex + r || Math.abs(z - cz) >= ez + r) continue;
-      [x, z] = resolveCircleObb(x, z, r, cx, cz, hw, hd, cos, sin);
+      const hd = line.carLen / 2;
+      for (let k = 0; k < line.cars; k++) {
+        const p = sim.carRigPose(k);
+        const sin = Math.sin(p.yaw);
+        const cos = Math.cos(p.yaw);
+        const ex = Math.abs(cos) * hw + Math.abs(sin) * hd;
+        const ez = Math.abs(sin) * hw + Math.abs(cos) * hd;
+        if (Math.abs(x - p.x) >= ex + r || Math.abs(z - p.z) >= ez + r) continue;
+        [x, z] = resolveCircleObb(x, z, r, p.x, p.z, hw, hd, cos, sin);
+      }
     }
     return [x, z];
   }

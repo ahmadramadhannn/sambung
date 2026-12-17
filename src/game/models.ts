@@ -1,5 +1,5 @@
 import { Mat4, Mesh, Transform, type Texture } from 'ogl';
-import type { LineDef, LineMode, StopInfo } from './transit';
+import { vehicleWheelZ, type LineDef, type LineMode, type StopInfo } from './transit';
 import type { CircleCollider, ColliderDef, DockDef, WarungDef } from './layout';
 import {
   GeoBuilder,
@@ -585,9 +585,9 @@ function buildVehicleSigns(gfx: Gfx, line: LineDef): Mesh {
     return g;
   };
   const gb = new GeoBuilder();
-  // nose LED panel sits just proud of its housing on the first car's front face (group z = 0)
-  gb.add(quad(1.6, 0.3, 0), trs(0, bandY, 0.052));
-  const sideZ = -(len / 2 - 2.2);
+  // nose LED panel sits just proud of its housing on the first car's front face (car-centered z = len / 2)
+  gb.add(quad(1.6, 0.3, 0), trs(0, bandY, len / 2 + 0.052));
+  const sideZ = Math.min(2.2, len / 2 - 1.45);
   gb.add(quad(2.5, 0.34, 1), trs(w / 2 + 0.02, bandY, sideZ, Math.PI / 2));
   gb.add(quad(2.5, 0.34, 1), trs(-(w / 2 + 0.02), bandY, sideZ, -Math.PI / 2));
   const mesh = new Mesh(gl, { geometry: makeGeometry(gl, gb.build()), program: gfx.unlitTex, frustumCulled: false });
@@ -597,8 +597,25 @@ function buildVehicleSigns(gfx: Gfx, line: LineDef): Mesh {
   return mesh;
 }
 
-export function buildVehicle(gfx: Gfx, line: LineDef): Transform {
-  const group = new Transform();
+export interface VehicleCarRig {
+  group: Transform;
+  glass: Transform;
+  frontSteerPivots: Transform[];
+  rearSteerPivots: Transform[];
+  spinWheels: Transform[];
+  wheelRadius: number;
+}
+
+export interface VehicleRig {
+  root: Transform;
+  cars: VehicleCarRig[];
+  gangways: Transform[];
+}
+
+const RIG_WHITE: [number, number, number] = [1, 1, 1];
+
+export function buildVehicle(gfx: Gfx, line: LineDef): VehicleRig {
+  const root = new Transform();
   const w = line.carW;
   const len = line.carLen;
   const h = line.carH;
@@ -606,9 +623,10 @@ export function buildVehicle(gfx: Gfx, line: LineDef): Transform {
   const isTrain = line.mode === 'train';
   const isMrt = line.mode === 'mrt';
   const isLrt = line.mode === 'lrt';
-  const rail = isMrt || isLrt || isTrain;
+  const rail = isMrt || isLrt || isTrain || line.mode === 'tram';
   const doors = vehicleDoors(line.mode, len);
-  const wheelZ = len / 2 - 2.4;
+  const wheelZ = vehicleWheelZ(line.mode, len);
+  const wheelRadius = rail ? 0.38 : 0.32;
   const seatRows = vehicleSeatRows(line.mode, len, w);
 
   const winBottom = 1.14;
@@ -616,25 +634,54 @@ export function buildVehicle(gfx: Gfx, line: LineDef): Transform {
   const winH = winTop - winBottom;
   const winMid = (winTop + winBottom) / 2;
 
-  const solidB = new GeoBuilder();
-  const glass = new GeoBuilder();
-  const wheel = cylGeo(0.32, 0.32, 0.26, 14);
-  const hub = cylGeo(0.15, 0.15, 0.28, 10);
-  const steelWheel = cylGeo(0.38, 0.38, 0.18, 14);
-
-  const addPantograph = (zc: number, topY: number) => {
-    solidB.add(boxGeo(0.9, 0.06, 0.5), trs(0, topY + 0.02, zc), 0x3b4350);
-    for (const sx of [-1, 1]) solidB.add(cylGeo(0.07, 0.09, 0.12, 6), trs(sx * 0.3, topY + 0.1, zc), 0x9aa4b2);
-    solidB.add(tubeGeo([0, topY + 0.14, zc - 0.85], [0, topY + 0.78, zc + 0.1], 0.028, 5), undefined, 0x475569);
-    solidB.add(tubeGeo([0, topY + 0.14, zc + 0.85], [0, topY + 0.78, zc - 0.1], 0.028, 5), undefined, 0x475569);
-    solidB.add(tubeGeo([0, topY + 0.78, zc - 0.1], [0, topY + 0.62, zc + 0.15], 0.024, 5), undefined, 0x475569);
-    solidB.add(boxGeo(1.45, 0.045, 0.14), trs(0, topY + 0.82, zc + 0.02), 0x334155);
+  const makeLitPart = (geometry: ReturnType<typeof makeGeometry>) => {
+    const m = new Mesh(gfx.gl, { geometry, program: gfx.lit, frustumCulled: false });
+    m.onBeforeRender(() => {
+      gfx.lit.uniforms.uColor.value = RIG_WHITE;
+      gfx.lit.uniforms.uDetail.value = 0;
+    });
+    return m;
   };
 
+  let bogieFrameGeo: ReturnType<typeof makeGeometry> | null = null;
+  let wheelSetGeo: ReturnType<typeof makeGeometry> | null = null;
+  let roadWheelGeo: ReturnType<typeof makeGeometry> | null = null;
+
+  if (rail) {
+    const bogieB = new GeoBuilder();
+    bogieB.add(boxGeo(w * 0.78, 0.22, 2.2), trs(0, 0.36, 0), 0x1e242c);
+    bogieFrameGeo = makeGeometry(gfx.gl, bogieB.build());
+
+    const wsB = new GeoBuilder();
+    wsB.add(cylGeo(0.1, 0.1, 2.25, 8), trs(0, 0, 0, 0, 1, 0, Math.PI / 2), 0x475569);
+    const steelWheel = cylGeo(0.38, 0.38, 0.18, 14);
+    for (const sx of [-1.08, 1.08]) {
+      wsB.add(steelWheel, trs(sx, 0, 0, 0, 1, 0, Math.PI / 2), 0x94a3b8);
+    }
+    wheelSetGeo = makeGeometry(gfx.gl, wsB.build());
+  } else {
+    const rwB = new GeoBuilder();
+    rwB.add(cylGeo(0.32, 0.32, 0.26, 14), trs(0, 0, 0, 0, 1, 0, Math.PI / 2), 0x1c2027);
+    rwB.add(cylGeo(0.15, 0.15, 0.28, 10), trs(0, 0, 0, 0, 1, 0, Math.PI / 2), 0x8d99a8);
+    roadWheelGeo = makeGeometry(gfx.gl, rwB.build());
+  }
+
+  const at = (x: number, y: number, z: number, ry = 0, rx = 0, rz = 0) => trs(x, y, z, ry, 1, rx, rz);
+
+  const cars: VehicleCarRig[] = [];
   for (let k = 0; k < line.cars; k++) {
-    const z0 = -(k * (len + line.carGap) + len / 2);
-    const at = (x: number, y: number, z: number, ry = 0, rx = 0, rz = 0) =>
-      trs(x, y, z0 + z, ry, 1, rx, rz);
+    const carGroup = new Transform();
+    const solidB = new GeoBuilder();
+    const glass = new GeoBuilder();
+
+    const addPantograph = (zc: number, topY: number) => {
+      solidB.add(boxGeo(0.9, 0.06, 0.5), trs(0, topY + 0.02, zc), 0x3b4350);
+      for (const sx of [-1, 1]) solidB.add(cylGeo(0.07, 0.09, 0.12, 6), trs(sx * 0.3, topY + 0.1, zc), 0x9aa4b2);
+      solidB.add(tubeGeo([0, topY + 0.14, zc - 0.85], [0, topY + 0.78, zc + 0.1], 0.028, 5), undefined, 0x475569);
+      solidB.add(tubeGeo([0, topY + 0.14, zc + 0.85], [0, topY + 0.78, zc - 0.1], 0.028, 5), undefined, 0x475569);
+      solidB.add(tubeGeo([0, topY + 0.78, zc - 0.1], [0, topY + 0.62, zc + 0.15], 0.024, 5), undefined, 0x475569);
+      solidB.add(boxGeo(1.45, 0.045, 0.14), trs(0, topY + 0.82, zc + 0.02), 0x334155);
+    };
 
     // underframe, line-coloured lower hull, interior floor
     solidB.add(boxGeo(w - 0.08, 0.36, len - 0.3), at(0, 0.3, 0), 0x20252c);
@@ -655,7 +702,7 @@ export function buildVehicle(gfx: Gfx, line: LineDef): Transform {
     }
 
     // belt ring (hollow so the cabin stays open) with a crisp accent stripe
-    const beltColor = isTrain ? lc : lc;
+    const beltColor = lc;
     const stripeColor = isTrain ? 0xfbbf24 : 0xf8fafc;
     for (const sx of [-1, 1]) {
       solidB.add(boxGeo(0.1, 0.3, len - 0.02), at(sx * (w / 2 - 0.05), 0.99, 0), beltColor);
@@ -718,22 +765,10 @@ export function buildVehicle(gfx: Gfx, line: LineDef): Transform {
       }
     }
 
-    // wheels & rail bogies
-    if (rail) {
-      for (const bz of [-wheelZ, wheelZ]) {
-        solidB.add(boxGeo(w * 0.78, 0.22, 2.2), at(0, 0.36, bz), 0x1e242c);
-        for (const wz of [-0.72, 0.72]) {
-          solidB.add(cylGeo(0.1, 0.1, 2.25, 8), at(0, 0.38, bz + wz, 0, 0, Math.PI / 2), 0x475569);
-          for (const sx of [-1.08, 1.08]) {
-            solidB.add(steelWheel, at(sx, 0.38, bz + wz, 0, 0, Math.PI / 2), 0x94a3b8);
-          }
-        }
-      }
-    } else {
+    // road wheel arch cutouts
+    if (!rail) {
       for (const sx of [-1, 1]) {
         for (const wz of [-1, 1]) {
-          solidB.add(wheel, at(sx * (w / 2 - 0.1), 0.32, wz * wheelZ, 0, 0, Math.PI / 2), 0x1c2027);
-          solidB.add(hub, at(sx * (w / 2 - 0.09), 0.32, wz * wheelZ, 0, 0, Math.PI / 2), 0x8d99a8);
           solidB.add(boxGeo(0.05, 0.22, 1.02), at(sx * w / 2, 0.55, wz * wheelZ), 0x20252c);
         }
       }
@@ -766,13 +801,11 @@ export function buildVehicle(gfx: Gfx, line: LineDef): Transform {
       solidB.add(boxGeo(w - 0.04, 0.24, 0.16), at(0, 0.54, zf + 0.01), 0x262c35);
 
       if (isTrain) {
-        // sculpted locomotive nose cone, yellow safety V-chevron, top cyclops headlight & rail plow
         solidB.add(boxGeo(w - 0.16, 0.62, 0.42), at(0, 0.75, zf + 0.18, 0, -0.22), 0x1e293b);
         solidB.add(boxGeo(w - 0.24, 0.18, 0.46), at(0, 0.96, zf + 0.2), 0xfbbf24);
         solidB.add(boxGeo(w * 0.74, 0.3, 0.34), at(0, 0.26, zf + 0.22, 0, 0.38), 0x334155);
         solidB.add(boxGeo(0.46, 0.2, 0.1), at(0, h - 0.12, zf + 0.03), 0xfff6d8, 1.9);
       } else if (isMrt) {
-        // streamlined metro nose & glowing blue metro light bar
         solidB.add(boxGeo(w - 0.22, 0.48, 0.3), at(0, 0.7, zf + 0.12, 0, -0.18), lc);
         solidB.add(boxGeo(w * 0.65, 0.08, 0.1), at(0, 1.06, zf + 0.08), 0x7dd3fc, 1.4);
       }
@@ -801,42 +834,92 @@ export function buildVehicle(gfx: Gfx, line: LineDef): Transform {
       solidB.add(boxGeo(w - 0.04, 0.24, 0.14), at(0, 0.54, zr + 0.01), 0x262c35);
     }
 
-    // accordion gangway between coupled cars
-    if (k < line.cars - 1) {
-      const bz = -(k * (len + line.carGap) + len + line.carGap / 2);
-      const bh = winTop - 0.62;
-      solidB.add(boxGeo(w * 0.66, bh, line.carGap + 0.16), trs(0, 0.62 + bh / 2, bz), 0x2a3038);
-      solidB.add(boxGeo(w * 0.72, bh - 0.08, 0.12), trs(0, 0.62 + bh / 2, bz), 0x1d2229);
+    if ((line.mode === 'tram' || isLrt) && k === 0) {
+      addPantograph(0, h + 0.03);
     }
-  }
-
-  if (line.mode === 'tram' || isLrt) {
-    addPantograph(-len / 2, h + 0.03);
-  }
-  if (isTrain) {
-    addPantograph(-len / 2, h + 0.03);
-    addPantograph(-(2 * (len + line.carGap) + len / 2), h + 0.03);
-  }
-
-  if (line.mode === 'angkot') {
-    // roof luggage rack on rural feeder minibuses
-    const topY = h + 0.04;
-    const rw = w * 0.68;
-    const rl = len * 0.45;
-    solidB.add(boxGeo(rw, 0.05, 0.08), trs(0, topY + 0.12, -rl / 2), 0x334155);
-    solidB.add(boxGeo(rw, 0.05, 0.08), trs(0, topY + 0.12, rl / 2), 0x334155);
-    for (const sx of [-rw / 2, rw / 2]) {
-      solidB.add(boxGeo(0.08, 0.05, rl), trs(sx, topY + 0.12, 0), 0x334155);
-      for (const sz of [-rl / 2, 0, rl / 2]) {
-        solidB.add(cylGeo(0.035, 0.04, 0.14, 6), trs(sx, topY + 0.05, sz), 0x475569);
+    if (isTrain && (k === 0 || k === 2)) {
+      addPantograph(0, h + 0.03);
+    }
+    if (line.mode === 'angkot' && k === 0) {
+      const topY = h + 0.04;
+      const rw = w * 0.68;
+      const rl = len * 0.45;
+      solidB.add(boxGeo(rw, 0.05, 0.08), trs(0, topY + 0.12, -rl / 2), 0x334155);
+      solidB.add(boxGeo(rw, 0.05, 0.08), trs(0, topY + 0.12, rl / 2), 0x334155);
+      for (const sx of [-rw / 2, rw / 2]) {
+        solidB.add(boxGeo(0.08, 0.05, rl), trs(sx, topY + 0.12, 0), 0x334155);
+        for (const sz of [-rl / 2, 0, rl / 2]) {
+          solidB.add(cylGeo(0.035, 0.04, 0.14, 6), trs(sx, topY + 0.05, sz), 0x475569);
+        }
       }
     }
+
+    const bodyMesh = solid(gfx, solidB.build(), 0xffffff, { castShadow: true });
+    bodyMesh.frustumCulled = false;
+    const glassShell = glassMesh(gfx, glass.build(), 0x23384f, 0.6);
+    glassShell.frustumCulled = false;
+    glassShell.name = 'glass';
+    addChildren(carGroup, bodyMesh, glassShell);
+    if (k === 0) carGroup.addChild(buildVehicleSigns(gfx, line));
+
+    const frontSteerPivots: Transform[] = [];
+    const rearSteerPivots: Transform[] = [];
+    const spinWheels: Transform[] = [];
+
+    if (rail && bogieFrameGeo && wheelSetGeo) {
+      for (const bz of [wheelZ, -wheelZ]) {
+        const bogiePivot = new Transform();
+        bogiePivot.position.set(0, 0, bz);
+        bogiePivot.addChild(makeLitPart(bogieFrameGeo));
+        for (const wz of [-0.72, 0.72]) {
+          const wsNode = new Transform();
+          wsNode.position.set(0, 0.38, wz);
+          wsNode.addChild(makeLitPart(wheelSetGeo));
+          bogiePivot.addChild(wsNode);
+          spinWheels.push(wsNode);
+        }
+        carGroup.addChild(bogiePivot);
+        if (bz > 0) frontSteerPivots.push(bogiePivot);
+        else rearSteerPivots.push(bogiePivot);
+      }
+    } else if (roadWheelGeo) {
+      for (const sx of [-1, 1]) {
+        const steerPivot = new Transform();
+        steerPivot.position.set(sx * (w / 2 - 0.1), 0.32, wheelZ);
+        const fSpin = new Transform();
+        fSpin.addChild(makeLitPart(roadWheelGeo));
+        steerPivot.addChild(fSpin);
+        carGroup.addChild(steerPivot);
+        frontSteerPivots.push(steerPivot);
+        spinWheels.push(fSpin);
+
+        const rSpin = new Transform();
+        rSpin.position.set(sx * (w / 2 - 0.1), 0.32, -wheelZ);
+        rSpin.addChild(makeLitPart(roadWheelGeo));
+        carGroup.addChild(rSpin);
+        spinWheels.push(rSpin);
+      }
+    }
+
+    root.addChild(carGroup);
+    cars.push({ group: carGroup, glass: glassShell, frontSteerPivots, rearSteerPivots, spinWheels, wheelRadius });
   }
 
-  const glassShell = glassMesh(gfx, glass.build(), 0x23384f, 0.6);
-  glassShell.name = 'glass';
-  addChildren(group, solid(gfx, solidB.build(), 0xffffff, { castShadow: true }), glassShell, buildVehicleSigns(gfx, line));
-  return group;
+  const gangways: Transform[] = [];
+  if (line.cars > 1) {
+    const bh = winTop - 0.62;
+    for (let k = 0; k < line.cars - 1; k++) {
+      const gwB = new GeoBuilder();
+      gwB.add(boxGeo(w * 0.66, bh, line.carGap + 0.24), trs(0, 0.62 + bh / 2, 0), 0x2a3038);
+      gwB.add(boxGeo(w * 0.72, bh - 0.08, 0.14), trs(0, 0.62 + bh / 2, 0), 0x1d2229);
+      const gwMesh = solid(gfx, gwB.build(), 0xffffff, { castShadow: true });
+      gwMesh.frustumCulled = false;
+      root.addChild(gwMesh);
+      gangways.push(gwMesh);
+    }
+  }
+
+  return { root, cars, gangways };
 }
 
 // ---------- static props (world-space geometry, merged per chunk by the city builder) ----------
