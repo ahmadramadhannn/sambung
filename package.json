@@ -3,7 +3,7 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Sambung — Dua Kota, Satu Jaringan. Simulasi transportasi publik dua kota dalam satu provinsi.",
+  "description": "Sambung — Kota, Desa & Pedalaman. Simulasi transportasi publik dua kota, desa sekitar, dan kawasan terpencil dalam satu provinsi.",
   "scripts": {
     "dev": "vite --port 5176",
     "build": "tsc --noEmit && vite build",
