@@ -1260,6 +1260,10 @@ export class GameEngine {
   private tick = () => {
     if (this.disposed) return;
     this.raf = requestAnimationFrame(this.tick);
+    if (document.hidden) {
+      this.lastFrame = performance.now();
+      return;
+    }
     const now = performance.now();
     const rawDt = (now - this.lastFrame) / 1000;
     const dt = Math.min(rawDt, 0.05);

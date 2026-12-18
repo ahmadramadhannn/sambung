@@ -56,7 +56,6 @@ export default function App() {
     await nextPaint();
     try {
       const [{ GameEngine }, { GameHud }] = await loadGame();
-      await nextPaint();
       const host = stageRef.current;
       if (!host) throw new Error('stage unavailable');
       const engine = new GameEngine(host);

@@ -238,8 +238,14 @@ export interface ArtSpec {
   extra?: string[];
 }
 
-const ART_PX: Record<ArtKind, [number, number]> = {
+const ART_BASE: Record<ArtKind, [number, number]> = {
   header: [512, 90],
+  badge: [128, 128],
+  posterRoute: [256, 332],
+  posterBrand: [256, 332],
+};
+const ART_PX: Record<ArtKind, [number, number]> = {
+  header: [320, 56],
   badge: [128, 128],
   posterRoute: [256, 332],
   posterBrand: [256, 332],
@@ -247,6 +253,9 @@ const ART_PX: Record<ArtKind, [number, number]> = {
 const ART_PAD = 1.5;
 
 function paintArt(ctx: CanvasRenderingContext2D, spec: ArtSpec, w: number, h: number) {
+  const [bw, bh] = ART_BASE[spec.kind];
+  ctx.save();
+  ctx.scale(w / bw, h / bh);
   if (spec.kind === 'header') {
     ctx.fillStyle = '#ffffff';
     roundRect(ctx, 3, 3, w - 6, h - 6, 16);
@@ -366,6 +375,7 @@ function paintArt(ctx: CanvasRenderingContext2D, spec: ArtSpec, w: number, h: nu
     roundRect(ctx, 3, 3, w - 6, h - 6, 14);
     ctx.stroke();
   }
+  ctx.restore();
 }
 
 function artKey(s: ArtSpec): string {
@@ -394,8 +404,10 @@ export class StopArtAtlas {
     let rowH = 0;
     let usedW = 0;
     const placed: { key: string; spec: ArtSpec; x: number; y: number; w: number; h: number }[] = [];
-    for (const [key, spec] of uniq) {
-      const [w, h] = ART_PX[spec.kind];
+    const ordered = [...uniq.entries()]
+      .map(([key, spec]) => ({ key, spec, w: ART_PX[spec.kind][0], h: ART_PX[spec.kind][1] }))
+      .sort((a, b) => b.h - a.h || b.w - a.w);
+    for (const { key, spec, w, h } of ordered) {
       if (cx + w > MAXW) {
         cx = 0;
         cy += rowH;
@@ -543,6 +555,8 @@ export function frontDoorS(mode: LineMode, len: number): number {
   return -(len / 2 - maxZ);
 }
 
+const vehicleSignTextures = new WeakMap<Gfx, Map<string, Texture>>();
+
 function buildVehicleSigns(gfx: Gfx, line: LineDef): Mesh {
   const gl = gfx.gl;
   const w = line.carW;
@@ -552,26 +566,35 @@ function buildVehicleSigns(gfx: Gfx, line: LineDef): Mesh {
   const bandY = winTop + (h - winTop) * 0.5;
   const W = 512;
   const H = 192;
-  const canvas = document.createElement('canvas');
-  canvas.width = W;
-  canvas.height = H;
-  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
-  const label = `${line.code} · ${line.name}`;
-  // top strip: front destination LED
-  ctx.fillStyle = '#0a0d12';
-  ctx.fillRect(0, 0, W, 96);
-  ctx.fillStyle = '#ffb42e';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  setFittedFont(ctx, label, 800, 54, W - 44, FONT);
-  ctx.fillText(label, W / 2, 50);
-  // bottom strip: side route plate
-  ctx.fillStyle = line.color;
-  ctx.fillRect(0, 96, W, 96);
-  ctx.fillStyle = '#ffffff';
-  setFittedFont(ctx, label, 800, 48, W - 44, FONT);
-  ctx.fillText(label, W / 2, 146);
-  const tex = canvasTexture(gl, canvas);
+  let cache = vehicleSignTextures.get(gfx);
+  if (!cache) {
+    cache = new Map();
+    vehicleSignTextures.set(gfx, cache);
+  }
+  let tex = cache.get(line.id);
+  if (!tex) {
+    const canvas = document.createElement('canvas');
+    canvas.width = W;
+    canvas.height = H;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+    const label = `${line.code} · ${line.name}`;
+    // top strip: front destination LED
+    ctx.fillStyle = '#0a0d12';
+    ctx.fillRect(0, 0, W, 96);
+    ctx.fillStyle = '#ffb42e';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    setFittedFont(ctx, label, 800, 54, W - 44, FONT);
+    ctx.fillText(label, W / 2, 50);
+    // bottom strip: side route plate
+    ctx.fillStyle = line.color;
+    ctx.fillRect(0, 96, W, 96);
+    ctx.fillStyle = '#ffffff';
+    setFittedFont(ctx, label, 800, 48, W - 44, FONT);
+    ctx.fillText(label, W / 2, 146);
+    tex = canvasTexture(gl, canvas);
+    cache.set(line.id, tex);
+  }
   const u0 = 2 / W;
   const u1 = 1 - 2 / W;
   const quad = (wq: number, hq: number, row: 0 | 1) => {

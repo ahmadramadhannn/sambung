@@ -31,6 +31,50 @@ function rankFor(points: number): string {
   return 'Warga Sambung';
 }
 
+// These isolated subscriptions keep the per-frame clock tick from re-rendering the whole HUD.
+function ClockChip() {
+  const minute = useGame((s) => Math.floor(s.clockMinutes));
+  const weather = useGame((s) => s.weather);
+  const ruralNightService = useGame((s) => s.policies.ruralNightService);
+  const mDay = ((minute % 1440) + 1440) % 1440;
+  const ruralClosed = mDay >= 19 * 60 && !ruralNightService;
+  return (
+    <div className={`clock-chip ${weather === 'rain' ? 'clock-rain' : ''}`}>
+      <b>{formatClock(minute)}</b>
+      <span>{weather === 'rain' ? 'Hujan' : mDay >= 17 * 60 + 30 && mDay < 19 * 60 ? 'Senja' : mDay >= 19 * 60 || mDay < 5 * 60 + 30 ? 'Malam' : 'Cerah'}</span>
+      {ruralClosed && <em className="clock-warn">Angkot tutup</em>}
+    </div>
+  );
+}
+
+function MissionRemaining({ deadline }: { deadline: number }) {
+  const remaining = useGame((s) => Math.max(0, Math.ceil(deadline - s.clockMinutes)));
+  return <>{remaining}</>;
+}
+
+function MissionChip({ activeMission, onCancel }: { activeMission: NonNullable<ReturnType<typeof useGame.getState>['activeMission']>; onCancel: () => void }) {
+  const missionRemaining = useGame((s) => Math.max(0, Math.ceil(activeMission.deadlineClock - s.clockMinutes)));
+  return (
+    <div className={`mission-chip ${missionRemaining <= 12 ? 'mission-urgent' : ''}`}>
+      <div className="mission-chip-body">
+        <span className="mission-chip-label">
+          Misi · Sisa {missionRemaining} mnt (batas {formatClock(activeMission.deadlineClock)})
+        </span>
+        <b>{activeMission.def.title}</b>
+        <span>
+          {activeMission.stage === 'to-pickup'
+            ? `Ambil muatan di ${activeMission.def.originStopName}`
+            : `Antar ke ${activeMission.def.destinationStopName}`}
+          {activeMission.def.cargoLabel ? ` · ${activeMission.def.cargoLabel}` : ''}
+        </span>
+      </div>
+      <button className="journey-cancel" onClick={onCancel} title="Batalkan misi harian">
+        Batal
+      </button>
+    </div>
+  );
+}
+
 export function GameHud({ engine }: { engine: GameEngine }) {
   const phase = useGame((s) => s.phase);
   const city = useGame((s) => s.city);
@@ -50,9 +94,6 @@ export function GameHud({ engine }: { engine: GameEngine }) {
   const onBike = useGame((s) => s.onBike);
   const tappedIn = useGame((s) => s.tappedIn);
   const dayPassActive = useGame((s) => s.dayPassActive);
-  const clockMinutes = useGame((s) => s.clockMinutes);
-  const weather = useGame((s) => s.weather);
-  const policies = useGame((s) => s.policies);
   const disruptions = useGame((s) => s.disruptions);
   const messyMode = useGame((s) => s.messyMode);
   const persona = useGame((s) => s.persona);
@@ -101,9 +142,6 @@ export function GameHud({ engine }: { engine: GameEngine }) {
   const doneCount = TASKS.filter((t) => tasks[t.id]).length;
   const playing = phase === 'playing';
   const anyModal = showMap || showHelp || showMissions || showScorecard || !!journeyPicker;
-  const mDay = ((clockMinutes % 1440) + 1440) % 1440;
-  const ruralClosed = mDay >= 19 * 60 && !policies.ruralNightService;
-  const missionRemaining = activeMission ? Math.max(0, Math.ceil(activeMission.deadlineClock - clockMinutes)) : 0;
 
   const personaDef = getPersona(persona);
   const anyDisruption = disruptions.floodCisambung || disruptions.lrtSignalFault || disruptions.rushHourGridlock;
@@ -121,11 +159,7 @@ export function GameHud({ engine }: { engine: GameEngine }) {
               </div>
             </div>
 
-            <div className={`clock-chip ${weather === 'rain' ? 'clock-rain' : ''}`}>
-              <b>{formatClock(clockMinutes)}</b>
-              <span>{weather === 'rain' ? 'Hujan' : mDay >= 17 * 60 + 30 && mDay < 19 * 60 ? 'Senja' : mDay >= 19 * 60 || mDay < 5 * 60 + 30 ? 'Malam' : 'Cerah'}</span>
-              {ruralClosed && <em className="clock-warn">Angkot tutup</em>}
-            </div>
+            <ClockChip />
 
             {persona !== 'umum' && <div className="mode-chip mode-persona">Profil · {personaDef.badge}</div>}
             {messyMode && <div className="mode-chip mode-messy">Mode Dunia Nyata</div>}
@@ -147,25 +181,7 @@ export function GameHud({ engine }: { engine: GameEngine }) {
               </div>
             )}
 
-            {activeMission && (
-              <div className={`mission-chip ${missionRemaining <= 12 ? 'mission-urgent' : ''}`}>
-                <div className="mission-chip-body">
-                  <span className="mission-chip-label">
-                    Misi · Sisa {missionRemaining} mnt (batas {formatClock(activeMission.deadlineClock)})
-                  </span>
-                  <b>{activeMission.def.title}</b>
-                  <span>
-                    {activeMission.stage === 'to-pickup'
-                      ? `Ambil muatan di ${activeMission.def.originStopName}`
-                      : `Antar ke ${activeMission.def.destinationStopName}`}
-                    {activeMission.def.cargoLabel ? ` · ${activeMission.def.cargoLabel}` : ''}
-                  </span>
-                </div>
-                <button className="journey-cancel" onClick={() => cancelMission()} title="Batalkan misi harian">
-                  Batal
-                </button>
-              </div>
-            )}
+            {activeMission && <MissionChip activeMission={activeMission} onCancel={() => cancelMission()} />}
 
             {activeJourney && !riding && (
               <div className="journey-chip" style={{ borderColor: activeJourney.color }}>
@@ -289,7 +305,7 @@ export function GameHud({ engine }: { engine: GameEngine }) {
                     </div>
                     <div className="guide-sub">
                       {activeMission
-                        ? `${activeMission.def.title} · sisa ${missionRemaining} menit`
+                        ? <>{activeMission.def.title} · sisa <MissionRemaining deadline={activeMission.deadlineClock} /> menit</>
                         : 'Uji hidup tanpa mobil lewat misi harian & Evaluasi Provinsi (K)'}
                     </div>
                   </div>
