@@ -3,6 +3,7 @@ import {
   WORLD,
   getGroundY,
   riverClearance,
+  resolveCircleObb,
   TOWER_CENTER,
   RAIL_BRIDGE_DEFS,
   RAIL_CROSSINGS,
@@ -50,6 +51,13 @@ export interface CrossingStatus {
   anyActiveNearPlayer: boolean;
 }
 
+export interface EnvVisualState {
+  urbanPriority: boolean;
+  rain: boolean;
+  carRatio: number;
+  gridlock: boolean;
+}
+
 export interface CityVisuals {
   update(
     camera: Camera,
@@ -59,7 +67,9 @@ export interface CityVisuals {
     dt?: number,
     sims?: readonly VehicleSim[],
     playerTappedIn?: boolean,
+    envState?: EnvVisualState,
   ): CrossingStatus;
+  resolveCarCollisions(x: number, z: number, r: number): [number, number];
 }
 
 const Y_WATER = 0.015;
@@ -579,6 +589,51 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
       scene.addChild(dirtMesh);
     }
   }
+
+  // Dedicated crimson bus & tram priority lanes (visible when `urbanPriority` policy is enabled)
+  const busLaneMesh = (() => {
+    const gb = new GeoBuilder();
+    const Y_BL = Y_ROAD + 0.022;
+    const Y_BL_LINE = Y_ROAD + 0.026;
+    const addLaneSeg = (x0: number, z0: number, x1: number, z1: number, width: number, stripeOff: number) => {
+      const dx = x1 - x0;
+      const dz = z1 - z0;
+      const horizontal = Math.abs(dx) >= Math.abs(dz);
+      if (horizontal) {
+        const minX = Math.min(x0, x1);
+        const maxX = Math.max(x0, x1);
+        const cz = (z0 + z1) / 2;
+        gb.add(planeXZ(maxX - minX, width), trs((minX + maxX) / 2, Y_BL, cz), 0x991b1b);
+        gb.add(planeXZ(maxX - minX, 0.14), trs((minX + maxX) / 2, Y_BL_LINE, cz + stripeOff), 0xfacc15);
+      } else {
+        const minZ = Math.min(z0, z1);
+        const maxZ = Math.max(z0, z1);
+        const cx = (x0 + x1) / 2;
+        gb.add(planeXZ(width, maxZ - minZ), trs(cx, Y_BL, (minZ + maxZ) / 2), 0x991b1b);
+        gb.add(planeXZ(0.14, maxZ - minZ), trs(cx + stripeOff, Y_BL_LINE, (minZ + maxZ) / 2), 0xfacc15);
+      }
+    };
+    // T1 tram southern loop (±120, 120..240)
+    addLaneSeg(-120, 120, 120, 120, 3.1, -1.55);
+    addLaneSeg(-120, 240, 120, 240, 3.1, 1.55);
+    addLaneSeg(-120, 120, -120, 240, 3.1, -1.55);
+    addLaneSeg(120, 120, 120, 240, 3.1, 1.55);
+    // B1 northern bus loop (±240, -360..-120)
+    addLaneSeg(-240, -360, 240, -360, 3.2, -1.6);
+    addLaneSeg(-240, -120, 240, -120, 3.2, 1.6);
+    addLaneSeg(-240, -360, -240, -120, 3.2, -1.6);
+    addLaneSeg(240, -360, 240, -120, 3.2, 1.6);
+    // B2 southern bus loop (-242.6..357.4, 122.6..357.4)
+    addLaneSeg(-242.6, 122.6, 357.4, 122.6, 3.2, 1.6);
+    addLaneSeg(-242.6, 357.4, 357.4, 357.4, 3.2, -1.6);
+    addLaneSeg(-242.6, 122.6, -242.6, 357.4, 3.2, 1.6);
+    addLaneSeg(357.4, 122.6, 357.4, 357.4, 3.2, -1.6);
+    const mesh = decalMesh(gfx, gb.build(), 460, 760);
+    mesh.renderOrder = 3;
+    mesh.visible = false;
+    scene.addChild(mesh);
+    return mesh;
+  })();
 
   {
     const corridors = new GeoBuilder();
@@ -1397,6 +1452,150 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
     [-1, 1],
   ];
 
+  // ---------- dynamic private road traffic ----------
+
+  interface TrafficLoop {
+    pts: [number, number][];
+    segs: { x0: number; z0: number; x1: number; z1: number; len: number; yaw: number }[];
+    totalLen: number;
+  }
+  const makeTrafficLoop = (pts: [number, number][]): TrafficLoop => {
+    const segs: TrafficLoop['segs'] = [];
+    let totalLen = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const [x0, z0] = pts[i];
+      const [x1, z1] = pts[(i + 1) % pts.length];
+      const len = Math.hypot(x1 - x0, z1 - z0);
+      const yaw = Math.atan2(x1 - x0, z1 - z0);
+      segs.push({ x0, z0, x1, z1, len, yaw });
+      totalLen += len;
+    }
+    return { pts, segs, totalLen };
+  };
+  const sampleTrafficLoop = (loop: TrafficLoop, s: number): { x: number; z: number; yaw: number } => {
+    let rem = ((s % loop.totalLen) + loop.totalLen) % loop.totalLen;
+    for (const seg of loop.segs) {
+      if (rem <= seg.len) {
+        const t = rem / (seg.len || 1);
+        return { x: seg.x0 + (seg.x1 - seg.x0) * t, z: seg.z0 + (seg.z1 - seg.z0) * t, yaw: seg.yaw };
+      }
+      rem -= seg.len;
+    }
+    const last = loop.segs[0];
+    return { x: last.x0, z: last.z0, yaw: last.yaw };
+  };
+
+  const trafficLoops: TrafficLoop[] = [
+    makeTrafficLoop([
+      [-357, -357],
+      [357, -357],
+      [357, -123],
+      [-357, -123],
+    ]),
+    makeTrafficLoop([
+      [-117, -237],
+      [117, -237],
+      [117, -123],
+      [-117, -123],
+    ]),
+    makeTrafficLoop([
+      [-357, 123],
+      [357, 123],
+      [357, 357],
+      [-357, 357],
+    ]),
+    makeTrafficLoop([
+      [-237, -357],
+      [237, -357],
+      [237, 357],
+      [-237, 357],
+    ]),
+  ];
+
+  const buildCarGeo = (): RawGeo => {
+    const gb = new GeoBuilder();
+    // Tintable chassis & cabin (emissive=0 => aTint.a = 0 picks up instanceColor)
+    gb.add(boxGeo(1.84, 0.62, 4.05), trs(0, 0.56, 0), 0xffffff, 0);
+    gb.add(boxGeo(1.56, 0.54, 2.0), trs(0, 1.12, -0.15), 0xffffff, 0);
+    // Baked cabin glass, wheels & lights (emissive=1 => aTint.a = 1 keeps baked color in litInstColor)
+    gb.add(boxGeo(1.6, 0.42, 1.82), trs(0, 1.11, -0.15), 0x1e293b, 1);
+    gb.add(boxGeo(1.42, 0.14, 0.06), trs(0, 0.66, 2.03), 0xfef9c3, 1);
+    gb.add(boxGeo(1.42, 0.14, 0.06), trs(0, 0.66, -2.03), 0xdc2626, 1);
+    for (const wx of [-0.88, 0.88]) {
+      for (const wz of [-1.22, 1.22]) {
+        gb.add(cylGeo(0.32, 0.32, 0.24, 10), trs(wx, 0.32, wz, 0, 1, 0, Math.PI / 2), 0x18181b, 1);
+      }
+    }
+    return gb.build();
+  };
+
+  const CAR_COLORS = [0xe2e8f0, 0x94a3b8, 0x334155, 0x1e3a8a, 0x991b1b, 0x0f766e, 0xd97706, 0x475569];
+  const MAX_CARS = 40;
+  const carInstData = makeInstanced(gl, buildCarGeo(), MAX_CARS, true);
+  const carZeroMat = new Mat4();
+  carZeroMat[0] = 0;
+  carZeroMat[5] = 0;
+  carZeroMat[10] = 0;
+  interface RoadCar {
+    loopIdx: number;
+    s: number;
+    speed: number;
+    x: number;
+    z: number;
+    yaw: number;
+    active: boolean;
+  }
+  const roadCars: RoadCar[] = [];
+  for (let i = 0; i < MAX_CARS; i++) {
+    const loopIdx = i % trafficLoops.length;
+    const loop = trafficLoops[loopIdx];
+    const slotInLoop = Math.floor(i / trafficLoops.length);
+    const carsPerLoop = Math.ceil(MAX_CARS / trafficLoops.length);
+    const s = ((slotInLoop + 0.35 * hash(i, loopIdx, 4)) / carsPerLoop) * loop.totalLen;
+    const p = sampleTrafficLoop(loop, s);
+    carInstData.setColor(i, CAR_COLORS[i % CAR_COLORS.length]);
+    carInstData.setMatrix(i, trs(p.x, Y_ROAD, p.z, p.yaw));
+    roadCars.push({
+      loopIdx,
+      s,
+      speed: 11.5 + (i % 5) * 1.4,
+      x: p.x,
+      z: p.z,
+      yaw: p.yaw,
+      active: true,
+    });
+  }
+  carInstData.flush();
+  const trafficCarMesh = instancedMesh(gfx, carInstData, gfx.litInstColor, true);
+  setLitMaterial(trafficCarMesh, gfx.litInstColor, [1, 1, 1]);
+  trafficCarMesh.frustumCulled = false;
+  scene.addChild(trafficCarMesh);
+
+  // ---------- 3D rain particles ----------
+
+  const RAIN_COUNT = 260;
+  const rainData = makeInstanced(gl, boxGeo(0.032, 0.95, 0.032), RAIN_COUNT, false);
+  interface RainDrop {
+    ox: number;
+    oy: number;
+    oz: number;
+    speed: number;
+  }
+  const rainDrops: RainDrop[] = [];
+  for (let i = 0; i < RAIN_COUNT; i++) {
+    const ox = (hash(i, 1, 9) - 0.5) * 44;
+    const oz = (hash(i, 2, 9) - 0.5) * 44;
+    const oy = hash(i, 3, 9) * 20;
+    rainDrops.push({ ox, oy, oz, speed: 22 + hash(i, 4, 9) * 8 });
+    rainData.setMatrix(i, trs(0, oy, 0));
+  }
+  rainData.flush();
+  const rainMesh = instancedMesh(gfx, rainData, gfx.litInst, false);
+  setLitMaterial(rainMesh, gfx.litInst, 0xcbd5e1);
+  rainMesh.frustumCulled = false;
+  rainMesh.visible = false;
+  scene.addChild(rainMesh);
+
   // ---------- per-frame ----------
 
   const shadowCam = gfx.shadowCam;
@@ -1414,9 +1613,63 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
   let animTime = 0;
 
   return {
-    update(camera, fx, fz, yaw, dt = 0.016, sims = [], playerTappedIn = false) {
+    resolveCarCollisions(x, z, r) {
+      let nx = x;
+      let nz = z;
+      for (const car of roadCars) {
+        if (!car.active) continue;
+        if (Math.abs(nx - car.x) > 3.2 + r || Math.abs(nz - car.z) > 3.2 + r) continue;
+        [nx, nz] = resolveCircleObb(nx, nz, r, car.x, car.z, 0.96, 2.08, Math.cos(car.yaw), Math.sin(car.yaw));
+      }
+      return [nx, nz];
+    },
+
+    update(camera, fx, fz, yaw, dt = 0.016, sims = [], playerTappedIn = false, envState) {
       animTime += dt;
       sky.position.copy(camera.position);
+
+      const urbanPriority = envState?.urbanPriority ?? false;
+      if (busLaneMesh.visible !== urbanPriority) busLaneMesh.visible = urbanPriority;
+
+      // Update dynamic private cars scaled by pro-transit policies
+      const carRatio = envState?.carRatio ?? 0.78;
+      const activeCars = Math.max(0, Math.min(MAX_CARS, Math.round(MAX_CARS * carRatio)));
+      const trafficSpeedFactor = envState?.gridlock ? 0.3 : 1;
+      for (let i = 0; i < MAX_CARS; i++) {
+        const car = roadCars[i];
+        const shouldActive = i < activeCars;
+        if (!shouldActive) {
+          if (car.active) {
+            car.active = false;
+            carInstData.setMatrix(i, carZeroMat);
+          }
+          continue;
+        }
+        car.active = true;
+        const loop = trafficLoops[car.loopIdx];
+        car.s = (car.s + car.speed * trafficSpeedFactor * dt) % loop.totalLen;
+        const p = sampleTrafficLoop(loop, car.s);
+        car.x = p.x;
+        car.z = p.z;
+        car.yaw = p.yaw;
+        carInstData.setMatrix(i, trs(p.x, Y_ROAD, p.z, p.yaw));
+      }
+      carInstData.flush();
+
+      // Update 3D falling rain streaks around camera
+      const isRain = envState?.rain ?? false;
+      rainMesh.visible = isRain;
+      if (isRain) {
+        const cx = camera.position.x + Math.sin(yaw) * 10;
+        const cz = camera.position.z + Math.cos(yaw) * 10;
+        for (let i = 0; i < RAIN_COUNT; i++) {
+          const drop = rainDrops[i];
+          drop.oy -= drop.speed * dt;
+          if (drop.oy < 0.2) drop.oy += 20;
+          rainData.setMatrix(i, trs(cx + drop.ox, drop.oy, cz + drop.oz, 0, 1, 0, 0.08));
+        }
+        rainData.flush();
+      }
       if (labelPos) {
         const q = camera.quaternion;
         labelRight.set(1, 0, 0).applyQuaternion(q);

@@ -51,14 +51,38 @@ export function getStop(id: string): StopInfo | undefined {
   return STOP_BY_ID.get(id);
 }
 
-function rideLeg(lineId: string, from: StopInfo, to: StopInfo): JourneyLeg | null {
+export interface DisruptionFlags {
+  floodCisambung: boolean;
+  lrtSignalFault: boolean;
+  rushHourGridlock: boolean;
+}
+
+export interface PlanOptions {
+  integratedFare?: boolean;
+  urbanPriority?: boolean;
+  allowRural?: boolean;
+  disruptions?: DisruptionFlags;
+  personaId?: 'umum' | 'lansia' | 'shift-malam' | 'pedagang';
+}
+
+function rideLeg(lineId: string, from: StopInfo, to: StopInfo, opts?: PlanOptions): JourneyLeg | null {
   const line = LINES.find((candidate) => candidate.id === lineId);
   if (!line || from.lineId !== lineId || to.lineId !== lineId) return null;
+  if (opts?.allowRural === false && line.mode === 'angkot') return null;
+  if (opts?.disruptions?.floodCisambung && line.id === 'd2') return null;
   const fromIdx = line.stops.findIndex((stop) => stop.id === from.id);
   const toIdx = line.stops.findIndex((stop) => stop.id === to.id);
   if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return null;
   const stopCount = (toIdx - fromIdx + line.stops.length) % line.stops.length;
   const distance = (to.s - from.s + line.length) % line.length;
+  let speedMult = opts?.urbanPriority && (line.mode === 'bus' || line.mode === 'tram') ? 1.22 : 1;
+  if (opts?.disruptions?.lrtSignalFault && line.id === 'lrt') speedMult *= 0.5;
+  if (opts?.disruptions?.rushHourGridlock) {
+    if ((line.mode === 'bus' || line.mode === 'tram') && !opts.urbanPriority) speedMult *= 0.58;
+    else if (line.mode === 'angkot') speedMult *= 0.72;
+  }
+  const fareMult = opts?.personaId === 'lansia' ? 0.5 : 1;
+  const fare = Math.round((MODE_FARE[line.mode] * fareMult) / 500) * 500;
   return {
     lineId,
     code: line.code,
@@ -69,15 +93,17 @@ function rideLeg(lineId: string, from: StopInfo, to: StopInfo): JourneyLeg | nul
     toStop: to,
     stopCount,
     distance,
-    duration: distance / line.speed + Math.max(0, stopCount - 1) * line.dwell,
-    fare: MODE_FARE[line.mode],
+    duration: distance / (line.speed * speedMult) + Math.max(0, stopCount - 1) * line.dwell,
+    fare,
   };
 }
 
-export function planJourney(fromId: string, destinationId: string): JourneyPlan | null {
+export function planJourney(fromId: string, destinationId: string, opts?: PlanOptions): JourneyPlan | null {
   const from = STOP_BY_ID.get(fromId);
   const destination = STOP_BY_ID.get(destinationId);
   if (!from || !destination || clusterId(from) === clusterId(destination)) return null;
+
+  const transferExtra = opts?.personaId === 'lansia' ? 28 : opts?.personaId === 'pedagang' ? 12 : 0;
 
   interface Node {
     id: string;
@@ -110,13 +136,13 @@ export function planJourney(fromId: string, destinationId: string): JourneyPlan 
     const fromIdx = line.stops.findIndex((candidate) => candidate.id === stop.id);
     for (let step = 1; step < line.stops.length; step++) {
       const to = line.stops[(fromIdx + step) % line.stops.length];
-      const leg = rideLeg(line.id, stop, to);
+      const leg = rideLeg(line.id, stop, to, opts);
       if (leg) push(to.id, current.cost + leg.duration, leg);
     }
 
     for (const transfer of CLUSTERS.get(clusterId(stop)) ?? []) {
       if (transfer.id !== stop.id) {
-        const walkCost = 15 + Math.hypot(stop.x - transfer.x, stop.z - transfer.z) / 3.8;
+        const walkCost = 15 + transferExtra + Math.hypot(stop.x - transfer.x, stop.z - transfer.z) / 3.8;
         push(transfer.id, current.cost + walkCost, null);
       }
     }
@@ -147,18 +173,28 @@ export function planJourney(fromId: string, destinationId: string): JourneyPlan 
     }
   }
 
+  if (opts?.integratedFare && merged.length > 1) {
+    for (let i = 1; i < merged.length; i++) {
+      merged[i].fare = Math.round((merged[i].fare * 0.5) / 500) * 500;
+    }
+  }
+  let totalFare = merged.reduce((sum, leg) => sum + leg.fare, 0);
+  if (opts?.integratedFare && totalFare > 10000) {
+    totalFare = 10000;
+  }
+
   return {
     destinationId,
     destinationName: destination.name,
     legs: merged,
-    totalFare: merged.reduce((sum, leg) => sum + leg.fare, 0),
+    totalFare,
     totalDistance: merged.reduce((sum, leg) => sum + leg.distance, 0),
     totalDuration: merged.reduce((sum, leg) => sum + leg.duration, 0),
     transfers: Math.max(0, merged.length - 1),
   };
 }
 
-export function destinationOptions(fromId: string): { id: string; name: string }[] {
+export function destinationOptions(fromId: string, opts?: PlanOptions): { id: string; name: string }[] {
   const from = STOP_BY_ID.get(fromId);
   if (!from) return [];
   const seen = new Set<string>();
@@ -170,8 +206,8 @@ export function destinationOptions(fromId: string): { id: string; name: string }
     options.push({ id: stop.id, name: stop.name });
   }
   return options.sort((a, b) => {
-    const pa = planJourney(fromId, a.id);
-    const pb = planJourney(fromId, b.id);
+    const pa = planJourney(fromId, a.id, opts);
+    const pb = planJourney(fromId, b.id, opts);
     return (pa?.totalDuration ?? Infinity) - (pb?.totalDuration ?? Infinity);
   });
 }

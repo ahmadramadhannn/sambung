@@ -297,7 +297,7 @@ function buildMrt(): LineDef {
     isLoop: false,
     pts,
     stopSpecs: specs,
-    speed: 23,
+    speed: 24.5,
     dwell: 2.6,
     cars: 3,
     carLen: 16,
@@ -337,7 +337,7 @@ function buildLrt(): LineDef {
     isLoop: false,
     pts,
     stopSpecs: specs,
-    speed: 18.5,
+    speed: 20.0,
     dwell: 2.4,
     cars: 2,
     carLen: 12,
@@ -405,7 +405,7 @@ function buildB1(): LineDef {
       { name: 'Alun-Alun Utara', x: 40, z: -128.5, dir: 0, toward: 'Loop Utara' },
       { name: 'Kampus Utara', x: -180, z: -108.5, dir: 0, toward: 'Loop Utara' },
     ],
-    speed: 14.5,
+    speed: 15.5,
     dwell: 2.0,
     cars: 1,
     carLen: 11,
@@ -441,7 +441,7 @@ function buildB2(): LineDef {
       { name: 'Taman Selatan', x: -300, z: 351.5, dir: 0, toward: 'Loop Selatan', sFixed: 1429.5 },
       { name: 'Pasar Lama', x: -231.5, z: 180, dir: 0, toward: 'Loop Selatan' },
     ],
-    speed: 14.5,
+    speed: 15.5,
     dwell: 2.0,
     cars: 1,
     carLen: 11,
@@ -477,7 +477,7 @@ function buildD1(): LineDef {
       { name: 'Desa Sukamaju', x: -18, z: -608, dir: 0, toward: 'Loop Desa Utara' },
       { name: 'Sawah Utara', x: -8, z: -490, dir: 0, toward: 'Loop Desa Utara' },
     ],
-    speed: 13.0,
+    speed: 13.5,
     dwell: 2.0,
     cars: 1,
     carLen: 6.8,
@@ -515,15 +515,15 @@ function buildD2(): LineDef {
       { name: 'Selatan Timur', x: 368, z: 200, dir: 0, toward: 'Loop Timur & Situ' },
       { name: 'Harapan Timur', x: 368, z: -18, dir: 0, toward: 'Loop Timur & Situ' },
     ],
-    speed: 13.0,
+    speed: 13.5,
     dwell: 2.0,
     cars: 1,
     carLen: 6.8,
     carGap: 0,
     carW: 2.2,
     carH: 2.55,
-    vehicleCount: 4,
-    phases: [0.04, 0.29, 0.54, 0.79],
+    vehicleCount: 3,
+    phases: [0.04, 0.37, 0.7],
     cornerRadius: 5.0,
   });
 }
@@ -554,15 +554,15 @@ function buildD3(): LineDef {
       { name: 'Sawah Barat', x: -608, z: 520, dir: 0, toward: 'Loop Barat & Selatan' },
       { name: 'Desa Cikaret', x: -32, z: 608, dir: 0, toward: 'Loop Barat & Selatan' },
     ],
-    speed: 13.0,
+    speed: 13.5,
     dwell: 2.0,
     cars: 1,
     carLen: 6.8,
     carGap: 0,
     carW: 2.2,
     carH: 2.55,
-    vehicleCount: 4,
-    phases: [0.06, 0.31, 0.56, 0.81],
+    vehicleCount: 3,
+    phases: [0.06, 0.39, 0.72],
     cornerRadius: 5.0,
   });
 }
@@ -592,7 +592,7 @@ function buildK1(): LineDef {
       { name: 'Harapan Barat', x: -419.5, z: -32, dir: 0, toward: 'Loop Komuter', canopy: true },
       { name: 'Kampung Lereng', x: -419.5, z: -320, dir: 0, toward: 'Loop Komuter', canopy: true },
     ],
-    speed: 29,
+    speed: 29.5,
     dwell: 3.0,
     cars: 4,
     carLen: 15,
@@ -629,6 +629,8 @@ export class VehicleSim {
   dwell = 0;
   atStop: StopInfo | null = null;
   nextIdx = 0;
+  active = true;
+  offDuty = false;
 
   constructor(line: LineDef, phase: number) {
     this.line = line;
@@ -638,7 +640,13 @@ export class VehicleSim {
     if (this.nextIdx < 0) this.nextIdx = 0;
   }
 
-  update(dt: number) {
+  update(dt: number, speedMult = 1, inService = true) {
+    if (!this.active) return;
+    if (inService && this.offDuty) {
+      this.offDuty = false;
+    }
+    if (this.offDuty) return;
+
     const line = this.line;
     const L = line.length;
     if (this.dwell > 0) {
@@ -647,13 +655,16 @@ export class VehicleSim {
         this.dwell = 0;
         this.atStop = null;
         this.nextIdx = (this.nextIdx + 1) % line.stops.length;
+        if (!inService) {
+          this.offDuty = true;
+        }
       }
       return;
     }
     const target = line.stops[this.nextIdx];
     let dist = target.s - this.s;
     if (dist <= 0) dist += L;
-    const step = line.speed * dt;
+    const step = line.speed * speedMult * dt;
     if (dist <= step) {
       this.travelled += dist;
       this.s = target.s;
@@ -725,5 +736,5 @@ export class VehicleSim {
 }
 
 export function isBoardable(sim: VehicleSim, stopId: string): boolean {
-  return sim.atStop !== null && sim.atStop.id === stopId;
+  return sim.active && !sim.offDuty && sim.atStop !== null && sim.atStop.id === stopId;
 }
