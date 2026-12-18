@@ -1774,7 +1774,7 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
   };
 
   const CAR_COLORS = [0xe2e8f0, 0x94a3b8, 0x334155, 0x1e3a8a, 0x991b1b, 0x0f766e, 0xd97706, 0x475569];
-  const MAX_CARS = 40;
+  const MAX_CARS = 20;
   const carInstData = makeInstanced(gl, buildCarGeo(), MAX_CARS, true);
   const carZeroMat = new Mat4();
   carZeroMat[0] = 0;
