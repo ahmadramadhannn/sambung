@@ -64,8 +64,6 @@ kbd {
   padding: 24px;
   overflow: auto;
   background: radial-gradient(1200px 700px at 50% 20%, rgba(8, 20, 40, 0.35), rgba(4, 8, 18, 0.78));
-  backdrop-filter: blur(2px);
-  animation: fadeIn 0.6s ease;
 }
 
 .start-card {
@@ -191,10 +189,46 @@ kbd {
   transform: translateY(0);
 }
 
+.start-btn:disabled {
+  cursor: progress;
+  opacity: 0.75;
+}
+
 .start-hint {
   margin: 14px 0 0;
   font-size: 12px;
   color: #64748b;
+}
+
+/* ---------- loading screen ---------- */
+
+.loading-card {
+  width: min(420px, 100%);
+  padding: 44px 32px 38px;
+}
+
+.loading-spinner {
+  width: 42px;
+  height: 42px;
+  margin: 0 auto 20px;
+  border-radius: 50%;
+  border: 3px solid rgba(125, 211, 252, 0.22);
+  border-top-color: #38bdf8;
+  animation: spin 0.8s linear infinite;
+}
+
+.loading-title {
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #f8fafc;
+}
+
+.loading-sub {
+  margin: 10px 0 10px;
+  font-size: 13px;
+  line-height: 1.6;
+  color: #94a3b8;
 }
 
 /* ---------- HUD ---------- */
