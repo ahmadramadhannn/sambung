@@ -1,5 +1,5 @@
-import { LINES, type LineDef } from './transit';
-import { planJourney, type JourneyPlan } from './journey';
+import { MODE_FARE, planJourney, type InfraConfig, type InfraGrade, type JourneyPlan } from './journey';
+import { LINES as TRANSIT_LINES, type LineDef, type StopInfo } from './transit';
 
 export type PersonaId = 'umum' | 'lansia' | 'shift-malam' | 'pedagang';
 
@@ -110,6 +110,159 @@ export const DEFAULT_DISRUPTIONS: DisruptionState = {
 };
 
 export type WeatherKind = 'clear' | 'rain';
+export type { InfraGrade, InfraConfig };
+
+export interface InfraMetaDef {
+  id: InfraGrade;
+  label: string;
+  short: string;
+  speedMult: number;
+  capMult: number;
+  dailyCostRp: number;
+  gridlockImmune: boolean;
+  weatherImmune: boolean;
+  desc: string;
+}
+
+export const INFRA_META: Record<InfraGrade, InfraMetaDef> = {
+  'at-grade': {
+    id: 'at-grade',
+    label: 'Sebidang Jalan',
+    short: 'Sebidang',
+    speedMult: 1.0,
+    capMult: 1.0,
+    dailyCostRp: 0,
+    gridlockImmune: false,
+    weatherImmune: false,
+    desc: 'Berbagi persimpangan jalan raya; biaya murah tetapi rentan macet jam sibuk.',
+  },
+  brt: {
+    id: 'brt',
+    label: 'Jalur Khusus BRT/Trem',
+    short: 'Jalur Khusus',
+    speedMult: 1.22,
+    capMult: 1.25,
+    dailyCostRp: 450000,
+    gridlockImmune: true,
+    weatherImmune: false,
+    desc: 'Lajur merah terpisah & prioritas lampu lalu lintas — bebas macet jalan raya.',
+  },
+  elevated: {
+    id: 'elevated',
+    label: 'Layang (Viaduct)',
+    short: 'Layang',
+    speedMult: 1.14,
+    capMult: 1.32,
+    dailyCostRp: 1800000,
+    gridlockImmune: true,
+    weatherImmune: true,
+    desc: 'Lintas melayang di atas jalan raya & persimpangan Persatuan — cepat & steril macet.',
+  },
+  underground: {
+    id: 'underground',
+    label: 'Bawah Tanah (Subway)',
+    short: 'Bawah Tanah',
+    speedMult: 1.28,
+    capMult: 1.48,
+    dailyCostRp: 4200000,
+    gridlockImmune: true,
+    weatherImmune: true,
+    desc: 'Terowongan eksklusif berkapasitas terbesar & tahan cuaca, tapi investasi harian tinggi.',
+  },
+};
+
+export const DEFAULT_INFRA: InfraConfig = {
+  mrt: 'elevated',
+  lrt: 'at-grade',
+  tram: 'at-grade',
+  b1: 'at-grade',
+  b2: 'at-grade',
+  k1: 'at-grade',
+  d1: 'at-grade',
+  d2: 'at-grade',
+  d3: 'at-grade',
+};
+
+export const CONFIGURABLE_INFRA_LINES: {
+  lineId: string;
+  code: string;
+  name: string;
+  options: InfraGrade[];
+}[] = [
+  { lineId: 'mrt', code: 'M1', name: 'MRT Utara–Selatan', options: ['at-grade', 'elevated', 'underground'] },
+  { lineId: 'lrt', code: 'L1', name: 'LRT Timur–Barat', options: ['at-grade', 'elevated', 'underground'] },
+  { lineId: 'b1', code: 'B1', name: 'TransKota Utara', options: ['at-grade', 'brt'] },
+  { lineId: 'b2', code: 'B2', name: 'TransKota Selatan', options: ['at-grade', 'brt'] },
+  { lineId: 'tram', code: 'T1', name: 'Trem Selatan', options: ['at-grade', 'brt'] },
+];
+
+export function lineInfraGrade(
+  line: Pick<LineDef, 'id' | 'mode'>,
+  infra: InfraConfig = DEFAULT_INFRA,
+  policies: PolicyState = DEFAULT_POLICIES,
+): InfraGrade {
+  const configured = infra[line.id];
+  if (configured) return configured;
+  if (line.id === 'mrt') return 'elevated';
+  if (policies.urbanPriority && (line.mode === 'bus' || line.mode === 'tram')) return 'brt';
+  return 'at-grade';
+}
+
+export interface ZoneDemographics {
+  population: number;
+  jobs: number;
+  downtown?: boolean;
+}
+
+export const ZONE_DEMOGRAPHICS: Record<string, ZoneDemographics> = {
+  persatuan: { population: 18500, jobs: 26000, downtown: true },
+  'stasiun selatan': { population: 21000, jobs: 17500, downtown: true },
+  'stasiun utara': { population: 19000, jobs: 14500, downtown: true },
+  'alun-alun utara': { population: 16500, jobs: 13500, downtown: true },
+  'pusat kota': { population: 14000, jobs: 19500, downtown: true },
+  'menara lestari': { population: 12000, jobs: 17500, downtown: true },
+  'kampus utara': { population: 14500, jobs: 12000, downtown: true },
+  'pasar lama': { population: 15000, jobs: 11000, downtown: true },
+  'taman kota': { population: 11500, jobs: 7500, downtown: true },
+  'harapan tengah': { population: 12500, jobs: 9500, downtown: true },
+  'harapan barat': { population: 10500, jobs: 7200 },
+  'harapan timur': { population: 11200, jobs: 7800 },
+  'kawasan gudang': { population: 4200, jobs: 14000 },
+  'selatan timur': { population: 9800, jobs: 5400 },
+  'bundaran selatan': { population: 10400, jobs: 5800 },
+  'selatan permai': { population: 11800, jobs: 6200 },
+  'taman selatan': { population: 9200, jobs: 4800 },
+  'kampung lereng': { population: 4600, jobs: 1800 },
+  'desa sukamaju': { population: 4400, jobs: 1900 },
+  'desa mekar jaya': { population: 4100, jobs: 1600 },
+  'desa rawa indah': { population: 4800, jobs: 2100 },
+  'desa cibodas': { population: 4300, jobs: 1700 },
+  'desa cikaret': { population: 4500, jobs: 1800 },
+  'hutan kota utara': { population: 1400, jobs: 1100 },
+  'bukit kabut': { population: 1100, jobs: 600 },
+  'sawah utara': { population: 1800, jobs: 1400 },
+  'perkebunan teh': { population: 1600, jobs: 2300 },
+  'situ rawa biru': { population: 1900, jobs: 2100 },
+  'peternakan selatan': { population: 1700, jobs: 1900 },
+  'hutan lindung': { population: 900, jobs: 700 },
+  'sawah barat': { population: 2100, jobs: 1600 },
+  'gerbang kebun': { population: 2200, jobs: 1500 },
+  'gerbang situ': { population: 2400, jobs: 1700 },
+  'lembah cisambung': { population: 3100, jobs: 1900 },
+};
+
+export function stopDemographics(name: string): ZoneDemographics {
+  return ZONE_DEMOGRAPHICS[name.toLowerCase()] ?? { population: 3000, jobs: 1500 };
+}
+
+export function stopDemandWeight(name: string): number {
+  const d = stopDemographics(name);
+  return (d.population + d.jobs) / 1000;
+}
+
+export function isDowntownStop(name: string): boolean {
+  return Boolean(stopDemographics(name).downtown);
+}
 
 /** 1 real second = 0.25 simulated minutes (15 sim seconds/sec; 4 real sec = 1 sim minute) */
 export const SIM_MIN_PER_REAL_SEC = 0.25;
@@ -125,11 +278,19 @@ export function isRuralLine(line: Pick<LineDef, 'mode'>): boolean {
   return line.mode === 'angkot';
 }
 
-export function isLineDisrupted(line: Pick<LineDef, 'id' | 'mode'>, disruptions: DisruptionState = DEFAULT_DISRUPTIONS): string | null {
+export function isLineDisrupted(
+  line: Pick<LineDef, 'id' | 'mode'>,
+  disruptions: DisruptionState = DEFAULT_DISRUPTIONS,
+  infra: InfraConfig = DEFAULT_INFRA,
+  policies: PolicyState = DEFAULT_POLICIES,
+): string | null {
   if (disruptions.floodCisambung && line.id === 'd2') return 'Putus Banjir Cisambung';
-  if (disruptions.lrtSignalFault && line.id === 'lrt') return 'Gangguan Sinyal (−50%)';
-  if (disruptions.rushHourGridlock && (line.mode === 'bus' || line.mode === 'tram' || line.mode === 'angkot')) {
-    return 'Padat Jam Sibuk';
+  const grade = lineInfraGrade(line, infra, policies);
+  if (disruptions.lrtSignalFault && line.id === 'lrt') {
+    return grade === 'underground' ? 'Sinyal L1 Cadangan (−28%)' : 'Gangguan Sinyal (−50%)';
+  }
+  if (disruptions.rushHourGridlock && grade === 'at-grade' && (line.mode === 'bus' || line.mode === 'tram' || line.mode === 'angkot' || line.mode === 'lrt')) {
+    return 'Macet Jam Sibuk';
   }
   return null;
 }
@@ -168,20 +329,21 @@ export function lineSpeedMultiplier(
   line: Pick<LineDef, 'id' | 'mode'>,
   policies: PolicyState,
   disruptions: DisruptionState = DEFAULT_DISRUPTIONS,
+  infra: InfraConfig = DEFAULT_INFRA,
+  weather: WeatherKind = 'clear',
 ): number {
-  let mult = 1;
-  if (policies.urbanPriority && (line.mode === 'bus' || line.mode === 'tram')) {
-    mult *= 1.22;
-  }
+  const grade = lineInfraGrade(line, infra, policies);
+  let mult = INFRA_META[grade].speedMult;
   if (disruptions.lrtSignalFault && line.id === 'lrt') {
-    mult *= 0.5;
+    mult *= grade === 'underground' ? 0.72 : 0.5;
   }
-  if (disruptions.rushHourGridlock) {
-    if ((line.mode === 'bus' || line.mode === 'tram') && !policies.urbanPriority) {
-      mult *= 0.58;
-    } else if (line.mode === 'angkot') {
-      mult *= 0.72;
-    }
+  if (disruptions.rushHourGridlock && grade === 'at-grade') {
+    if (line.mode === 'bus' || line.mode === 'tram') mult *= 0.58;
+    else if (line.mode === 'angkot') mult *= 0.72;
+    else if (line.mode === 'lrt') mult *= 0.84;
+  }
+  if (weather === 'rain' && grade === 'at-grade' && (line.mode === 'bus' || line.mode === 'tram' || line.mode === 'angkot')) {
+    mult *= 0.92;
   }
   return mult;
 }
@@ -190,37 +352,226 @@ export function effectiveLineSpeed(
   line: LineDef,
   policies: PolicyState,
   disruptions: DisruptionState = DEFAULT_DISRUPTIONS,
+  infra: InfraConfig = DEFAULT_INFRA,
+  weather: WeatherKind = 'clear',
 ): number {
-  return line.speed * lineSpeedMultiplier(line, policies, disruptions);
+  return line.speed * lineSpeedMultiplier(line, policies, disruptions, infra, weather);
 }
 
 export function expectedHeadwaySimMinutes(
   line: LineDef,
   policies: PolicyState,
   disruptions: DisruptionState = DEFAULT_DISRUPTIONS,
+  infra: InfraConfig = DEFAULT_INFRA,
+  weather: WeatherKind = 'clear',
 ): number {
   if (isLineBlocked(line, disruptions)) return Number.POSITIVE_INFINITY;
   const count = Math.max(1, activeFleetCount(line, policies));
-  const speed = effectiveLineSpeed(line, policies, disruptions);
+  const speed = effectiveLineSpeed(line, policies, disruptions, infra, weather);
   const totalDwell = line.stops.length * line.dwell;
   const loopRealSec = line.length / speed + totalDwell;
   const headwayRealSec = loopRealSec / count;
   return headwayRealSec * SIM_MIN_PER_REAL_SEC;
 }
 
-export function activeCarTrafficRatio(policies: PolicyState, disruptions: DisruptionState): number {
+const CAR_CAP_BY_MODE: Record<LineDef['mode'], number> = {
+  mrt: 190,
+  lrt: 145,
+  train: 175,
+  tram: 82,
+  bus: 62,
+  angkot: 12,
+};
+
+export interface LineDemandMetrics {
+  lineId: string;
+  code: string;
+  dailyRiders: number;
+  hourlyDemand: number;
+  hourlyCapacity: number;
+  loadRatio: number;
+  crowded: boolean;
+}
+
+export function timeOfDayDemandFactor(clockMinutes: number): number {
+  const h = (((clockMinutes % 1440) + 1440) % 1440) / 60;
+  if ((h >= 6.5 && h <= 9.2) || (h >= 16.5 && h <= 19.3)) return 1.48;
+  if (h >= 11 && h <= 15.5) return 0.92;
+  if (h >= 19.5 || h < 5.5) return 0.42;
+  return 1.05;
+}
+
+export function computeLineDemand(
+  line: LineDef,
+  policies: PolicyState,
+  disruptions: DisruptionState = DEFAULT_DISRUPTIONS,
+  clockMinutes = 480,
+  infra: InfraConfig = DEFAULT_INFRA,
+  weather: WeatherKind = 'clear',
+): LineDemandMetrics {
+  if (isLineBlocked(line, disruptions)) {
+    return {
+      lineId: line.id,
+      code: line.code,
+      dailyRiders: 0,
+      hourlyDemand: 0,
+      hourlyCapacity: 0,
+      loadRatio: 0,
+      crowded: false,
+    };
+  }
+  const uniqueStops = new Set(line.stops.map((s) => s.name.toLowerCase()));
+  let corridorWeight = 0;
+  for (const name of uniqueStops) corridorWeight += stopDemandWeight(name);
+
+  const grade = lineInfraGrade(line, infra, policies);
+  const headway = expectedHeadwaySimMinutes(line, policies, disruptions, infra, weather);
+  const freqFactor = Math.max(0.45, Math.min(1.65, 11 / Math.max(2.5, headway)));
+  const fareBoost = policies.integratedFare ? 1.16 : 1.0;
+  const nightBoost = isRuralLine(line) && policies.ruralNightService ? 1.18 : 1.0;
+  const infraAppeal = grade === 'underground' ? 1.18 : grade === 'elevated' ? 1.1 : grade === 'brt' ? 1.12 : 1.0;
+  const rainShift = weather === 'rain' && (grade === 'underground' || grade === 'elevated') ? 1.1 : weather === 'rain' ? 0.94 : 1.0;
+  const signalPenalty = disruptions.lrtSignalFault && line.id === 'lrt' ? 0.72 : 1.0;
+
+  // Daily boardings driven by real corridor population + jobs and service frequency
+  const baseShare = isRuralLine(line) ? 18 : line.mode === 'bus' ? 24 : 34;
+  const dailyRiders = Math.round(corridorWeight * baseShare * freqFactor * fareBoost * nightBoost * infraAppeal * rainShift * signalPenalty);
+
+  const tod = timeOfDayDemandFactor(clockMinutes);
+  const serviceHours = isRuralLine(line) && !policies.ruralNightService ? 13.5 : 18.0;
+  const hourlyDemand = (dailyRiders / serviceHours) * tod;
+
+  const tripsPerHour = Math.max(0.5, 60 / Math.max(1.5, headway));
+  const perVehicleCap = line.cars * CAR_CAP_BY_MODE[line.mode] * (grade === 'underground' ? 1.15 : 1.0);
+  const hourlyCapacity = tripsPerHour * perVehicleCap;
+  const loadRatio = Number((hourlyDemand / Math.max(1, hourlyCapacity)).toFixed(2));
+
+  return {
+    lineId: line.id,
+    code: line.code,
+    dailyRiders,
+    hourlyDemand: Math.round(hourlyDemand),
+    hourlyCapacity: Math.round(hourlyCapacity),
+    loadRatio,
+    crowded: loadRatio > 1.02,
+  };
+}
+
+export function activeCarTrafficRatio(
+  policies: PolicyState,
+  disruptions: DisruptionState,
+  infra: InfraConfig = DEFAULT_INFRA,
+): number {
   let ratio = 0.78;
-  if (policies.urbanPriority) ratio -= 0.24;
+  const brtLines = ['b1', 'b2', 'tram'].filter((id) => lineInfraGrade({ id, mode: id === 'tram' ? 'tram' : 'bus' }, infra, policies) === 'brt').length;
+  if (policies.urbanPriority || brtLines > 0) ratio -= Math.max(policies.urbanPriority ? 0.24 : 0, brtLines * 0.08);
   if (policies.integratedFare) ratio -= 0.16;
   if (policies.ruralFleetBoost > 0) ratio -= policies.ruralFleetBoost * 0.08;
   if (policies.ruralNightService) ratio -= 0.08;
+  if (infra.lrt && infra.lrt !== 'at-grade') ratio -= 0.07;
   if (disruptions.rushHourGridlock) ratio += 0.22;
   return Math.max(0.18, Math.min(1, ratio));
 }
 
+export interface BudgetLineItem {
+  label: string;
+  amountRp: number;
+}
+
+export interface BudgetSummary {
+  subsidyPoolRp: number;
+  fareRevenueRp: number;
+  totalRevenueRp: number;
+  operatingCostRp: number;
+  balanceRp: number;
+  overBudget: boolean;
+  fareboxRecoveryPct: number;
+  costBreakdown: BudgetLineItem[];
+}
+
+export function computeBudgetSummary(
+  policies: PolicyState,
+  disruptions: DisruptionState = DEFAULT_DISRUPTIONS,
+  infra: InfraConfig = DEFAULT_INFRA,
+  clockMinutes = 480,
+  weather: WeatherKind = 'clear',
+): BudgetSummary {
+  const subsidyPoolRp = 11500000;
+  let fareRevenueRp = 0;
+
+  for (const line of TRANSIT_LINES) {
+    const demand = computeLineDemand(line, policies, disruptions, clockMinutes, infra, weather);
+    const baseFare = MODE_FARE[line.mode];
+    const avgEffectiveFare = baseFare * (policies.integratedFare ? 0.78 : 0.94);
+    fareRevenueRp += demand.dailyRiders * avgEffectiveFare;
+  }
+  fareRevenueRp = Math.round(fareRevenueRp / 1000) * 1000;
+
+  const baseNetworkOps = 7200000;
+  const fleetExtraOps = policies.ruralFleetBoost * 950000;
+  const nightOps = policies.ruralNightService ? 1350000 : 0;
+  const fareClearingOps = policies.integratedFare ? 1400000 : 0;
+
+  let infraDailyCost = 0;
+  const seenBrt = new Set<string>();
+  for (const cfg of CONFIGURABLE_INFRA_LINES) {
+    const lineRef = TRANSIT_LINES.find((l) => l.id === cfg.lineId);
+    if (!lineRef) continue;
+    const grade = lineInfraGrade(lineRef, infra, policies);
+    if (grade === 'brt') seenBrt.add(cfg.code);
+    infraDailyCost += INFRA_META[grade].dailyCostRp;
+  }
+  if (policies.urbanPriority && seenBrt.size === 0) {
+    infraDailyCost += INFRA_META.brt.dailyCostRp * 3;
+  }
+
+  const costBreakdown: BudgetLineItem[] = [
+    { label: 'Operasional dasar 9 lin transit', amountRp: baseNetworkOps },
+  ];
+  if (fleetExtraOps > 0) {
+    costBreakdown.push({ label: `Ekstra armada angkot (+${policies.ruralFleetBoost} unit/lin)`, amountRp: fleetExtraOps });
+  }
+  if (nightOps > 0) {
+    costBreakdown.push({ label: 'Shift malam angkot desa (19:00–23:30)', amountRp: nightOps });
+  }
+  if (fareClearingOps > 0) {
+    costBreakdown.push({ label: 'Kompensasi Tarif Terintegrasi & diskon', amountRp: fareClearingOps });
+  }
+  if (infraDailyCost > 0) {
+    costBreakdown.push({ label: 'Cicilan infrastruktur (BRT/Layang/Bawah Tanah)', amountRp: infraDailyCost });
+  }
+
+  const operatingCostRp = baseNetworkOps + fleetExtraOps + nightOps + fareClearingOps + infraDailyCost;
+  const totalRevenueRp = subsidyPoolRp + fareRevenueRp;
+  const balanceRp = totalRevenueRp - operatingCostRp;
+  const overBudget = balanceRp < 0;
+  const fareboxRecoveryPct = Math.max(15, Math.min(125, Math.round((fareRevenueRp / Math.max(1, operatingCostRp)) * 100)));
+
+  return {
+    subsidyPoolRp,
+    fareRevenueRp,
+    totalRevenueRp,
+    operatingCostRp,
+    balanceRp,
+    overBudget,
+    fareboxRecoveryPct,
+    costBreakdown,
+  };
+}
+
+export const GHOST_CAR_ASSUMPTIONS = [
+  'Jarak mobil = jarak jalan lurus grid (Manhattan) asal → tujuan, bukan panjang rel/rute lingkar transit.',
+  'Kecepatan mobil rata-rata 26 km/jam (24 km/jam jika lajur dialokasikan ke BRT, 14 km/jam saat macet jam sibuk).',
+  'Biaya mobil: BBM + aus Rp3.150/km + parkir pusat kota Rp8.000 (atau Rp3.000 di luar pusat).',
+  'Emisi rata-rata: mobil pribadi 0,21 kg CO₂/km vs angkutan umum 0,045 kg CO₂/km.',
+];
+
 export interface GhostCarComparison {
   destinationName: string;
-  distanceKm: number;
+  originName: string;
+  carDistanceKm: number;
+  transitDistanceKm: number;
+  parkingCostRp: number;
   transitDurationMin: number;
   transitFareRp: number;
   transitCo2Kg: number;
@@ -231,6 +582,9 @@ export interface GhostCarComparison {
   savedCo2Kg: number;
   /** Positive means transit was faster or equal; negative means car was faster */
   timeDiffMin: number;
+  /** Extra minutes incurred compared to a clean normal day (crowding/disruptions/weather) */
+  messyDelayMin: number;
+  expectedNormalMin: number;
   usedBikeOrPass: boolean;
 }
 
@@ -241,25 +595,45 @@ export function computeGhostCarComparison(
   policies: PolicyState,
   usedDayPass = false,
   disruptions: DisruptionState = DEFAULT_DISRUPTIONS,
+  infra: InfraConfig = DEFAULT_INFRA,
+  expectedNormalMin?: number,
 ): GhostCarComparison {
   const metersPerUnit = 5;
-  const distanceKm = Math.max(0.6, (plan.totalDistance * metersPerUnit) / 1000);
-  let avgCarKmh = policies.urbanPriority ? 32 : 26;
-  if (disruptions.rushHourGridlock) avgCarKmh = 15;
-  const parkPenaltyMin = disruptions.rushHourGridlock ? 7.5 : 4.5;
-  const carDurationMin = Math.max(4, Math.round((distanceKm / avgCarKmh) * 60 + parkPenaltyMin));
+  const originStop = plan.legs[0].fromStop;
+  const destStop = plan.legs[plan.legs.length - 1].toStop;
+  const directUnits = Math.abs(destStop.x - originStop.x) + Math.abs(destStop.z - originStop.z);
+  const carDistanceKm = Math.max(0.6, (directUnits * metersPerUnit) / 1000);
+  const transitDistanceKm = Math.max(0.6, (plan.totalDistance * metersPerUnit) / 1000);
 
-  const carCostRp = Math.round((distanceKm * 3150 + 5000) / 100) * 100;
-  const carCo2Kg = Number((distanceKm * 0.21).toFixed(2));
-  const transitCo2Kg = Number((distanceKm * 0.045).toFixed(2));
+  const anyBrt =
+    policies.urbanPriority ||
+    lineInfraGrade({ id: 'b1', mode: 'bus' }, infra, policies) === 'brt' ||
+    lineInfraGrade({ id: 'b2', mode: 'bus' }, infra, policies) === 'brt' ||
+    lineInfraGrade({ id: 'tram', mode: 'tram' }, infra, policies) === 'brt';
+
+  // Private cars NEVER gain speed from bus priority lanes — reallocation slightly narrows general lanes instead
+  let avgCarKmh = anyBrt ? 24 : 26;
+  if (disruptions.rushHourGridlock) avgCarKmh = 14;
+  const parkPenaltyMin = disruptions.rushHourGridlock ? 7.5 : isDowntownStop(destStop.name) ? 5.5 : 3.0;
+  const carDurationMin = Math.max(4, Math.round((carDistanceKm / avgCarKmh) * 60 + parkPenaltyMin));
+
+  const parkingCostRp = isDowntownStop(destStop.name) ? 8000 : 3000;
+  const carCostRp = Math.round((carDistanceKm * 3150 + parkingCostRp) / 100) * 100;
+  const carCo2Kg = Number((carDistanceKm * 0.21).toFixed(2));
+  const transitCo2Kg = Number((transitDistanceKm * 0.045).toFixed(2));
 
   const transitDurationMin = Math.max(1, Math.round(actualTransitMin));
   const savedRp = carCostRp - paidFareRp;
-  const savedCo2Kg = Number(Math.max(0, carCo2Kg - transitCo2Kg).toFixed(2));
+  const savedCo2Kg = Number((carCo2Kg - transitCo2Kg).toFixed(2));
+  const baselineNormal = expectedNormalMin ? Math.max(1, Math.round(expectedNormalMin)) : transitDurationMin;
+  const messyDelayMin = Math.max(0, transitDurationMin - baselineNormal);
 
   return {
     destinationName: plan.destinationName,
-    distanceKm: Number(distanceKm.toFixed(1)),
+    originName: originStop.name,
+    carDistanceKm: Number(carDistanceKm.toFixed(1)),
+    transitDistanceKm: Number(transitDistanceKm.toFixed(1)),
+    parkingCostRp,
     transitDurationMin,
     transitFareRp: paidFareRp,
     transitCo2Kg,
@@ -269,6 +643,8 @@ export function computeGhostCarComparison(
     savedRp,
     savedCo2Kg,
     timeDiffMin: carDurationMin - transitDurationMin,
+    messyDelayMin,
+    expectedNormalMin: baselineNormal,
     usedBikeOrPass: usedDayPass,
   };
 }
@@ -374,19 +750,68 @@ export interface PersonaImpact {
   id: PersonaId;
   name: string;
   status: 'Aman' | 'Terbebani' | 'Terdampar';
+  passedTrips: number;
+  totalTrips: number;
   note: string;
 }
 
+export interface BenchmarkTripDef {
+  id: string;
+  personaId: PersonaId;
+  from: string;
+  to: string;
+  maxMin: number;
+  maxFareRp: number;
+  evening?: boolean;
+}
+
+export const BENCHMARK_TRIPS: BenchmarkTripDef[] = [
+  // Komuter Umum (3)
+  { id: 'u1', personaId: 'umum', from: 'Kampus Utara', to: 'Taman Selatan', maxMin: 36, maxFareRp: 18000 },
+  { id: 'u2', personaId: 'umum', from: 'Stasiun Selatan', to: 'Kawasan Gudang', maxMin: 34, maxFareRp: 16000 },
+  { id: 'u3', personaId: 'umum', from: 'Harapan Barat', to: 'Pusat Kota', maxMin: 24, maxFareRp: 12000 },
+  // Warga Lansia (3)
+  { id: 'l1', personaId: 'lansia', from: 'Alun-Alun Utara', to: 'Taman Kota', maxMin: 34, maxFareRp: 10000 },
+  { id: 'l2', personaId: 'lansia', from: 'Stasiun Selatan', to: 'Pasar Lama', maxMin: 28, maxFareRp: 9000 },
+  { id: 'l3', personaId: 'lansia', from: 'Desa Sukamaju', to: 'Stasiun Utara', maxMin: 40, maxFareRp: 10000 },
+  // Pekerja Shift Malam (3 — diuji malam pkl 20:30)
+  { id: 's1', personaId: 'shift-malam', from: 'Kawasan Gudang', to: 'Desa Cikaret', maxMin: 56, maxFareRp: 14000, evening: true },
+  { id: 's2', personaId: 'shift-malam', from: 'Pusat Kota', to: 'Desa Sukamaju', maxMin: 52, maxFareRp: 14000, evening: true },
+  { id: 's3', personaId: 'shift-malam', from: 'Menara Lestari', to: 'Situ Rawa Biru', maxMin: 58, maxFareRp: 14000, evening: true },
+  // Pedagang & Logistik (3)
+  { id: 'p1', personaId: 'pedagang', from: 'Sawah Barat', to: 'Pasar Lama', maxMin: 52, maxFareRp: 14000 },
+  { id: 'p2', personaId: 'pedagang', from: 'Situ Rawa Biru', to: 'Harapan Timur', maxMin: 48, maxFareRp: 14000 },
+  { id: 'p3', personaId: 'pedagang', from: 'Desa Cibodas', to: 'Pusat Kota', maxMin: 50, maxFareRp: 15000 },
+];
+
 export interface ProvinceScorecard {
   reachableWithin30Pct: number;
+  outcomePassRatePct: number;
+  passedBenchmarkCount: number;
+  totalBenchmarkCount: number;
   avgUrbanWaitMin: number;
   avgRuralWaitMin: number;
   ruralEveningActive: boolean;
+  crowdedLines: string[];
+  budget: BudgetSummary;
   fareboxRecoveryPct: number;
+  rawGrade: 'A+' | 'A' | 'B' | 'C' | 'D';
   carFreeGrade: 'A+' | 'A' | 'B' | 'C' | 'D';
+  gradeCappedByBudget: boolean;
   verdictSummary: string;
   personaImpacts: PersonaImpact[];
 }
+
+function findStopByName(name: string): StopInfo | undefined {
+  const key = name.toLowerCase();
+  for (const l of TRANSIT_LINES) {
+    const match = l.stops.find((s) => s.name.toLowerCase() === key);
+    if (match) return match;
+  }
+  return undefined;
+}
+
+const COVERAGE_ORIGINS = ['Stasiun Selatan', 'Stasiun Utara', 'Kampung Lereng', 'Desa Rawa Indah'];
 
 export function computeProvinceScorecard(
   policies: PolicyState,
@@ -395,156 +820,215 @@ export function computeProvinceScorecard(
   missionsFailed: number,
   disruptions: DisruptionState = DEFAULT_DISRUPTIONS,
   personaId: PersonaId = 'umum',
+  infra: InfraConfig = DEFAULT_INFRA,
+  weather: WeatherKind = 'clear',
 ): ProvinceScorecard {
-  const urbanLines = LINES.filter((l) => !isRuralLine(l));
-  const ruralLines = LINES.filter((l) => isRuralLine(l));
+  const urbanLines = TRANSIT_LINES.filter((l) => !isRuralLine(l));
+  const ruralLines = TRANSIT_LINES.filter((l) => isRuralLine(l));
   const activeRuralLines = ruralLines.filter((l) => !isLineBlocked(l, disruptions));
 
   const avgUrbanWaitMin =
-    urbanLines.reduce((acc, l) => acc + expectedHeadwaySimMinutes(l, policies, disruptions) * 0.5, 0) /
+    urbanLines.reduce((acc, l) => acc + expectedHeadwaySimMinutes(l, policies, disruptions, infra, weather) * 0.5, 0) /
     Math.max(1, urbanLines.length);
 
   const avgRuralWaitMin = activeRuralLines.length
-    ? activeRuralLines.reduce((acc, l) => acc + expectedHeadwaySimMinutes(l, policies, disruptions) * 0.5, 0) /
+    ? activeRuralLines.reduce((acc, l) => acc + expectedHeadwaySimMinutes(l, policies, disruptions, infra, weather) * 0.5, 0) /
       activeRuralLines.length
     : 45;
 
-  const hub = LINES[0].stops.find((s) => s.name === 'Stasiun Selatan') ?? LINES[0].stops[0];
-  const seenClusters = new Set<string>();
-  let totalClusters = 0;
-  let reachableWithin30 = 0;
+  const lineDemands = new Map<string, LineDemandMetrics>();
+  const crowdedLines: string[] = [];
+  for (const l of TRANSIT_LINES) {
+    const d = computeLineDemand(l, policies, disruptions, clockMinutes, infra, weather);
+    lineDemands.set(l.id, d);
+    if (d.crowded) crowdedLines.push(l.code);
+  }
+
   const mDay = ((clockMinutes % 1440) + 1440) % 1440;
   const eveningBlocked = mDay >= 19 * 60 && !policies.ruralNightService;
 
-  for (const line of LINES) {
+  // Multi-origin population+jobs weighted 30-min coverage (#1)
+  const clusterNames: string[] = [];
+  const seenCluster = new Set<string>();
+  for (const line of TRANSIT_LINES) {
     for (const st of line.stops) {
       const key = st.name.toLowerCase();
-      if (seenClusters.has(key)) continue;
-      seenClusters.add(key);
-      totalClusters++;
-      if (key === hub.name.toLowerCase()) {
-        reachableWithin30++;
+      if (!seenCluster.has(key)) {
+        seenCluster.add(key);
+        clusterNames.push(st.name);
+      }
+    }
+  }
+
+  let weightedPairsTotal = 0;
+  let weightedPairsReached = 0;
+  for (const originName of COVERAGE_ORIGINS) {
+    const originStop = findStopByName(originName);
+    if (!originStop) continue;
+    const originW = Math.sqrt(stopDemandWeight(originName));
+    for (const destName of clusterNames) {
+      const pairW = originW * stopDemandWeight(destName);
+      weightedPairsTotal += pairW;
+      if (destName.toLowerCase() === originName.toLowerCase()) {
+        weightedPairsReached += pairW;
         continue;
       }
-      const plan = planJourney(hub.id, st.id, {
+      const destStop = findStopByName(destName);
+      if (!destStop) continue;
+      const plan = planJourney(originStop.id, destStop.id, {
         integratedFare: policies.integratedFare,
         urbanPriority: policies.urbanPriority,
         allowRural: !eveningBlocked,
         disruptions,
         personaId,
+        infra,
+        weather,
       });
       if (!plan) continue;
       const waitMin = plan.legs.reduce((sum, leg) => {
-        const l = LINES.find((c) => c.id === leg.lineId)!;
-        return sum + expectedHeadwaySimMinutes(l, policies, disruptions) * 0.5;
+        const l = TRANSIT_LINES.find((c) => c.id === leg.lineId)!;
+        const crowdDelay = lineDemands.get(l.id)?.crowded ? expectedHeadwaySimMinutes(l, policies, disruptions, infra, weather) * 0.45 : 0;
+        return sum + expectedHeadwaySimMinutes(l, policies, disruptions, infra, weather) * 0.5 + crowdDelay;
       }, 0);
       const rideMin = plan.totalDuration * SIM_MIN_PER_REAL_SEC;
-      if (waitMin + rideMin <= 30) reachableWithin30++;
+      if (waitMin + rideMin <= 30) weightedPairsReached += pairW;
     }
   }
+  const reachableWithin30Pct = Math.round((weightedPairsReached / Math.max(1, weightedPairsTotal)) * 100);
 
-  const reachableWithin30Pct = Math.round((reachableWithin30 / Math.max(1, totalClusters)) * 100);
+  // Outcome evaluator across 12 real benchmark trips (#7)
+  let totalWeightedBench = 0;
+  let passedWeightedBench = 0;
+  let passedBenchmarkCount = 0;
+  const personaStats = new Map<PersonaId, { passed: number; total: number; failReasons: string[] }>();
 
-  let fareboxRecoveryPct = 78;
-  fareboxRecoveryPct -= policies.ruralFleetBoost * 9;
-  if (policies.ruralNightService) fareboxRecoveryPct -= 11;
-  if (policies.integratedFare) fareboxRecoveryPct -= 14;
-  if (policies.urbanPriority) fareboxRecoveryPct += 7;
-  if (disruptions.floodCisambung) fareboxRecoveryPct -= 6;
-  if (disruptions.lrtSignalFault) fareboxRecoveryPct -= 5;
-  if (disruptions.rushHourGridlock && policies.urbanPriority) fareboxRecoveryPct += 6;
-  fareboxRecoveryPct = Math.max(24, Math.min(96, fareboxRecoveryPct));
+  for (const trip of BENCHMARK_TRIPS) {
+    const stat = personaStats.get(trip.personaId) ?? { passed: 0, total: 0, failReasons: [] };
+    stat.total++;
+    const fromStop = findStopByName(trip.from);
+    const toStop = findStopByName(trip.to);
+    const w = (stopDemandWeight(trip.from) + stopDemandWeight(trip.to)) * 0.5;
+    totalWeightedBench += w;
 
-  let score = reachableWithin30Pct * 0.55;
-  score += Math.max(0, 22 - avgRuralWaitMin) * 1.4;
-  if (policies.ruralNightService) score += 14;
-  if (policies.integratedFare) score += 8;
-  if (policies.urbanPriority) score += 8;
-  if (disruptions.floodCisambung) score -= 9;
-  if (disruptions.lrtSignalFault) score -= 6;
-  if (disruptions.rushHourGridlock && !policies.urbanPriority) score -= 11;
-  if (personaId === 'lansia' && avgRuralWaitMin > 12) score -= 6;
-  if (personaId === 'shift-malam' && !policies.ruralNightService) score -= 12;
-  score += Math.min(10, missionsDone * 3) - Math.min(12, missionsFailed * 4);
+    if (!fromStop || !toStop) {
+      personaStats.set(trip.personaId, stat);
+      continue;
+    }
+    const allowRural = trip.evening ? policies.ruralNightService : !eveningBlocked;
+    const plan = planJourney(fromStop.id, toStop.id, {
+      integratedFare: policies.integratedFare,
+      urbanPriority: policies.urbanPriority,
+      allowRural,
+      disruptions,
+      personaId: trip.personaId,
+      infra,
+      weather,
+    });
 
-  let carFreeGrade: ProvinceScorecard['carFreeGrade'] = 'D';
-  if (score >= 86) carFreeGrade = 'A+';
-  else if (score >= 74) carFreeGrade = 'A';
-  else if (score >= 58) carFreeGrade = 'B';
-  else if (score >= 42) carFreeGrade = 'C';
+    if (!plan) {
+      stat.failReasons.push(trip.evening && !policies.ruralNightService ? 'angkot tutup malam' : 'rute terputus');
+      personaStats.set(trip.personaId, stat);
+      continue;
+    }
 
-  let verdictSummary =
-    'Jaringan kota kuat, tetapi desa & kelompok rentan masih tertinggal — warga berisiko terdampar atau terpaksa membeli mobil.';
-  if (disruptions.floodCisambung || disruptions.lrtSignalFault || (disruptions.rushHourGridlock && !policies.urbanPriority)) {
-    verdictSummary =
-      'Jaringan sedang diuji gangguan krisis! Periksa rute cadangan kereta K1 atau aktifkan Jalur Khusus Bus agar warga tidak terjebak.';
-  } else if (carFreeGrade === 'A+' || carFreeGrade === 'A') {
-    verdictSummary =
-      'Hidup tanpa mobil pribadi kini realistis di kota maupun desa! Tantangannya tinggal menjaga subsidi publik tetap berkelanjutan.';
-  } else if (carFreeGrade === 'B') {
-    verdictSummary =
-      'Sebagian besar wilayah mulai terhubung baik, namun frekuensi desa & jam malam masih menentukan keadilan mobilitas.';
+    const waitMin = plan.legs.reduce((sum, leg) => {
+      const l = TRANSIT_LINES.find((c) => c.id === leg.lineId)!;
+      const hw = expectedHeadwaySimMinutes(l, policies, disruptions, infra, weather);
+      const crowdPenalty = lineDemands.get(l.id)?.crowded ? hw * 0.45 : 0;
+      return sum + hw * 0.5 + crowdPenalty;
+    }, 0);
+    const rideMin = plan.totalDuration * SIM_MIN_PER_REAL_SEC;
+    const totalMin = waitMin + rideMin;
+    const timeOk = totalMin <= trip.maxMin;
+    const fareOk = plan.totalFare <= trip.maxFareRp;
+
+    if (timeOk && fareOk) {
+      stat.passed++;
+      passedBenchmarkCount++;
+      passedWeightedBench += w;
+    } else {
+      if (!fareOk) stat.failReasons.push('tarif terlalu mahal');
+      else stat.failReasons.push('waktu tempuh terlalu lama');
+    }
+    personaStats.set(trip.personaId, stat);
   }
 
+  const outcomePassRatePct = Math.round((passedWeightedBench / Math.max(1, totalWeightedBench)) * 100);
+  const budget = computeBudgetSummary(policies, disruptions, infra, clockMinutes, weather);
+
+  // Grade derives directly from real trip outcomes & coverage + minor player mission credit (#7)
+  let score = outcomePassRatePct * 0.72 + reachableWithin30Pct * 0.25;
+  score += Math.min(5, missionsDone * 1.5) - Math.min(6, missionsFailed * 2);
+  score -= Math.min(8, crowdedLines.length * 2.5);
+
+  const gradeFromScore = (val: number): ProvinceScorecard['carFreeGrade'] => {
+    if (val >= 88) return 'A+';
+    if (val >= 75) return 'A';
+    if (val >= 58) return 'B';
+    if (val >= 40) return 'C';
+    return 'D';
+  };
+
+  const rawGrade = gradeFromScore(score);
+  const gradeCappedByBudget = budget.overBudget && (rawGrade === 'A+' || rawGrade === 'A');
+  const carFreeGrade: ProvinceScorecard['carFreeGrade'] = gradeCappedByBudget ? 'B' : rawGrade;
+
+  let verdictSummary =
+    'Sebagian warga masih tertinggal karena waktu tunggu desa lama, tarif transfer tinggi, atau akses malam tertutup.';
+  if (gradeCappedByBudget) {
+    verdictSummary =
+      `Skor layanan mencapai ${rawGrade}, namun tertahan di B karena APBD defisit (${formatBudgetDiff(budget.balanceRp)}). Sesuaikan infrastruktur atau kebijakan agar tetap terjangkau!`;
+  } else if (disruptions.floodCisambung || disruptions.lrtSignalFault || (disruptions.rushHourGridlock && !policies.urbanPriority)) {
+    verdictSummary =
+      'Jaringan sedang diuji gangguan krisis! Periksa jalur cadangan K1, upgrade jalur layang/BRT, atau pantau warga yang terdampak.';
+  } else if (carFreeGrade === 'A+' || carFreeGrade === 'A') {
+    verdictSummary =
+      'Hidup tanpa mobil pribadi kini layak secara layanan DAN berkelanjutan secara APBD! Mayoritas perjalanan warga lolos tepat waktu dan hemat.';
+  } else if (carFreeGrade === 'B') {
+    verdictSummary =
+      'Sebagian besar rute utama terlayani baik, namun kelompok rentan atau koridor tertentu masih melebihi batas waktu atau biaya.';
+  }
+
+  const buildImpact = (id: PersonaId, name: string, fallbackOkNote: string): PersonaImpact => {
+    const s = personaStats.get(id) ?? { passed: 0, total: 3, failReasons: [] };
+    const status: PersonaImpact['status'] = s.passed >= s.total ? 'Aman' : s.passed >= 1 ? 'Terbebani' : 'Terdampar';
+    const note =
+      status === 'Aman'
+        ? `${s.passed}/${s.total} perjalanan uji lolos: ${fallbackOkNote}`
+        : `${s.passed}/${s.total} perjalanan uji lolos · kendala: ${[...new Set(s.failReasons)].slice(0, 2).join(', ') || 'akses terbatas'}.`;
+    return { id, name, status, passedTrips: s.passed, totalTrips: s.total, note };
+  };
+
   const personaImpacts: PersonaImpact[] = [
-    {
-      id: 'lansia',
-      name: 'Warga Lansia',
-      status:
-        disruptions.rushHourGridlock && !policies.urbanPriority
-          ? 'Terbebani'
-          : avgRuralWaitMin <= 11 && policies.integratedFare
-            ? 'Aman'
-            : 'Terbebani',
-      note:
-        avgRuralWaitMin <= 11 && policies.integratedFare
-          ? 'Tunggu singkat & tarif terjangkau tanpa perlu berlari.'
-          : 'Tunggu desa terlalu lama atau transit mahal bagi lansia yang tidak bisa bersepeda.',
-    },
-    {
-      id: 'shift-malam',
-      name: 'Shift Malam',
-      status: policies.ruralNightService
-        ? disruptions.floodCisambung
-          ? 'Terbebani'
-          : 'Aman'
-        : eveningBlocked
-          ? 'Terdampar'
-          : 'Terbebani',
-      note: policies.ruralNightService
-        ? disruptions.floodCisambung
-          ? 'Angkot malam aktif, tapi wilayah timur harus memutar lewat Kereta K1.'
-          : 'Terjamin pulang dengan angkot malam hingga 23:30.'
-        : 'Terdampar di desa setelah pkl 19:00 bila angkot malam belum aktif.',
-    },
-    {
-      id: 'pedagang',
-      name: 'Pedagang',
-      status: disruptions.floodCisambung
-        ? 'Terdampar'
-        : policies.urbanPriority && policies.integratedFare
-          ? 'Aman'
-          : 'Terbebani',
-      note: disruptions.floodCisambung
-        ? 'Angkot timur D2 putus karena banjir — logistik desa hanya bisa mengandalkan K1.'
-        : policies.urbanPriority && policies.integratedFare
-          ? 'Bus lancar membawa dagangan dengan biaya lintas moda hemat.'
-          : 'Macet jalanan & tarif transfer penuh memotong margin dagangan.',
-    },
+    buildImpact('lansia', 'Warga Lansia', 'tunggu singkat & tarif 50% terjangkau tanpa berlari.'),
+    buildImpact('shift-malam', 'Shift Malam', 'angkot malam aktif s.d. 23:30 dan rute pulang tersambung.'),
+    buildImpact('pedagang', 'Pedagang', 'koridor lancar membawa dagangan dengan biaya lintas moda hemat.'),
   ];
 
   return {
     reachableWithin30Pct,
+    outcomePassRatePct,
+    passedBenchmarkCount,
+    totalBenchmarkCount: BENCHMARK_TRIPS.length,
     avgUrbanWaitMin: Number(avgUrbanWaitMin.toFixed(1)),
     avgRuralWaitMin: Number(avgRuralWaitMin.toFixed(1)),
     ruralEveningActive: policies.ruralNightService,
-    fareboxRecoveryPct,
+    crowdedLines,
+    budget,
+    fareboxRecoveryPct: budget.fareboxRecoveryPct,
+    rawGrade,
     carFreeGrade,
+    gradeCappedByBudget,
     verdictSummary,
     personaImpacts,
   };
 }
 
+function formatBudgetDiff(balanceRp: number): string {
+  const abs = Math.abs(Math.round(balanceRp));
+  return `${balanceRp < 0 ? '−' : '+'}Rp${abs.toLocaleString('id-ID')}`;
+}
+
 export function lineByCode(code: string): LineDef | undefined {
-  return LINES.find((l) => l.code === code);
+  return TRANSIT_LINES.find((l) => l.code === code);
 }

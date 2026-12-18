@@ -4,11 +4,15 @@ import {
   computeGhostCarComparison,
   DAILY_MISSIONS,
   DEFAULT_DISRUPTIONS,
+  DEFAULT_INFRA,
   DEFAULT_POLICIES,
   getPersona,
+  INFRA_META,
   type ActiveMissionState,
   type DisruptionState,
   type GhostCarComparison,
+  type InfraConfig,
+  type InfraGrade,
   type PersonaId,
   type PolicyState,
   type WeatherKind,
@@ -65,6 +69,26 @@ export interface PromptState {
   noKey?: boolean;
 }
 
+export type FastTravelReason =
+  | 'far-from-transit'
+  | 'far-from-route'
+  | 'stranded-closed'
+  | 'stranded-flood'
+  | 'stuck-terrain';
+
+export interface FastTravelOffer {
+  reason: FastTravelReason;
+  stopId: string;
+  stopName: string;
+  lineCode: string;
+  lineColor: string;
+  headline: string;
+  question: string;
+  detail: string;
+  distanceM: number;
+  estMinutes: number;
+}
+
 export interface RideState {
   code: string;
   name: string;
@@ -111,6 +135,8 @@ export interface StopBoardEntry {
   etaSec: number;
   status: 'normal' | 'closed' | 'blocked' | 'delayed';
   statusText: string;
+  infraTag?: string;
+  crowded?: boolean;
 }
 
 export interface StopBoardState {
@@ -132,6 +158,7 @@ interface GameState {
   city: string;
   area: string;
   prompt: PromptState | null;
+  fastTravelOffer: FastTravelOffer | null;
   waiting: string | null;
   riding: RideState | null;
   activeJourney: ActiveJourneyHud | null;
@@ -156,6 +183,8 @@ interface GameState {
   weather: WeatherKind;
   policies: PolicyState;
   disruptions: DisruptionState;
+  infra: InfraConfig;
+  messyMode: boolean;
   persona: PersonaId;
   stopBoard: StopBoardState | null;
   dayPassActive: boolean;
@@ -181,7 +210,7 @@ interface GameState {
   buyCoffeeAtWarung: (warungName: string) => void;
   tapIn: (stationName: string) => void;
   tapOut: (silent?: boolean) => void;
-  completeJourney: (plan: JourneyPlan, actualTransitMin: number, paidFareRp: number) => void;
+  completeJourney: (plan: JourneyPlan, actualTransitMin: number, paidFareRp: number, expectedNormalMin?: number) => void;
   dismissGhostCar: () => void;
   advanceClock: (simMinutes: number) => void;
   jumpToEvening: () => void;
@@ -189,6 +218,9 @@ interface GameState {
   toggleWeather: () => void;
   setPolicy: <K extends keyof PolicyState>(key: K, value: PolicyState[K]) => void;
   setDisruption: <K extends keyof DisruptionState>(key: K, value: DisruptionState[K]) => void;
+  setInfra: (lineId: string, grade: InfraGrade) => void;
+  setMessyMode: (enabled: boolean) => void;
+  toggleBadDay: () => void;
   setPersona: (persona: PersonaId) => void;
   setStopBoard: (board: StopBoardState | null) => void;
   startMission: (missionId: string) => void;
@@ -226,6 +258,8 @@ interface SavedProgress {
   ambientMuted?: boolean;
   clockMinutes?: number;
   policies?: Partial<PolicyState>;
+  infra?: InfraConfig;
+  messyMode?: boolean;
   persona?: PersonaId;
   dayPassActive?: boolean;
   missionsCompleted?: number;
@@ -247,6 +281,8 @@ function loadProgress(): SavedProgress {
     ambientMuted: false,
     clockMinutes: START_CLOCK_MIN,
     policies: { ...DEFAULT_POLICIES },
+    infra: { ...DEFAULT_INFRA },
+    messyMode: false,
     persona: 'umum',
     dayPassActive: false,
     missionsCompleted: 0,
@@ -284,6 +320,11 @@ function loadProgress(): SavedProgress {
         ...DEFAULT_POLICIES,
         ...(data.policies ?? {}),
       },
+      infra: {
+        ...DEFAULT_INFRA,
+        ...(data.infra ?? {}),
+      },
+      messyMode: Boolean(data.messyMode),
       persona,
       dayPassActive: Boolean(data.dayPassActive),
       missionsCompleted: typeof data.missionsCompleted === 'number' ? data.missionsCompleted : 0,
@@ -318,6 +359,8 @@ export const useGame = create<GameState>((set, get) => {
           ambientMuted: state.ambientMuted,
           clockMinutes: state.clockMinutes,
           policies: state.policies,
+          infra: state.infra,
+          messyMode: state.messyMode,
           persona: state.persona,
           dayPassActive: state.dayPassActive,
           missionsCompleted: state.missionsCompleted,
@@ -336,6 +379,7 @@ export const useGame = create<GameState>((set, get) => {
     city: 'Provinsi Banten',
     area: 'Kota Selatan',
     prompt: null,
+    fastTravelOffer: null,
     waiting: null,
     riding: null,
     activeJourney: null,
@@ -360,6 +404,8 @@ export const useGame = create<GameState>((set, get) => {
     weather: 'clear',
     policies: { ...DEFAULT_POLICIES, ...(initial.policies ?? {}) },
     disruptions: { ...DEFAULT_DISRUPTIONS },
+    infra: { ...DEFAULT_INFRA, ...(initial.infra ?? {}) },
+    messyMode: Boolean(initial.messyMode),
     persona: initial.persona ?? 'umum',
     stopBoard: null,
     dayPassActive: Boolean(initial.dayPassActive),
@@ -466,7 +512,7 @@ export const useGame = create<GameState>((set, get) => {
       if (!silent) get().pushToast(`Tap-Out selesai (masuk dari ${prev}). Terima kasih!`, 'info');
     },
 
-    completeJourney: (plan, actualTransitMin, paidFareRp) => {
+    completeJourney: (plan, actualTransitMin, paidFareRp, expectedNormalMin) => {
       const state = get();
       const journeys = state.journeyCount + 1;
       const distanceKm = state.distanceKm + (plan.totalDistance * 5) / 1000;
@@ -477,6 +523,8 @@ export const useGame = create<GameState>((set, get) => {
         state.policies,
         state.dayPassActive,
         state.disruptions,
+        state.infra,
+        expectedNormalMin,
       );
       const prevTotals = state.ghostCarTotals;
       set({
@@ -539,10 +587,67 @@ export const useGame = create<GameState>((set, get) => {
     },
 
     setPolicy: (key, value) => {
-      set((state) => ({
-        policies: { ...state.policies, [key]: value },
-      }));
+      set((state) => {
+        const nextPolicies = { ...state.policies, [key]: value };
+        if (key === 'urbanPriority') {
+          const surfaceGrade: InfraGrade = value ? 'brt' : 'at-grade';
+          return {
+            policies: nextPolicies,
+            infra: { ...state.infra, b1: surfaceGrade, b2: surfaceGrade, tram: surfaceGrade },
+          };
+        }
+        return { policies: nextPolicies };
+      });
       persist();
+    },
+
+    setInfra: (lineId, grade) => {
+      set((state) => {
+        const nextInfra = { ...state.infra, [lineId]: grade };
+        const anyBrt = nextInfra.b1 === 'brt' || nextInfra.b2 === 'brt' || nextInfra.tram === 'brt';
+        return {
+          infra: nextInfra,
+          policies: { ...state.policies, urbanPriority: anyBrt },
+        };
+      });
+      persist();
+      get().pushToast(`Infrastruktur ${lineId.toUpperCase()} diubah ke ${INFRA_META[grade].label}.`, 'info');
+    },
+
+    setMessyMode: (enabled) => {
+      set({ messyMode: enabled });
+      persist();
+      get().pushToast(
+        enabled
+          ? 'Mode Dunia Nyata (Messy) aktif — gangguan acak, kepadatan penumpang & cuaca dinamis aktif.'
+          : 'Mode Dunia Nyata (Messy) dimatikan.',
+        'info',
+      );
+    },
+
+    toggleBadDay: () => {
+      const cur = get();
+      const allActive =
+        cur.disruptions.floodCisambung &&
+        cur.disruptions.lrtSignalFault &&
+        cur.disruptions.rushHourGridlock &&
+        cur.weather === 'rain';
+      if (allActive) {
+        set({
+          disruptions: { ...DEFAULT_DISRUPTIONS },
+          weather: 'clear',
+        });
+        get().pushToast('Preset Hari Buruk dimatikan — semua gangguan & hujan dibersihkan.', 'info');
+      } else {
+        set({
+          disruptions: { floodCisambung: true, lrtSignalFault: true, rushHourGridlock: true },
+          weather: 'rain',
+        });
+        get().pushToast(
+          'Preset HARI BURUK aktif! Banjir D2 + gangguan L1 + macet total + hujan 3D — uji ketangguhan jaringan!',
+          'warn',
+        );
+      }
     },
 
     setDisruption: (key, value) => {
@@ -558,13 +663,13 @@ export const useGame = create<GameState>((set, get) => {
         );
       } else if (key === 'lrtSignalFault') {
         get().pushToast(
-          value ? 'Gangguan sinyal LRT L1 aktif! Kecepatan L1 melambat 50%.' : 'Gangguan sinyal LRT L1 teratasi.',
+          value ? 'Gangguan sinyal LRT L1 aktif! Kecepatan L1 melambat.' : 'Gangguan sinyal LRT L1 teratasi.',
           value ? 'warn' : 'info',
         );
       } else if (key === 'rushHourGridlock') {
         get().pushToast(
           value
-            ? 'Macet jam sibuk! Mobil pribadi & bus non-prioritas melambat drastis — aktifkan Jalur Khusus Bus untuk menembus macet.'
+            ? 'Macet jam sibuk! Mobil pribadi & rute sebidang melambat drastis — jalur layang, bawah tanah & BRT tetap lancar.'
             : 'Lalu lintas jam sibuk kembali lancar.',
           value ? 'warn' : 'info',
         );
@@ -684,6 +789,8 @@ export const useGame = create<GameState>((set, get) => {
         weather: 'clear',
         policies: { ...DEFAULT_POLICIES },
         disruptions: { ...DEFAULT_DISRUPTIONS },
+        infra: { ...DEFAULT_INFRA },
+        messyMode: false,
         persona: 'umum',
         stopBoard: null,
         dayPassActive: false,
@@ -692,6 +799,7 @@ export const useGame = create<GameState>((set, get) => {
         missionsFailed: 0,
         ghostCarLast: null,
         ghostCarTotals: { trips: 0, savedRp: 0, savedCo2Kg: 0, carCostRp: 0, transitCostRp: 0 },
+        fastTravelOffer: null,
       });
       get().pushToast('Progres direset — mulai lagi dari nol.', 'info');
     },

@@ -233,96 +233,178 @@ export function buildPedArm(): RawGeo {
   return mergePart(t, f);
 }
 
-// ---------- cyclist geometry (rider is seated, bike root at ground) ----------
+// ---------- articulated cyclist parts (shared rig dimensions with BIKE_RIG) ----------
 
-export interface CyclistGeometry {
+export const NPC_CYC_RIG = {
+  saddleY: 0.975,
+  saddleZ: -0.29,
+  hipsY: 0.99,
+  hipsZ: -0.24,
+  hipX: 0.112,
+  thigh: 0.41,
+  shin: 0.38,
+  ankleOffset: 0.088,
+  gripX: 0.235,
+  gripY: 1.04,
+  gripZ: 0.42,
+  bracketY: 0.36,
+  bracketZ: -0.08,
+  crankR: 0.15,
+  pedalX: 0.13,
+  wheelR: 0.34,
+  wheelZ: 0.56,
+  armX: 0.2,
+  shoulderY: 0.5,
+  upperArm: 0.27,
+  forearm: 0.27,
+  neckY: 0.58,
+  neckZ: 0.005,
+  headOriginY: 1.5,
+} as const;
+
+export interface CyclistParts {
   frame: RawGeo;
   wheel: RawGeo;
-  legs: RawGeo;
-  arms: RawGeo;
+  crank: RawGeo;
+  pedal: RawGeo;
   torso: RawGeo;
+  thigh: RawGeo;
+  shin: RawGeo;
+  foot: RawGeo;
+  upperArm: RawGeo;
+  forearm: RawGeo;
 }
 
-export function buildCyclistGeometry(): CyclistGeometry {
-  // wheels: tyre, hub and two spoke bars (no tread blocks; hidden at street distance)
-  const wheelB = new GeoBuilder();
-  const wheelTorus = torusGeo(0.33, 0.045, 6, 10);
-  const hub = cylGeo(0.05, 0.05, 0.06, 6);
-  for (const wz of [-0.56, 0.56]) {
-    wheelB.add(wheelTorus, trs(0, 0.34, wz, 0, 1, Math.PI / 2), PED_PAL.tire);
-    for (let k = 0; k < 2; k++) {
-      wheelB.add(boxGeo(0.014, 0.56, 0.012), trs(0, 0.34, wz, 0, 1, (k / 2) * Math.PI), PED_PAL.metal);
-    }
-    wheelB.add(hub, trs(0, 0.34, wz, 0, 1, Math.PI / 2), PED_PAL.metalDark);
-  }
-  const wheel = wheelB.build();
-
-  // frame: the coloured tubes ride the instance tint, mechanical bits are baked
+export function buildCyclistParts(): CyclistParts {
+  // bike frame (tubes tinted per cyclist; mechanical bits baked)
   const ft = new GeoBuilder();
   const ff = new GeoBuilder();
-  tube(ft, [0, 0.34, -0.56], [0, 0.36, -0.08], 0.03, TINT, 5);
-  tube(ft, [0, 0.36, -0.08], [0, 0.93, -0.28], 0.03, TINT, 5);
-  tube(ft, [0, 0.36, -0.08], [0, 0.98, 0.42], 0.034, TINT, 5);
-  tube(ft, [0, 0.88, -0.26], [0, 0.95, 0.4], 0.03, TINT, 5);
-  tube(ft, [0, 0.34, 0.56], [0, 0.86, 0.62], 0.03, TINT, 5);
-  tube(ft, [0, 0.86, 0.62], [0, 1.02, 0.42], 0.032, TINT, 5);
-  ff.add(torusGeo(0.11, 0.018, 4, 8), trs(0, 0.36, -0.08), PED_PAL.metalDark);
+  tube(ft, [0, NPC_CYC_RIG.wheelR, -NPC_CYC_RIG.wheelZ], [0, NPC_CYC_RIG.bracketY, NPC_CYC_RIG.bracketZ], 0.032, TINT, 6);
+  tube(ft, [0, NPC_CYC_RIG.bracketY, NPC_CYC_RIG.bracketZ], [0, 0.93, -0.28], 0.032, TINT, 6);
+  tube(ft, [0, NPC_CYC_RIG.bracketY, NPC_CYC_RIG.bracketZ], [0, 0.98, 0.42], 0.036, TINT, 6);
+  tube(ft, [0, 0.88, -0.26], [0, 0.95, 0.4], 0.032, TINT, 6);
+  tube(ft, [0, NPC_CYC_RIG.wheelR, NPC_CYC_RIG.wheelZ], [0, 0.86, 0.62], 0.03, TINT, 6);
+  tube(ft, [0, 0.86, 0.62], [0, 1.02, 0.42], 0.032, TINT, 6);
+  // chainring lies in YZ plane (ry = Math.PI / 2)
+  ff.add(torusGeo(0.09, 0.017, 5, 12), trs(0, NPC_CYC_RIG.bracketY, NPC_CYC_RIG.bracketZ, Math.PI / 2), PED_PAL.metalDark);
+  ff.add(cylGeo(0.032, 0.032, 0.22, 8), trs(0, NPC_CYC_RIG.bracketY, NPC_CYC_RIG.bracketZ, 0, 1, 0, Math.PI / 2), PED_PAL.metalDark);
+  // front basket, stem, handlebar and saddle
   ff.add(boxGeo(0.32, 0.22, 0.24), trs(0, 0.86, 0.64, 0, 1, 0.05), 0x334155);
-  ff.add(boxGeo(0.52, 0.05, 0.065), trs(0, 1.04, 0.42), PED_PAL.dark);
-  ff.add(boxGeo(0.13, 0.055, 0.27), trs(0, 0.975, -0.29), PED_PAL.dark);
-  // pedals
-  ff.add(boxGeo(0.12, 0.022, 0.06), trs(-0.13, 0.4, -0.1), PED_PAL.dark);
-  ff.add(boxGeo(0.12, 0.022, 0.06), trs(0.13, 0.33, 0.1), PED_PAL.dark);
+  ff.add(boxGeo(0.52, 0.05, 0.065), trs(0, NPC_CYC_RIG.gripY, NPC_CYC_RIG.gripZ), PED_PAL.dark);
+  ff.add(boxGeo(0.09, 0.04, 0.11), trs(0, 1.0, NPC_CYC_RIG.gripZ), 0x334155);
+  ff.add(boxGeo(0.13, 0.055, 0.27), trs(0, NPC_CYC_RIG.saddleY, NPC_CYC_RIG.saddleZ), PED_PAL.dark);
 
-  // legs: trousers tinted, shoes baked
-  const lt = new GeoBuilder();
-  const lf = new GeoBuilder();
-  const legs: [number[], number[], number[], boolean][] = [
-    [[-0.12, 0.99, -0.18], [-0.135, 0.67, 0.1], [-0.135, 0.4, -0.02], false],
-    [[0.12, 0.99, -0.18], [0.135, 0.7, 0.02], [0.135, 0.45, 0.06], true],
-  ];
-  for (const [hip, knee, ankle, forward] of legs) {
-    tube(lt, hip as [number, number, number], knee as [number, number, number], 0.06, TINT, 5);
-    tube(lt, knee as [number, number, number], ankle as [number, number, number], 0.048, TINT, 5);
-    ell(lt, TINT, knee[0], knee[1], knee[2], 0.064, 0.064, 0.064, 0, 0, 0, [4, 3]);
-    const fz = forward ? 0.04 : 0.0;
-    ell(lf, PED_PAL.shoe, ankle[0], ankle[1] - 0.035, ankle[2] + fz, 0.052, 0.04, 0.11, 0, 0, 0, [5, 3]);
-    lf.add(boxGeo(0.1, 0.018, 0.2), trs(ankle[0], ankle[1] - 0.075, ankle[2] + fz), PED_PAL.sole);
+  // single upright wheel centered at (0, 0, 0) in YZ plane (ry = Math.PI / 2)
+  const wt = new GeoBuilder();
+  const wf = new GeoBuilder();
+  wf.add(torusGeo(NPC_CYC_RIG.wheelR, 0.048, 8, 16), trs(0, 0, 0, Math.PI / 2), PED_PAL.tire);
+  wf.add(torusGeo(0.06, 0.024, 6, 12), trs(0, 0, 0, Math.PI / 2), 0xcbd5e1);
+  wf.add(cylGeo(0.05, 0.05, 0.07, 8), trs(0, 0, 0, 0, 1, 0, Math.PI / 2), PED_PAL.metalDark);
+  for (let k = 0; k < 4; k++) {
+    wf.add(boxGeo(0.014, NPC_CYC_RIG.wheelR * 1.78, 0.015), trs(0, 0, 0, 0, 1, (k / 4) * Math.PI), PED_PAL.metal);
   }
 
-  // arms: sleeves tinted, forearms + hands baked
-  const at = new GeoBuilder();
-  const af = new GeoBuilder();
-  for (const sx of [-1, 1]) {
-    ell(at, TINT, sx * 0.2, 1.37, 0.0, 0.072, 0.072, 0.075, 0, 0, 0, [4, 3]);
-    const shoulder: [number, number, number] = [sx * 0.2, 1.36, 0.01];
-    const elbow: [number, number, number] = [sx * 0.225, 1.15, 0.2];
-    const grip: [number, number, number] = [sx * 0.235, 1.05, 0.38];
-    tube(at, shoulder, elbow, 0.056, TINT, 5);
-    ell(at, TINT, elbow[0], elbow[1], elbow[2], 0.058, 0.058, 0.058, 0, 0, 0, [4, 3]);
-    tube(af, elbow, grip, 0.04, PED_PAL.skin, 5);
-    ell(af, PED_PAL.skin, grip[0], grip[1] - 0.015, grip[2] + 0.035, 0.042, 0.045, 0.05, 0, 0, 0, [4, 3]);
-  }
+  // crankset centered at bottom bracket (0, 0, 0), rotation.x pedals
+  const ct = new GeoBuilder();
+  const cf = new GeoBuilder();
+  cf.add(cylGeo(0.028, 0.028, NPC_CYC_RIG.pedalX * 2 + 0.03, 8), trs(0, 0, 0, 0, 1, 0, Math.PI / 2), PED_PAL.metalDark);
+  cf.add(boxGeo(0.024, NPC_CYC_RIG.crankR + 0.022, 0.04), trs(-NPC_CYC_RIG.pedalX, NPC_CYC_RIG.crankR / 2, 0), PED_PAL.metal);
+  cf.add(boxGeo(0.024, NPC_CYC_RIG.crankR + 0.022, 0.04), trs(NPC_CYC_RIG.pedalX, -NPC_CYC_RIG.crankR / 2, 0), PED_PAL.metal);
 
-  // torso leaning forward over the bars; shirt strip baked
+  // single pedal cage centered at (0, 0, 0)
+  const pt = new GeoBuilder();
+  const pf = new GeoBuilder();
+  pf.add(boxGeo(0.13, 0.026, 0.078), undefined, PED_PAL.dark);
+  pf.add(boxGeo(0.1, 0.01, 0.056), trs(0, 0.016, 0), PED_PAL.metal);
+
+  // rider torso centered at hip/pelvis origin (0, 0, 0); neck collar sits at y = 0.59
   const tt = new GeoBuilder();
   const tf = new GeoBuilder();
   loft(tt, TINT, [
-    { y: 0.96, rx: 0.14, rz: 0.1, cz: -0.18 },
-    { y: 1.04, rx: 0.155, rz: 0.11, cz: -0.15 },
-    { y: 1.2, rx: 0.17, rz: 0.115, cz: -0.09 },
-    { y: 1.34, rx: 0.175, rz: 0.11, cz: -0.035 },
-    { y: 1.43, rx: 0.14, rz: 0.092, cz: 0.005 },
-    { y: 1.48, rx: 0.075, rz: 0.066, cz: 0.025 },
-  ], 8, 2.45);
-  // zip strip following the torso lean
-  tube(tf, [0, 1.0, 0.04], [0, 1.4, 0.11], 0.014, PED_PAL.shirt, 5);
+    { y: -0.02, rx: 0.145, rz: 0.105 },
+    { y: 0.1, rx: 0.155, rz: 0.108 },
+    { y: 0.28, rx: 0.168, rz: 0.114 },
+    { y: 0.44, rx: 0.184, rz: 0.118 },
+    { y: 0.54, rx: 0.172, rz: 0.11 },
+    { y: 0.6, rx: 0.078, rz: 0.068 },
+  ], 10, 2.45);
+  tf.add(torusGeo(0.072, 0.02, 5, 10), trs(0, 0.6, -0.004, 0, 1, Math.PI / 2), PED_PAL.shirt);
+  tf.add(boxGeo(0.095, 0.4, 0.018), trs(0, 0.34, 0.11), PED_PAL.shirt);
+  tf.add(boxGeo(0.012, 0.39, 0.012), trs(0, 0.34, 0.12), PED_PAL.shirtShade);
+
+  // articulated thigh: hip pivot (0, 0, 0) down to knee (0, -thigh, 0)
+  const thT = new GeoBuilder();
+  const thF = new GeoBuilder();
+  ell(thT, TINT, 0, 0.005, 0, 0.084, 0.086, 0.09, 0, 0, 0, [6, 4]);
+  loft(thT, TINT, [
+    { y: -NPC_CYC_RIG.thigh, rx: 0.062, rz: 0.07 },
+    { y: -0.27, rx: 0.071, rz: 0.08 },
+    { y: -0.1, rx: 0.08, rz: 0.088 },
+    { y: 0.0, rx: 0.082, rz: 0.09 },
+  ], 8, 2.2);
+  ell(thT, TINT, 0, -NPC_CYC_RIG.thigh, 0, 0.064, 0.064, 0.068, 0, 0, 0, [6, 4]);
+
+  // articulated shin: knee pivot (0, 0, 0) down to ankle (0, -shin, 0)
+  const shT = new GeoBuilder();
+  const shF = new GeoBuilder();
+  loft(shT, TINT, [
+    { y: -NPC_CYC_RIG.shin, rx: 0.046, rz: 0.05 },
+    { y: -NPC_CYC_RIG.shin + 0.09, rx: 0.054, rz: 0.058 },
+    { y: -0.18, rx: 0.06, rz: 0.066 },
+    { y: 0.0, rx: 0.062, rz: 0.068 },
+  ], 8, 2.2);
+  loft(shT, 0xc8c8c8, [
+    { y: -NPC_CYC_RIG.shin - 0.004, rx: 0.049, rz: 0.053 },
+    { y: -NPC_CYC_RIG.shin + 0.036, rx: 0.053, rz: 0.057 },
+  ], 8, 2.2);
+
+  // articulated foot: ankle pivot (0, 0, 0), sole rests at -ankleOffset
+  const foT = new GeoBuilder();
+  const foF = new GeoBuilder();
+  const soleY = -NPC_CYC_RIG.ankleOffset + 0.011;
+  foF.add(boxGeo(0.114, 0.022, 0.23), trs(0, soleY, 0.045), PED_PAL.sole);
+  ell(foF, PED_PAL.shoe, 0, soleY + 0.042, 0.072, 0.056, 0.038, 0.098, 0, 0, 0, [6, 4]);
+  ell(foF, PED_PAL.shoe, 0, soleY + 0.05, -0.022, 0.054, 0.048, 0.068, 0, 0, 0, [5, 3]);
+  foF.add(boxGeo(0.068, 0.01, 0.07), trs(0, soleY + 0.08, 0.055), PED_PAL.lace);
+
+  // articulated upper arm: shoulder pivot (0, 0, 0) down to elbow (0, -upperArm, 0)
+  const uaT = new GeoBuilder();
+  const uaF = new GeoBuilder();
+  ell(uaT, TINT, 0, -0.005, 0, 0.07, 0.068, 0.074, 0, 0, 0, [6, 4]);
+  loft(uaT, TINT, [
+    { y: -NPC_CYC_RIG.upperArm, rx: 0.052, rz: 0.058 },
+    { y: -0.15, rx: 0.06, rz: 0.066 },
+    { y: -0.04, rx: 0.068, rz: 0.072 },
+    { y: 0.01, rx: 0.07, rz: 0.074 },
+  ], 8, 2.2);
+  ell(uaT, TINT, 0, -NPC_CYC_RIG.upperArm, 0, 0.054, 0.054, 0.056, 0, 0, 0, [6, 4]);
+
+  // articulated forearm + hand: elbow pivot (0, 0, 0) down to grip (~ -forearm)
+  const faT = new GeoBuilder();
+  const faF = new GeoBuilder();
+  loft(faT, 0xd8d8d8, [
+    { y: -0.045, rx: 0.052, rz: 0.056 },
+    { y: 0.0, rx: 0.056, rz: 0.06 },
+    { y: 0.02, rx: 0.052, rz: 0.056 },
+  ], 8, 2.2);
+  loft(faF, PED_PAL.skin, [
+    { y: -0.235, rx: 0.031, rz: 0.035 },
+    { y: -0.14, rx: 0.038, rz: 0.042 },
+    { y: -0.04, rx: 0.044, rz: 0.048 },
+    { y: 0.0, rx: 0.042, rz: 0.046 },
+  ], 8, 2.0);
+  ell(faF, PED_PAL.skin, 0, -NPC_CYC_RIG.forearm, 0.01, 0.038, 0.048, 0.045, 0, 0, 0, [5, 4]);
 
   return {
     frame: mergePart(ft, ff),
-    wheel,
-    legs: mergePart(lt, lf),
-    arms: mergePart(at, af),
+    wheel: mergePart(wt, wf),
+    crank: mergePart(ct, cf),
+    pedal: mergePart(pt, pf),
     torso: mergePart(tt, tf),
+    thigh: mergePart(thT, thF),
+    shin: mergePart(shT, shF),
+    foot: mergePart(foT, foF),
+    upperArm: mergePart(uaT, uaF),
+    forearm: mergePart(faT, faF),
   };
 }

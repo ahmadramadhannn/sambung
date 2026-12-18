@@ -9,9 +9,12 @@ import { playTicketChime } from './game/audio';
 import {
   computeGhostCarComparison,
   computeProvinceScorecard,
+  CONFIGURABLE_INFRA_LINES,
   DAILY_MISSIONS,
   formatClock,
   getPersona,
+  GHOST_CAR_ASSUMPTIONS,
+  INFRA_META,
   PERSONAS,
 } from './game/simulation';
 
@@ -160,6 +163,7 @@ function Hud({ engine }: { engine: GameEngine }) {
   const weather = useGame((s) => s.weather);
   const policies = useGame((s) => s.policies);
   const disruptions = useGame((s) => s.disruptions);
+  const messyMode = useGame((s) => s.messyMode);
   const persona = useGame((s) => s.persona);
   const stopBoard = useGame((s) => s.stopBoard);
   const activeMission = useGame((s) => s.activeMission);
@@ -180,6 +184,7 @@ function Hud({ engine }: { engine: GameEngine }) {
   const dismissGhostCar = useGame((s) => s.dismissGhostCar);
   const dismissToast = useGame((s) => s.dismissToast);
   const [tasksOpen, setTasksOpen] = useState(false);
+  const [showGhostAssumptions, setShowGhostAssumptions] = useState(false);
 
   const mapRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -232,6 +237,7 @@ function Hud({ engine }: { engine: GameEngine }) {
             </div>
 
             {persona !== 'umum' && <div className="mode-chip mode-persona">Profil · {personaDef.badge}</div>}
+            {messyMode && <div className="mode-chip mode-messy">Mode Dunia Nyata</div>}
             {anyDisruption && (
               <div className="mode-chip mode-alert">
                 {disruptions.floodCisambung
@@ -344,7 +350,10 @@ function Hud({ engine }: { engine: GameEngine }) {
                       <span className="stop-board-code" style={{ background: entry.lineColor }}>
                         {entry.lineCode}
                       </span>
-                      <span className="stop-board-line">{entry.lineName}</span>
+                      <span className="stop-board-line">
+                        {entry.lineName}
+                        {entry.infraTag ? <em className="stop-board-infra">{entry.infraTag}</em> : null}
+                      </span>
                       <span className={`stop-board-eta status-${entry.status}`}>{entry.statusText}</span>
                     </div>
                   ))}
@@ -410,28 +419,63 @@ function Hud({ engine }: { engine: GameEngine }) {
             <div className="ghost-card" onClick={() => dismissGhostCar()}>
               <div className="ghost-head">
                 <span>VS MOBIL PRIBADI · {ghostCarLast.destinationName}</span>
-                <button className="ghost-close" onClick={() => dismissGhostCar()}>×</button>
+                <div className="ghost-head-btns">
+                  <button
+                    className="ghost-assump-btn"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setShowGhostAssumptions((v) => !v);
+                    }}
+                    title="Lihat cara perhitungan mobil vs transit"
+                  >
+                    Cara Hitung
+                  </button>
+                  <button
+                    className="ghost-close"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      dismissGhostCar();
+                    }}
+                  >
+                    ×
+                  </button>
+                </div>
               </div>
               <div className="ghost-grid">
                 <div>
-                  <small>Dengan Transit</small>
+                  <small>Transit ({ghostCarLast.transitDistanceKm} km)</small>
                   <b>{ghostCarLast.transitDurationMin} mnt · {ghostCarLast.transitFareRp === 0 ? 'Terusan' : formatRupiah(ghostCarLast.transitFareRp)}</b>
                   <span>{ghostCarLast.transitCo2Kg} kg CO₂</span>
                 </div>
                 <div>
-                  <small>Mobil Pribadi (BBM + Parkir)</small>
+                  <small>Mobil Langsung ({ghostCarLast.carDistanceKm} km)</small>
                   <b>{ghostCarLast.carDurationMin} mnt · {formatRupiah(ghostCarLast.carCostRp)}</b>
-                  <span>{ghostCarLast.carCo2Kg} kg CO₂</span>
+                  <span>{ghostCarLast.carCo2Kg} kg CO₂ · parkir {formatRupiah(ghostCarLast.parkingCostRp)}</span>
                 </div>
               </div>
               <div className="ghost-verdict">
                 {ghostCarLast.savedRp >= 0
-                  ? `Hemat ${formatRupiah(ghostCarLast.savedRp)} & cegah ${ghostCarLast.savedCo2Kg} kg CO₂`
-                  : `Cegah ${ghostCarLast.savedCo2Kg} kg CO₂ dibanding mobil`}
+                  ? `Hemat ${formatRupiah(ghostCarLast.savedRp)}`
+                  : `Lebih mahal ${formatRupiah(Math.abs(ghostCarLast.savedRp))}`}
+                {ghostCarLast.savedCo2Kg >= 0
+                  ? ` · cegah ${ghostCarLast.savedCo2Kg} kg CO₂`
+                  : ` · +${Math.abs(ghostCarLast.savedCo2Kg)} kg CO₂`}
                 {ghostCarLast.timeDiffMin >= 0
-                  ? ` · ${ghostCarLast.timeDiffMin} mnt lebih cepat dari macet`
-                  : ` · ${Math.abs(ghostCarLast.timeDiffMin)} mnt lebih lambat dari mobil`}
+                  ? ` · ${ghostCarLast.timeDiffMin} mnt lebih cepat`
+                  : ` · +${Math.abs(ghostCarLast.timeDiffMin)} mnt lebih lama`}
               </div>
+              {ghostCarLast.messyDelayMin > 0 && (
+                <div className="ghost-messy-note">
+                  Keterlambatan hari ini: +{ghostCarLast.messyDelayMin} mnt dibanding hari normal ({ghostCarLast.expectedNormalMin} mnt).
+                </div>
+              )}
+              {showGhostAssumptions && (
+                <ul className="ghost-assumptions" onClick={(e) => e.stopPropagation()}>
+                  {GHOST_CAR_ASSUMPTIONS.map((item) => (
+                    <li key={item}>{item}</li>
+                  ))}
+                </ul>
+              )}
             </div>
           )}
 
@@ -535,6 +579,7 @@ function JourneyOverlay({ engine, onClose }: { engine: GameEngine; onClose: () =
   const dayPassActive = useGame((s) => s.dayPassActive);
   const policies = useGame((s) => s.policies);
   const disruptions = useGame((s) => s.disruptions);
+  const infra = useGame((s) => s.infra);
   const persona = useGame((s) => s.persona);
   const topUp = useGame((s) => s.topUp);
   const buyDayPass = useGame((s) => s.buyDayPass);
@@ -617,6 +662,7 @@ function JourneyOverlay({ engine, onClose }: { engine: GameEngine; onClose: () =
               policies,
               dayPassActive,
               disruptions,
+              infra,
             );
             const noService = !Number.isFinite(option.eta);
             return (
@@ -746,6 +792,11 @@ function ScorecardOverlay({ onClose }: { onClose: () => void }) {
   const setPolicy = useGame((s) => s.setPolicy);
   const disruptions = useGame((s) => s.disruptions);
   const setDisruption = useGame((s) => s.setDisruption);
+  const infra = useGame((s) => s.infra);
+  const setInfra = useGame((s) => s.setInfra);
+  const messyMode = useGame((s) => s.messyMode);
+  const setMessyMode = useGame((s) => s.setMessyMode);
+  const toggleBadDay = useGame((s) => s.toggleBadDay);
   const persona = useGame((s) => s.persona);
   const setPersona = useGame((s) => s.setPersona);
   const clockMinutes = useGame((s) => s.clockMinutes);
@@ -754,19 +805,21 @@ function ScorecardOverlay({ onClose }: { onClose: () => void }) {
   const toggleWeather = useGame((s) => s.toggleWeather);
   const missionsCompleted = useGame((s) => s.missionsCompleted);
   const missionsFailed = useGame((s) => s.missionsFailed);
-  const ghostCarTotals = useGame((s) => s.ghostCarTotals);
 
-  const card = computeProvinceScorecard(policies, clockMinutes, missionsCompleted, missionsFailed, disruptions, persona);
+  const card = computeProvinceScorecard(policies, clockMinutes, missionsCompleted, missionsFailed, disruptions, persona, infra, weather);
   const curPersona = getPersona(persona);
+  const badDayActive =
+    disruptions.floodCisambung && disruptions.lrtSignalFault && disruptions.rushHourGridlock && weather === 'rain';
+  const budgetBalance = card.budget.balanceRp;
 
   return (
     <div className="overlay-backdrop" onClick={onClose}>
       <div className="overlay-card scorecard-modal" onClick={(e) => e.stopPropagation()}>
         <div className="overlay-head">
           <div>
-            <div className="journey-eyebrow">EKSPERIMEN "BAGAIMANA JIKA?" · SKOR PROVINSI</div>
+            <div className="journey-eyebrow">EKSPERIMEN "BAGAIMANA JIKA?" · SKOR &amp; APBD PROVINSI</div>
             <h2>Evaluasi &amp; Kebijakan Jaringan</h2>
-            <p>Uji kebijakan, profil warga, dan gangguan krisis untuk melihat siapa yang terhubung atau tertinggal.</p>
+            <p>Nilai dihitung dari keberhasilan 12 perjalanan warga lintas profil dan keseimbangan anggaran APBD harian.</p>
           </div>
           <button className="overlay-close" onClick={onClose}>
             Tutup <kbd>K</kbd>
@@ -775,8 +828,14 @@ function ScorecardOverlay({ onClose }: { onClose: () => void }) {
 
         <div className="score-banner">
           <div className={`score-grade grade-${card.carFreeGrade[0].toLowerCase()}`}>{card.carFreeGrade}</div>
-          <div>
-            <div className="score-banner-title">Kelayakan Hidup Tanpa Mobil Pribadi</div>
+          <div className="score-banner-main">
+            <div className="score-banner-toprow">
+              <div className="score-banner-title">Kelayakan Hidup Tanpa Mobil Pribadi</div>
+              <div className={`budget-pill ${card.budget.overBudget ? 'budget-deficit' : 'budget-surplus'}`}>
+                APBD Harian: {budgetBalance < 0 ? '−' : '+'}
+                {formatRupiah(Math.abs(budgetBalance))}
+              </div>
+            </div>
             <p className="score-banner-desc">{card.verdictSummary}</p>
           </div>
         </div>
@@ -800,29 +859,52 @@ function ScorecardOverlay({ onClose }: { onClose: () => void }) {
 
         <div className="score-metrics">
           <div className="score-stat">
-            <span>Wilayah &lt; 30 Mnt</span>
+            <span>Keberhasilan Uji Warga</span>
+            <b>{card.outcomePassRatePct}%</b>
+            <small>{card.passedBenchmarkCount}/{card.totalBenchmarkCount} perjalanan tepat waktu &amp; biaya</small>
+          </div>
+          <div className="score-stat">
+            <span>Jangkauan &lt; 30 Mnt</span>
             <b>{card.reachableWithin30Pct}%</b>
-            <small>dari Stasiun Selatan</small>
+            <small>bobot populasi 4 simpul utama</small>
           </div>
           <div className="score-stat">
-            <span>Tunggu Kota vs Desa</span>
+            <span>Tunggu Kota / Desa</span>
             <b>{card.avgUrbanWaitMin} / {card.avgRuralWaitMin} mnt</b>
-            <small>{card.ruralEveningActive ? 'Desa aktif s.d. 23:30' : 'Desa tutup pkl 19:00'}</small>
+            <small>
+              {card.crowdedLines.length > 0
+                ? `Padat: ${card.crowdedLines.join(', ')}`
+                : card.ruralEveningActive
+                  ? 'Desa aktif s.d. 23:30'
+                  : 'Desa tutup pkl 19:00'}
+            </small>
           </div>
           <div className="score-stat">
-            <span>Hemat vs Mobil ({ghostCarTotals.trips}x)</span>
-            <b>{formatRupiah(ghostCarTotals.savedRp)}</b>
-            <small>{ghostCarTotals.savedCo2Kg.toFixed(1)} kg CO₂ dicegah</small>
-          </div>
-          <div className="score-stat">
-            <span>Pemulihan Tarif Publik</span>
+            <span>Pemulihan Tarif APBD</span>
             <b>{card.fareboxRecoveryPct}%</b>
-            <small>{100 - card.fareboxRecoveryPct}% butuh subsidi APBD</small>
+            <small>Tiket {formatRupiah(card.budget.fareRevenueRp)} / Biaya {formatRupiah(card.budget.operatingCostRp)}</small>
+          </div>
+        </div>
+
+        <div className={`budget-panel ${card.budget.overBudget ? 'over' : ''}`}>
+          <div className="budget-panel-head">
+            <b>Anggaran Publik Harian (APBD Mobilitas)</b>
+            <span>
+              Dana Masuk {formatRupiah(card.budget.totalRevenueRp)} (Subsidi {formatRupiah(card.budget.subsidyPoolRp)} + Tiket{' '}
+              {formatRupiah(card.budget.fareRevenueRp)}) vs Biaya {formatRupiah(card.budget.operatingCostRp)}
+            </span>
+          </div>
+          <div className="budget-breakdown">
+            {card.budget.costBreakdown.map((item) => (
+              <span key={item.label} className="budget-chip">
+                {item.label}: <b>{formatRupiah(item.amountRp)}</b>
+              </span>
+            ))}
           </div>
         </div>
 
         <div className="policy-section">
-          <h3>Siapa yang Tertinggal? · Kesiapan Kelompok Warga</h3>
+          <h3>Siapa yang Tertinggal? · Hasil Uji Nyata Kelompok Warga</h3>
           <div className="impact-grid">
             {card.personaImpacts.map((imp) => (
               <div key={imp.id} className={`impact-card impact-${imp.status.toLowerCase()}`}>
@@ -837,12 +919,42 @@ function ScorecardOverlay({ onClose }: { onClose: () => void }) {
         </div>
 
         <div className="policy-section">
-          <h3>Ubah Kebijakan Jaringan (Berlaku Langsung di Dunia 3D)</h3>
+          <h3>Tipe Infrastruktur Koridor (Terlihat di 3D · Pengaruh Kecepatan, Macet &amp; APBD)</h3>
+          <div className="policy-list">
+            {CONFIGURABLE_INFRA_LINES.map((cfg) => {
+              const current = infra[cfg.lineId] ?? 'at-grade';
+              return (
+                <div key={cfg.lineId} className="policy-row">
+                  <div>
+                    <b>{cfg.code} · {cfg.name}</b>
+                    <p>
+                      {INFRA_META[current].desc} · Biaya: <b>{INFRA_META[current].dailyCostRp === 0 ? 'Rp0/hari' : `${formatRupiah(INFRA_META[current].dailyCostRp)}/hari`}</b>
+                    </p>
+                  </div>
+                  <div className="policy-seg">
+                    {cfg.options.map((opt) => (
+                      <button
+                        key={opt}
+                        className={current === opt ? 'active' : ''}
+                        onClick={() => setInfra(cfg.lineId, opt)}
+                      >
+                        {INFRA_META[opt].short}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="policy-section">
+          <h3>Ubah Kebijakan Operasi &amp; Tarif</h3>
           <div className="policy-list">
             <div className="policy-row">
               <div>
                 <b>Armada Angkot Pedesaan (D1–D3)</b>
-                <p>Secara baku tiap lin desa hanya punya 1 angkot (±40 mnt sekali). Tambah armada untuk memangkas waktu tunggu desa.</p>
+                <p>Tambah unit dari 1 → 3 angkot per lin untuk memangkas tunggu &amp; kepadatan (+Rp950rb/tingkat).</p>
               </div>
               <div className="policy-seg">
                 {([0, 1, 2] as const).map((level) => (
@@ -859,8 +971,8 @@ function ScorecardOverlay({ onClose }: { onClose: () => void }) {
 
             <div className="policy-row">
               <div>
-                <b>Perpanjang Angkot Desa s.d. 23:30</b>
-                <p>Mencegah warga &amp; pekerja shift malam terdampar setelah jam 19:00.</p>
+                <b>Perpanjang Angkot Desa s.d. 23:30 (+Rp1,35jt/hari)</b>
+                <p>Mencegah warga &amp; pekerja shift malam terdampar setelah pkl 19:00.</p>
               </div>
               <button
                 className={`policy-toggle ${policies.ruralNightService ? 'on' : ''}`}
@@ -872,8 +984,8 @@ function ScorecardOverlay({ onClose }: { onClose: () => void }) {
 
             <div className="policy-row">
               <div>
-                <b>Tarif Terintegrasi &amp; Batas Maksimal Rp10.000</b>
-                <p>Diskon 50% untuk etape transfer sehingga perjalanan lintas kota–desa tetap terjangkau.</p>
+                <b>Tarif Terintegrasi &amp; Batas Rp10.000 (+Rp1,4jt kompensasi)</b>
+                <p>Diskon 50% etape transfer agar perjalanan kota–desa tetap terjangkau warga.</p>
               </div>
               <button
                 className={`policy-toggle ${policies.integratedFare ? 'on' : ''}`}
@@ -885,21 +997,21 @@ function ScorecardOverlay({ onClose }: { onClose: () => void }) {
 
             <div className="policy-row">
               <div>
-                <b>Jalur Khusus Bus &amp; Prioritas Sinyal Trem</b>
-                <p>Menambah jalur merah khusus TransKota &amp; Trem di dunia 3D (+22% kecepatan &amp; bebas macet).</p>
+                <b>Jalur Khusus Semua Bus/Trem (+Rp1,35jt/hari)</b>
+                <p>Mengaktifkan lajur merah khusus pada B1, B2, dan T1 sekaligus (+22% kecepatan &amp; bebas macet).</p>
               </div>
               <button
                 className={`policy-toggle ${policies.urbanPriority ? 'on' : ''}`}
                 onClick={() => setPolicy('urbanPriority', !policies.urbanPriority)}
               >
-                {policies.urbanPriority ? 'Aktif (+22%)' : 'Nonaktif'}
+                {policies.urbanPriority ? 'Aktif (BRT)' : 'Nonaktif'}
               </button>
             </div>
 
             <div className="policy-row">
               <div>
                 <b>Cuaca &amp; Simulasi Jam (Kini {formatClock(clockMinutes)})</b>
-                <p>Uji dampak hujan 3D atau lompat langsung ke pukul 18:45 menjelang angkot desa tutup.</p>
+                <p>Uji dampak hujan 3D atau lompat langsung ke pukul 18:45 menjelang batas angkot desa.</p>
               </div>
               <div className="policy-actions-inline">
                 <button className="policy-toggle" onClick={() => jumpToEvening()}>
@@ -914,12 +1026,27 @@ function ScorecardOverlay({ onClose }: { onClose: () => void }) {
         </div>
 
         <div className="policy-section">
-          <h3>Uji Gangguan &amp; Krisis Jaringan (Stress Test)</h3>
+          <h3>Uji Gangguan &amp; Mode Dunia Nyata (Messy Mode)</h3>
           <div className="policy-list">
+            <div className="policy-row policy-row-messy">
+              <div>
+                <b>Preset Cepat: Hari Buruk &amp; Gangguan Acak Selama Bermain</b>
+                <p>Aktifkan semua krisis sekaligus untuk uji ketahanan, atau nyalakan Mode Acak agar banjir, sinyal, kepadatan &amp; macet muncul tak terduga saat bermain.</p>
+              </div>
+              <div className="policy-actions-inline">
+                <button className={`policy-toggle ${badDayActive ? 'danger' : ''}`} onClick={() => toggleBadDay()}>
+                  {badDayActive ? 'Reset Hari Buruk' : 'Hari Buruk!'}
+                </button>
+                <button className={`policy-toggle ${messyMode ? 'on' : ''}`} onClick={() => setMessyMode(!messyMode)}>
+                  {messyMode ? 'Mode Acak: ON' : 'Mode Acak: OFF'}
+                </button>
+              </div>
+            </div>
+
             <div className="policy-row">
               <div>
                 <b>Banjir Sungai Cisambung (Putus Angkot D2)</b>
-                <p>Menangguhkan rute timur D2 sehingga warga Desa Rawa Indah &amp; timur wajib mengandalkan Kereta K1.</p>
+                <p>Menangguhkan rute timur D2 sehingga warga timur wajib memutar lewat Kereta K1.</p>
               </div>
               <button
                 className={`policy-toggle ${disruptions.floodCisambung ? 'danger' : ''}`}
@@ -931,8 +1058,8 @@ function ScorecardOverlay({ onClose }: { onClose: () => void }) {
 
             <div className="policy-row">
               <div>
-                <b>Gangguan Sinyal LRT L1 (−50% Kecepatan)</b>
-                <p>Memperlambat LRT L1 secara langsung di peta &amp; rute sehingga komuter beralih ke bus atau trem.</p>
+                <b>Gangguan Sinyal LRT L1</b>
+                <p>Memperlambat LRT L1 secara langsung di peta &amp; 3D (terowongan bawah tanah lebih kebal gangguan).</p>
               </div>
               <button
                 className={`policy-toggle ${disruptions.lrtSignalFault ? 'danger' : ''}`}
@@ -945,7 +1072,7 @@ function ScorecardOverlay({ onClose }: { onClose: () => void }) {
             <div className="policy-row">
               <div>
                 <b>Macet Total Jam Sibuk Jalan Raya</b>
-                <p>Memperlambat mobil pribadi (15 km/jam) dan bus tanpa jalur khusus — bukti nyata mengapa jalur khusus bus krusial.</p>
+                <p>Memperlambat mobil pribadi (14 km/jam) dan lin sebidang — lin BRT, Layang, dan Bawah Tanah tetap lancar.</p>
               </div>
               <button
                 className={`policy-toggle ${disruptions.rushHourGridlock ? 'danger' : ''}`}

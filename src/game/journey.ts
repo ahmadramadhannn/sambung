@@ -1,4 +1,4 @@
-import { LINES, type LineMode, type StopInfo } from './transit';
+import { LINES, type LineDef, type LineMode, type StopInfo } from './transit';
 
 export interface JourneyLeg {
   lineId: string;
@@ -57,12 +57,25 @@ export interface DisruptionFlags {
   rushHourGridlock: boolean;
 }
 
+export type InfraGrade = 'at-grade' | 'brt' | 'elevated' | 'underground';
+export type InfraConfig = Record<string, InfraGrade>;
+
 export interface PlanOptions {
   integratedFare?: boolean;
   urbanPriority?: boolean;
   allowRural?: boolean;
   disruptions?: DisruptionFlags;
   personaId?: 'umum' | 'lansia' | 'shift-malam' | 'pedagang';
+  infra?: InfraConfig;
+  weather?: 'clear' | 'rain';
+}
+
+export function resolveLineInfra(line: Pick<LineDef, 'id' | 'mode'>, opts?: Pick<PlanOptions, 'infra' | 'urbanPriority'>): InfraGrade {
+  const configured = opts?.infra?.[line.id];
+  if (configured) return configured;
+  if (line.id === 'mrt') return 'elevated';
+  if (opts?.urbanPriority && (line.mode === 'bus' || line.mode === 'tram')) return 'brt';
+  return 'at-grade';
 }
 
 function rideLeg(lineId: string, from: StopInfo, to: StopInfo, opts?: PlanOptions): JourneyLeg | null {
@@ -75,12 +88,25 @@ function rideLeg(lineId: string, from: StopInfo, to: StopInfo, opts?: PlanOption
   if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return null;
   const stopCount = (toIdx - fromIdx + line.stops.length) % line.stops.length;
   const distance = (to.s - from.s + line.length) % line.length;
-  let speedMult = opts?.urbanPriority && (line.mode === 'bus' || line.mode === 'tram') ? 1.22 : 1;
-  if (opts?.disruptions?.lrtSignalFault && line.id === 'lrt') speedMult *= 0.5;
-  if (opts?.disruptions?.rushHourGridlock) {
-    if ((line.mode === 'bus' || line.mode === 'tram') && !opts.urbanPriority) speedMult *= 0.58;
-    else if (line.mode === 'angkot') speedMult *= 0.72;
+
+  const grade = resolveLineInfra(line, opts);
+  let speedMult = 1;
+  if (grade === 'underground') speedMult *= 1.28;
+  else if (grade === 'elevated') speedMult *= 1.14;
+  else if (grade === 'brt') speedMult *= 1.22;
+
+  if (opts?.disruptions?.lrtSignalFault && line.id === 'lrt') {
+    speedMult *= grade === 'underground' ? 0.72 : 0.5;
   }
+  if (opts?.disruptions?.rushHourGridlock && grade === 'at-grade') {
+    if (line.mode === 'bus' || line.mode === 'tram') speedMult *= 0.58;
+    else if (line.mode === 'angkot') speedMult *= 0.72;
+    else if (line.mode === 'lrt') speedMult *= 0.84;
+  }
+  if (opts?.weather === 'rain' && grade === 'at-grade' && (line.mode === 'bus' || line.mode === 'tram' || line.mode === 'angkot')) {
+    speedMult *= 0.92;
+  }
+
   const fareMult = opts?.personaId === 'lansia' ? 0.5 : 1;
   const fare = Math.round((MODE_FARE[line.mode] * fareMult) / 500) * 500;
   return {

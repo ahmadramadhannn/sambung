@@ -1,9 +1,10 @@
-import { Mat4, Quat, Transform, Vec3, type Mesh } from 'ogl';
+import { Euler, Mat4, Quat, Transform, Vec3, type Mesh } from 'ogl';
 import { WORLD, getGroundY, resolveCircleObb, resolveCirclePoint, type WorldData } from './layout';
 import { LINES, type VehicleSim } from './transit';
 import { stopPeopleSpots } from './models';
 import { instancedMesh, makeInstanced, setLitMaterial, type Gfx, type InstancedData, type RawGeo } from './render';
-import { buildCyclistGeometry, buildPedArm, buildPedHead, buildPedLeg, buildPedTorso } from './npc';
+import { buildCyclistParts, buildPedArm, buildPedHead, buildPedLeg, buildPedTorso, NPC_CYC_RIG } from './npc';
+import { solve2Bone, solveArmTarget } from './rig';
 
 export interface Ambient {
   update(dt: number, camX: number, camZ: number): void;
@@ -85,6 +86,7 @@ interface Cyclist {
   dir: number;
   speed: number;
   phase: number;
+  wheelAngle: number;
   hidden: boolean;
 }
 
@@ -302,18 +304,22 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
   }
 
   // ---------- cyclists on the boulevard bike lanes ----------
-  const cycGeo = buildCyclistGeometry();
-  const wheelD = addLayer(cycGeo.wheel, CYCLISTS);
-  // the wheel geometry is fully baked, so its instance tint stays white
-  for (let i = 0; i < CYCLISTS; i++) wheelD.setColor(i, 0xffffff);
+  const cycGeo = buildCyclistParts();
   const frameD = addLayer(cycGeo.frame, CYCLISTS);
+  const wheelD = addLayer(cycGeo.wheel, CYCLISTS * 2);
+  const crankD = addLayer(cycGeo.crank, CYCLISTS);
+  const pedalD = addLayer(cycGeo.pedal, CYCLISTS * 2);
   const upperD = addLayer(cycGeo.torso, CYCLISTS);
-  const riderLegD = addLayer(cycGeo.legs, CYCLISTS);
-  const riderArmD = addLayer(cycGeo.arms, CYCLISTS);
+  const thighD = addLayer(cycGeo.thigh, CYCLISTS * 2);
+  const shinD = addLayer(cycGeo.shin, CYCLISTS * 2);
+  const footD = addLayer(cycGeo.foot, CYCLISTS * 2);
+  const upperArmD = addLayer(cycGeo.upperArm, CYCLISTS * 2);
+  const forearmD = addLayer(cycGeo.forearm, CYCLISTS * 2);
   const cycHeadCounts = HAIR_KINDS.map(() => 0);
   for (let i = 0; i < CYCLISTS; i++) cycHeadCounts[(i + 2) % HAIR_KINDS.length]++;
   const riderHeadDs = HAIR_KINDS.map((v) => addLayer(buildPedHead(v), cycHeadCounts[v]));
-  const bikeBodyData: InstancedData[] = [wheelD, frameD, upperD, riderLegD, riderArmD];
+  const bikeSingleData: InstancedData[] = [frameD, crankD, upperD];
+  const bikePairedData: InstancedData[] = [wheelD, pedalD, thighD, shinD, footD, upperArmD, forearmD];
 
   const cyclists: Cyclist[] = [];
   for (let i = 0; i < CYCLISTS; i++) {
@@ -324,6 +330,7 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
       dir,
       speed: 5.2 + rng() * 2.2,
       phase: rng() * Math.PI * 2,
+      wheelAngle: rng() * Math.PI * 2,
       hidden: false,
     });
   }
@@ -334,11 +341,22 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
     const variant = (i + 2) % HAIR_KINDS.length;
     cycHead[i] = variant;
     cycHeadSlot[i] = cycSlotCounters[variant]++;
+    const jacket = pickHex(JACKETS);
+    const pants = pickHex(PANTS);
     frameD.setColor(i, pickHex(FRAMES));
-    upperD.setColor(i, pickHex(JACKETS));
-    riderLegD.setColor(i, pickHex(PANTS));
-    riderArmD.setColor(i, pickHex(JACKETS));
+    crankD.setColor(i, 0xffffff);
+    upperD.setColor(i, jacket);
     riderHeadDs[variant].setColor(cycHeadSlot[i], pickHex(HAIR_COLORS));
+    for (let s = 0; s < 2; s++) {
+      const slot = i * 2 + s;
+      wheelD.setColor(slot, 0xffffff);
+      pedalD.setColor(slot, 0xffffff);
+      footD.setColor(slot, 0xffffff);
+      thighD.setColor(slot, pants);
+      shinD.setColor(slot, pants);
+      upperArmD.setColor(slot, jacket);
+      forearmD.setColor(slot, jacket);
+    }
   });
 
   // ---------- per-frame transforms ----------
@@ -420,6 +438,13 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
     for (const d of headDs) d.flush();
   };
 
+  const cycEuler = new Euler(0, 0, 0, 'YXZ');
+  const qTorso = new Quat();
+  const qTorsoInv = new Quat();
+  const gripVec = new Vec3();
+  const partMat = new Mat4();
+  const partMat2 = new Mat4();
+
   const updateCyclists = (dt: number, camX: number, camZ: number) => {
     for (let i = 0; i < CYCLISTS; i++) {
       const c = cyclists[i];
@@ -429,42 +454,149 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
       if (Math.abs(c.x - camX) > RANGE || Math.abs(c.z - camZ) > RANGE) {
         if (!c.hidden) {
           c.hidden = true;
-          for (const d of bikeBodyData) d.setMatrix(i, zero);
+          for (const d of bikeSingleData) d.setMatrix(i, zero);
+          for (const d of bikePairedData) {
+            d.setMatrix(i * 2, zero);
+            d.setMatrix(i * 2 + 1, zero);
+          }
           riderHeadDs[cycHead[i]].setMatrix(cycHeadSlot[i], zero);
         }
         continue;
       }
       c.hidden = false;
       const s = Math.min(1, Math.max(0, (BIKE_END - Math.abs(c.x)) / 14));
-      c.phase += dt * c.speed * 2.2;
-      pos.set(c.x, 0.03, c.z);
+      c.phase += dt * c.speed * 1.15;
+      c.wheelAngle += dt * (c.speed / NPC_CYC_RIG.wheelR);
+
+      const groundY = Math.max(0.08, getGroundY(world, c.x, c.z));
+      pos.set(c.x, groundY, c.z);
       quat.fromAxisAngle(up, c.dir > 0 ? Math.PI / 2 : -Math.PI / 2);
       scl.set(s, s, s);
       root.compose(quat, pos, scl);
-      // whole-rider sway (bike + body) around the contact patch
-      const lean = Math.sin(c.phase) * 0.012;
+
+      // subtle pedaling bike sway around tire contact line
+      const lean = Math.sin(c.phase) * 0.032;
       qLocal.fromAxisAngle(zAxis, lean);
       posL.set(0, 0, 0);
       bodyLocal.compose(qLocal, posL, one);
       bodyLocal.multiply(root, bodyLocal);
-      wheelD.setMatrix(i, bodyLocal);
       frameD.setMatrix(i, bodyLocal);
-      riderLegD.setMatrix(i, bodyLocal);
-      riderArmD.setMatrix(i, bodyLocal);
-      // torso + head share a tiny pedal bob
-      torsoLocal.copy(bodyLocal);
-      qLocal.identity();
-      posL.set(0, Math.sin(c.phase * 2) * 0.012, 0);
-      const off = local.compose(qLocal, posL, one);
-      torsoLocal.multiply(bodyLocal, off);
+
+      // spinning upright wheels
+      qLocal.fromAxisAngle(xAxis, c.wheelAngle);
+      posL.set(0, NPC_CYC_RIG.wheelR, -NPC_CYC_RIG.wheelZ);
+      local.compose(qLocal, posL, one);
+      local.multiply(bodyLocal, local);
+      wheelD.setMatrix(i * 2, local);
+      posL.set(0, NPC_CYC_RIG.wheelR, NPC_CYC_RIG.wheelZ);
+      local.compose(qLocal, posL, one);
+      local.multiply(bodyLocal, local);
+      wheelD.setMatrix(i * 2 + 1, local);
+
+      // crankset rotating around bottom bracket
+      qLocal.fromAxisAngle(xAxis, c.phase);
+      posL.set(0, NPC_CYC_RIG.bracketY, NPC_CYC_RIG.bracketZ);
+      local.compose(qLocal, posL, one);
+      local.multiply(bodyLocal, local);
+      crankD.setMatrix(i, local);
+
+      // rider pelvis/torso leaning forward over handlebars
+      const bob = Math.sin(c.phase * 2) * 0.008;
+      const hipsY = NPC_CYC_RIG.hipsY + bob;
+      const hipsZ = NPC_CYC_RIG.hipsZ;
+      const torsoPitch = 0.62 + Math.sin(c.phase) * 0.014;
+      const torsoYaw = Math.sin(c.phase) * 0.03;
+      const torsoRoll = -lean * 0.25;
+      cycEuler.set(torsoPitch, torsoYaw, torsoRoll);
+      qTorso.fromEuler(cycEuler);
+      posL.set(0, hipsY, hipsZ);
+      local.compose(qTorso, posL, one);
+      torsoLocal.multiply(bodyLocal, local);
       upperD.setMatrix(i, torsoLocal);
-      qLocal.fromAxisAngle(xAxis, -0.04 + Math.sin(c.phase) * 0.015);
-      posL.set(0, -0.06 + Math.sin(c.phase * 2) * 0.012, 0.03);
-      headLocal.compose(qLocal, posL, one);
-      headLocal.multiply(bodyLocal, headLocal);
+
+      // head pivots cleanly at torso collar so neck connects seamlessly without drifting
+      const headPitch = -torsoPitch * 0.72 + 0.04;
+      const headYaw = -torsoYaw * 0.5 + Math.sin(clock * 0.75 + i * 1.3) * 0.08;
+      const headRoll = -torsoRoll * 0.4;
+      cycEuler.set(headPitch, headYaw, headRoll);
+      qLocal.fromEuler(cycEuler);
+      posL.set(0, NPC_CYC_RIG.neckY, NPC_CYC_RIG.neckZ);
+      local.compose(qLocal, posL, one);
+      headLocal.multiply(torsoLocal, local);
+      qLocal.identity();
+      posL.set(0, -NPC_CYC_RIG.headOriginY, 0);
+      local.compose(qLocal, posL, one);
+      headLocal.multiply(headLocal, local);
       riderHeadDs[cycHead[i]].setMatrix(cycHeadSlot[i], headLocal);
+
+      qTorsoInv.copy(qTorso).inverse();
+      for (let sideIdx = 0; sideIdx < 2; sideIdx++) {
+        const side = sideIdx === 0 ? -1 : 1;
+        const slot = i * 2 + sideIdx;
+        const pPhase = side < 0 ? c.phase : c.phase + Math.PI;
+        const pedalY = NPC_CYC_RIG.bracketY + NPC_CYC_RIG.crankR * Math.cos(pPhase);
+        const pedalZ = NPC_CYC_RIG.bracketZ + NPC_CYC_RIG.crankR * Math.sin(pPhase);
+
+        // pedal stays level on crank pin
+        qLocal.identity();
+        posL.set(side * NPC_CYC_RIG.pedalX, pedalY, pedalZ);
+        local.compose(qLocal, posL, one);
+        local.multiply(bodyLocal, local);
+        pedalD.setMatrix(slot, local);
+
+        // 2-bone leg IK from saddle hip to pedal surface
+        const leg = solve2Bone(
+          pedalY + NPC_CYC_RIG.ankleOffset + 0.015 - hipsY,
+          pedalZ - 0.045 - hipsZ,
+          NPC_CYC_RIG.thigh,
+          NPC_CYC_RIG.shin,
+          { minBend: 0.05 },
+        );
+        const hipRx = -leg.root;
+        qLocal.fromAxisAngle(xAxis, hipRx);
+        posL.set(side * NPC_CYC_RIG.hipX, hipsY, hipsZ);
+        local.compose(qLocal, posL, one);
+        partMat.multiply(bodyLocal, local);
+        thighD.setMatrix(slot, partMat);
+
+        qLocal.fromAxisAngle(xAxis, leg.bend);
+        posL.set(0, -NPC_CYC_RIG.thigh, 0);
+        local.compose(qLocal, posL, one);
+        partMat2.multiply(partMat, local);
+        shinD.setMatrix(slot, partMat2);
+
+        const footPitch = 0.06 + 0.07 * Math.sin(pPhase + 0.6);
+        qLocal.fromAxisAngle(xAxis, footPitch - (hipRx + leg.bend));
+        posL.set(0, -NPC_CYC_RIG.shin, 0);
+        local.compose(qLocal, posL, one);
+        partMat.multiply(partMat2, local);
+        footD.setMatrix(slot, partMat);
+
+        // 2-bone arm IK from torso shoulder to handlebar grip
+        gripVec.set(side * NPC_CYC_RIG.gripX, NPC_CYC_RIG.gripY - hipsY, NPC_CYC_RIG.gripZ - hipsZ);
+        gripVec.applyQuaternion(qTorsoInv);
+        const arm = solveArmTarget(
+          gripVec.x - side * NPC_CYC_RIG.armX,
+          gripVec.y - NPC_CYC_RIG.shoulderY,
+          gripVec.z,
+          { minBend: 0.1 },
+        );
+        cycEuler.set(-arm.root, 0, arm.roll);
+        qLocal.fromEuler(cycEuler);
+        posL.set(side * NPC_CYC_RIG.armX, NPC_CYC_RIG.shoulderY, 0);
+        local.compose(qLocal, posL, one);
+        partMat.multiply(torsoLocal, local);
+        upperArmD.setMatrix(slot, partMat);
+
+        qLocal.fromAxisAngle(xAxis, -arm.bend);
+        posL.set(0, -NPC_CYC_RIG.upperArm, 0);
+        local.compose(qLocal, posL, one);
+        partMat2.multiply(partMat, local);
+        forearmD.setMatrix(slot, partMat2);
+      }
     }
-    for (const d of bikeBodyData) d.flush();
+    for (const d of bikeSingleData) d.flush();
+    for (const d of bikePairedData) d.flush();
     for (const d of riderHeadDs) d.flush();
   };
 

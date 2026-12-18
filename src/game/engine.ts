@@ -53,16 +53,21 @@ import {
   type Pose,
 } from './rig';
 import { createGfx, cylGeo, GeoBuilder, lin3, makeGeometry, ringGeo, scale3, trs, type GameMesh, type Gfx, type GL } from './render';
-import { useGame, type PromptState, type RideState, type StopBoardEntry } from './store';
+import { useGame, type FastTravelOffer, type PromptState, type RideState, type StopBoardEntry } from './store';
 import {
   activeCarTrafficRatio,
   activeFleetCount,
+  computeLineDemand,
+  DEFAULT_DISRUPTIONS,
   effectiveLineSpeed,
+  expectedHeadwaySimMinutes,
   getPersona,
+  INFRA_META,
   isLineBlocked,
   isLineDisrupted,
   isLineInService,
   isRuralLine,
+  lineInfraGrade,
   SIM_MIN_PER_REAL_SEC,
 } from './simulation';
 import type { MapSource } from './minimap';
@@ -199,20 +204,27 @@ export class GameEngine {
   private riding: { vehicleIdx: number } | null = null;
   private activeJourney: { plan: JourneyPlan; legIndex: number } | null = null;
   private journeyStartClock = 0;
+  private journeyNormalMin = 0;
   private journeyPaidRp = 0;
   private rideAlign = false;
   private waitingStop: StopInfo | null = null;
   private fastWait = false;
+  private crowdingSkippedOnce = false;
+  private bumpedVehicleIdx = -1;
   private onBike = false;
   private bikeSpeed = 0;
   private lastSafe = { x: SPAWN.x, z: SPAWN.z, yaw: SPAWN.yaw };
   private saveTimer = 0;
   private weatherTimer = 110;
+  private messyEventTimer = 65;
 
   private targetNow: Target | null = null;
   private promptNow: PromptState | null = null;
+  private fastTravelNow: FastTravelOffer | null = null;
+  private fastTravelCooldown = 0;
 
   private lastPromptKey = '';
+  private lastFastTravelKey = '';
   private lastRideKey = '';
   private lastJourneyKey = '';
   private lastWaitingKey = '';
@@ -490,7 +502,7 @@ export class GameEngine {
         const ahead = (candidate.s - sim.s + sim.line.length) % sim.line.length;
         if (ahead > 0.1 && ahead < distance) dwellTime += sim.line.dwell;
       }
-      const speed = effectiveLineSpeed(sim.line, st.policies, st.disruptions);
+      const speed = effectiveLineSpeed(sim.line, st.policies, st.disruptions, st.infra, st.weather);
       best = Math.min(best, distance / speed + dwellTime);
     }
     return best;
@@ -503,6 +515,8 @@ export class GameEngine {
       urbanPriority: st.policies.urbanPriority,
       disruptions: st.disruptions,
       personaId: st.persona,
+      infra: st.infra,
+      weather: st.weather,
     };
   }
 
@@ -516,16 +530,31 @@ export class GameEngine {
   }
 
   selectJourney(stopId: string, destinationId: string) {
-    const plan = planJourney(stopId, destinationId, this.planOptions());
+    const opts = this.planOptions();
+    const plan = planJourney(stopId, destinationId, opts);
     // the first leg may leave from another platform of the same station (e.g. T1 stop -> M1 platform),
     // so only reject plans that do not exist at all
     if (!plan) return;
     const state = useGame.getState();
+    const normalPlan =
+      planJourney(stopId, destinationId, {
+        ...opts,
+        disruptions: DEFAULT_DISRUPTIONS,
+        weather: 'clear',
+      }) ?? plan;
+    const normalWaitMin = normalPlan.legs.reduce((sum, leg) => {
+      const line = LINES.find((c) => c.id === leg.lineId)!;
+      return sum + expectedHeadwaySimMinutes(line, state.policies, DEFAULT_DISRUPTIONS, state.infra, 'clear') * 0.5;
+    }, 0);
+
     this.activeJourney = { plan, legIndex: 0 };
     this.journeyStartClock = state.clockMinutes;
+    this.journeyNormalMin = Math.max(1, Math.round(normalPlan.totalDuration * SIM_MIN_PER_REAL_SEC + normalWaitMin));
     this.journeyPaidRp = 0;
     this.waitingStop = null;
     this.fastWait = false;
+    this.crowdingSkippedOnce = false;
+    this.bumpedVehicleIdx = -1;
     state.closeOverlays();
     const firstLeg = plan.legs[0];
     if (isLineBlocked({ id: firstLeg.lineId }, state.disruptions)) {
@@ -755,6 +784,10 @@ export class GameEngine {
       else if (this.activeJourney && !this.riding) this.cancelJourney();
       return;
     }
+    if (e.code === 'KeyF') {
+      if (this.fastTravelNow) this.triggerFastTravel();
+      return;
+    }
     if (e.code === 'KeyE') this.onInteract();
   };
 
@@ -778,12 +811,28 @@ export class GameEngine {
     const journey = this.activeJourney;
     const leg = journey?.plan.legs[journey.legIndex];
     if (!journey || !leg || !stop || leg.fromStop.id !== stop.id) return;
+    if (this.bumpedVehicleIdx === vi) return;
     const state = useGame.getState();
     if (isRailMode(stop.mode) && !state.tappedIn) {
       playTapBeep(false);
       state.pushToast('Tap-In di Gerbang Tiket (TAP KARTU) stasiun terlebih dahulu!', 'warn');
       return;
     }
+
+    // Peak-hour overcrowding (#3 & #1): first packed unit skips once when loadRatio > 1.02
+    const demand = computeLineDemand(sim.line, state.policies, state.disruptions, state.clockMinutes, state.infra, state.weather);
+    if (demand.crowded && !this.crowdingSkippedOnce && (state.messyMode || demand.loadRatio > 1.12)) {
+      this.crowdingSkippedOnce = true;
+      this.bumpedVehicleIdx = vi;
+      this.waitingStop = stop;
+      this.fastWait = false;
+      state.pushToast(
+        `${leg.code} penuh sesak (${Math.round(demand.loadRatio * 100)}% kapasitas)! Menunggu armada berikutnya… (T percepat)`,
+        'warn',
+      );
+      return;
+    }
+
     if (!state.spend(leg.fare, true)) return;
     if (!state.dayPassActive) this.journeyPaidRp += leg.fare;
 
@@ -792,6 +841,8 @@ export class GameEngine {
     this.rideAlign = true;
     this.waitingStop = null;
     this.fastWait = false;
+    this.crowdingSkippedOnce = false;
+    this.bumpedVehicleIdx = -1;
     this.onBike = false;
     this.bikeSpeed = 0;
     this.player.air = false;
@@ -849,10 +900,12 @@ export class GameEngine {
 
     if (journey.legIndex === journey.plan.legs.length - 1) {
       const elapsedMin = Math.max(1, state.clockMinutes - this.journeyStartClock);
-      state.completeJourney(journey.plan, elapsedMin, this.journeyPaidRp);
+      state.completeJourney(journey.plan, elapsedMin, this.journeyPaidRp, this.journeyNormalMin);
       this.activeJourney = null;
     } else {
       journey.legIndex++;
+      this.crowdingSkippedOnce = false;
+      this.bumpedVehicleIdx = -1;
       const next = journey.plan.legs[journey.legIndex];
       state.pushToast(`Transfer di ${stop.name}: lanjut ${next.code} dari ${next.fromStop.name}.`, 'info');
     }
@@ -977,6 +1030,185 @@ export class GameEngine {
     }
   }
 
+  private computeFastTravelOffer(): FastTravelOffer | null {
+    const st = useGame.getState();
+    if (st.phase !== 'playing' || this.riding || this.waitingStop || this.fastTravelCooldown > 0) return null;
+    if (st.showMap || st.showHelp || st.showMissions || st.showScorecard || st.journeyPicker) return null;
+    // Heavy cargo missions test transit carriage rather than foot shortcuts
+    if (st.activeMission?.def.heavyCargo && st.activeMission.stage === 'to-dropoff') return null;
+
+    const px = this.player.x;
+    const pz = this.player.z;
+
+    let nearestAny: { stop: StopInfo; dist: number } | null = null;
+    let nearestActive: { stop: StopInfo; dist: number } | null = null;
+
+    for (const sv of this.stopViews) {
+      const d = Math.hypot(px - sv.stop.x, pz - sv.stop.z);
+      if (!nearestAny || d < nearestAny.dist) nearestAny = { stop: sv.stop, dist: d };
+      const lineRef = { id: sv.stop.lineId, mode: sv.stop.mode };
+      const blocked = isLineBlocked(lineRef, st.disruptions);
+      const inSvc = isLineInService(lineRef, st.clockMinutes, st.policies, st.disruptions);
+      if (!blocked && inSvc && (!nearestActive || d < nearestActive.dist)) {
+        nearestActive = { stop: sv.stop, dist: d };
+      }
+    }
+
+    const toOffer = (
+      reason: FastTravelOffer['reason'],
+      stop: StopInfo,
+      dist: number,
+      headline: string,
+      question: string,
+      prefixDetail?: string,
+    ): FastTravelOffer => {
+      const distanceM = Math.max(50, Math.round((dist * WORLD.metersPerUnit) / 10) * 10);
+      const estMinutes = Math.max(2, Math.min(8, Math.round((dist * WORLD.metersPerUnit) / 250)));
+      const distLabel = distanceM >= 1000 ? `${(distanceM / 1000).toFixed(1)} km` : `${distanceM} m`;
+      const core = `${stop.name} (${stop.lineCode}) · ${distLabel} · +${estMinutes} mnt`;
+      return {
+        reason,
+        stopId: stop.id,
+        stopName: stop.name,
+        lineCode: stop.lineCode,
+        lineColor: stop.lineColor,
+        headline,
+        question,
+        detail: prefixDetail ? `${prefixDetail} · ${core}` : core,
+        distanceM,
+        estMinutes,
+      };
+    };
+
+    const stopKindQuestion = (stop: StopInfo) => {
+      if (stop.mode === 'bus') return 'Fast travel ke halte bus terdekat?';
+      if (stop.mode === 'angkot') return 'Fast travel ke pangkalan angkot terdekat?';
+      if (stop.mode === 'tram') return 'Fast travel ke halte trem terdekat?';
+      return 'Fast travel ke stasiun terdekat?';
+    };
+
+    // 1. Stuck near deep river water or world boundary
+    const onLowWater = isInWater(px, pz) && getGroundY(this.world, px, pz) < 0.25;
+    const nearEdge = Math.abs(px) > 840 || Math.abs(pz) > 840;
+    if ((onLowWater || nearEdge) && nearestActive && nearestActive.dist >= 35) {
+      return toOffer(
+        'stuck-terrain',
+        nearestActive.stop,
+        nearestActive.dist,
+        onLowWater ? 'Terjebak di area perairan' : 'Di pinggir batas provinsi',
+        stopKindQuestion(nearestActive.stop),
+      );
+    }
+
+    // 2. Stranded at a stop that is currently flooded or closed for the night
+    if (nearestAny && nearestAny.dist < 24 && nearestActive && nearestActive.dist >= 50) {
+      const ref = { id: nearestAny.stop.lineId, mode: nearestAny.stop.mode };
+      const blocked = isLineBlocked(ref, st.disruptions);
+      const closed = !isLineInService(ref, st.clockMinutes, st.policies, st.disruptions);
+      if (blocked) {
+        return toOffer(
+          'stranded-flood',
+          nearestActive.stop,
+          nearestActive.dist,
+          `${nearestAny.stop.lineCode} putus banjir Cisambung`,
+          'Fast travel ke transit aktif terdekat?',
+        );
+      }
+      if (closed) {
+        return toOffer(
+          'stranded-closed',
+          nearestActive.stop,
+          nearestActive.dist,
+          `${nearestAny.stop.lineCode} tutup setelah pkl 19:00`,
+          'Fast travel ke transit aktif terdekat?',
+        );
+      }
+    }
+
+    // 3. Far away from the boarding stop of an active journey plan
+    if (this.activeJourney) {
+      const leg = this.activeJourney.plan.legs[this.activeJourney.legIndex];
+      const legRef = { id: leg.lineId, mode: leg.mode };
+      const legDist = Math.hypot(px - leg.fromStop.x, pz - leg.fromStop.z);
+      if (
+        legDist >= 135 &&
+        !isLineBlocked(legRef, st.disruptions) &&
+        isLineInService(legRef, st.clockMinutes, st.policies, st.disruptions)
+      ) {
+        return toOffer(
+          'far-from-route',
+          leg.fromStop,
+          legDist,
+          'Terlalu jauh dari halte rencana rute',
+          `Fast travel ke ${leg.fromStop.name}?`,
+          `Platform ${leg.code}`,
+        );
+      }
+    }
+
+    // 4. Way too far from any operating transit stop (higher threshold while riding shared bike)
+    if (nearestActive) {
+      const baseThreshold = st.activeMission ? 85 : 115;
+      const threshold = this.onBike ? baseThreshold + 30 : baseThreshold;
+      if (nearestActive.dist >= threshold) {
+        return toOffer(
+          'far-from-transit',
+          nearestActive.stop,
+          nearestActive.dist,
+          st.activeMission ? 'Jauh dari transit saat mengejar misi' : 'Terlalu jauh dari jaringan angkutan',
+          stopKindQuestion(nearestActive.stop),
+        );
+      }
+    }
+
+    return null;
+  }
+
+  triggerFastTravel() {
+    const st = useGame.getState();
+    const offer = this.fastTravelNow ?? this.computeFastTravelOffer();
+    if (!offer || this.riding || this.waitingStop || this.fastTravelCooldown > 0) return;
+    if (st.phase !== 'playing' || st.showMap || st.showHelp || st.showMissions || st.showScorecard || st.journeyPicker) return;
+
+    const sv = this.stopViews.find((v) => v.stop.id === offer.stopId);
+    if (!sv) return;
+
+    let [safeX, safeZ] = this.collision.resolve(sv.stop.x, sv.stop.z, MOVE.radius);
+    [safeX, safeZ] = this.resolveVehicleCollisions(safeX, safeZ, MOVE.radius);
+    [safeX, safeZ] = this.collision.resolve(safeX, safeZ, MOVE.radius);
+
+    const dx = sv.stop.px - safeX;
+    const dz = sv.stop.pz - safeZ;
+    const faceYaw = Math.hypot(dx, dz) > 0.2 ? Math.atan2(dx, dz) : sv.stop.facing;
+
+    this.player.x = safeX;
+    this.player.z = safeZ;
+    this.player.footY = getGroundY(this.world, safeX, safeZ);
+    this.player.yOff = 0;
+    this.player.vy = 0;
+    this.player.air = false;
+    this.player.yaw = faceYaw;
+    this.camYaw = faceYaw;
+
+    if (this.onBike) {
+      this.onBike = false;
+      this.bikeSpeed = 0;
+    }
+    this.waitingStop = null;
+    this.fastWait = false;
+    this.fastTravelCooldown = 10;
+    this.fastTravelNow = null;
+    this.lastSafe = { x: safeX, z: safeZ, yaw: faceYaw };
+
+    st.advanceClock(offer.estMinutes);
+    st.savePlayer(this.lastSafe);
+    this.syncLocation();
+    this.checkLocationTasks();
+    this.checkMissionProgress();
+    playTicketChime();
+    st.pushToast(`Fast travel ke ${offer.stopName} (${offer.lineCode}) · +${offer.estMinutes} menit perjalanan.`, 'success');
+  }
+
   // ---------- main loop ----------
 
   private tick = () => {
@@ -1084,16 +1316,40 @@ export class GameEngine {
 
     const simDt = playing && !uiBlocked && this.waitingStop && this.fastWait ? dt * 5 : dt;
     if (playing && !uiBlocked) {
+      if (this.fastTravelCooldown > 0) this.fastTravelCooldown = Math.max(0, this.fastTravelCooldown - dt);
       st.advanceClock(simDt * SIM_MIN_PER_REAL_SEC);
       this.weatherTimer -= dt;
       if (this.weatherTimer <= 0) {
-        this.weatherTimer = 115 + Math.random() * 85;
-        if (st.weather === 'clear' && Math.random() < 0.35) {
+        this.weatherTimer = st.messyMode ? 75 + Math.random() * 65 : 115 + Math.random() * 85;
+        if (st.weather === 'clear' && Math.random() < (st.messyMode ? 0.55 : 0.35)) {
           st.setWeather('rain');
           st.pushToast('Gerimis mulai turun — halte beratap & angkutan umum melindungi dari hujan.', 'info');
         } else if (st.weather === 'rain') {
           st.setWeather('clear');
           st.pushToast('Hujan reda — langit kembali cerah.', 'info');
+        }
+      }
+
+      if (st.messyMode) {
+        this.messyEventTimer -= dt;
+        if (this.messyEventTimer <= 0) {
+          this.messyEventTimer = 55 + Math.random() * 40;
+          const active: (keyof typeof st.disruptions)[] = [];
+          if (st.disruptions.floodCisambung) active.push('floodCisambung');
+          if (st.disruptions.lrtSignalFault) active.push('lrtSignalFault');
+          if (st.disruptions.rushHourGridlock) active.push('rushHourGridlock');
+          if (active.length > 0 && Math.random() < 0.6) {
+            const pick = active[Math.floor(Math.random() * active.length)];
+            st.setDisruption(pick, false);
+          } else {
+            const pool: (keyof typeof st.disruptions)[] = ['lrtSignalFault', 'rushHourGridlock'];
+            if (st.weather === 'rain' || Math.random() < 0.35) pool.push('floodCisambung');
+            const candidates = pool.filter((k) => !st.disruptions[k]);
+            if (candidates.length) {
+              const pick = candidates[Math.floor(Math.random() * candidates.length)];
+              st.setDisruption(pick, true);
+            }
+          }
         }
       }
     }
@@ -1112,16 +1368,30 @@ export class GameEngine {
       const v = this.vehicles[i];
       const activeSlot = v.slotIndex < activeFleetCount(v.sim.line, latestSt.policies);
       const inService = isLineInService(v.sim.line, latestSt.clockMinutes, latestSt.policies, latestSt.disruptions);
-      const speedMult = effectiveLineSpeed(v.sim.line, latestSt.policies, latestSt.disruptions) / v.sim.line.speed;
+      const grade = lineInfraGrade(v.sim.line, latestSt.infra, latestSt.policies);
+      let speedMult = effectiveLineSpeed(v.sim.line, latestSt.policies, latestSt.disruptions, latestSt.infra, latestSt.weather) / v.sim.line.speed;
+      if (latestSt.messyMode && grade === 'at-grade' && (v.sim.line.mode === 'bus' || v.sim.line.mode === 'tram' || v.sim.line.mode === 'angkot')) {
+        speedMult *= 0.88 + 0.14 * Math.sin(this.time * 0.45 + i);
+      }
       v.sim.active = activeSlot;
       v.sim.update(simDt, speedMult, inService);
+      if (this.bumpedVehicleIdx === i && !v.sim.atStop) {
+        this.bumpedVehicleIdx = -1;
+      }
       const ridingThis = this.riding?.vehicleIdx === i;
       const visible = (v.sim.active && !v.sim.offDuty) || ridingThis;
       v.rig.root.visible = visible;
       if (!visible) continue;
 
       const isRoad = v.sim.line.mode === 'bus' || v.sim.line.mode === 'angkot';
-      const railY = v.sim.line.mode === 'train' ? 0.14 : 0.1;
+      const railY =
+        grade === 'elevated'
+          ? v.sim.line.id === 'lrt'
+            ? 8.22
+            : 5.12
+          : v.sim.line.mode === 'train'
+            ? 0.14
+            : 0.1;
       const halfLen = v.sim.line.carLen * 0.5;
       let prevPose: CarRigPose | null = null;
       let prevY = railY;
@@ -1193,6 +1463,7 @@ export class GameEngine {
     } else {
       if (this.riding) this.followVehicle();
       this.promptNow = null;
+      this.fastTravelNow = null;
       this.targetNow = null;
       if (playing) {
         for (const sv of this.stopViews) sv.ring.visible = false;
@@ -1222,8 +1493,9 @@ export class GameEngine {
       {
         urbanPriority: latestSt.policies.urbanPriority,
         rain: latestSt.weather === 'rain',
-        carRatio: activeCarTrafficRatio(latestSt.policies, latestSt.disruptions),
+        carRatio: activeCarTrafficRatio(latestSt.policies, latestSt.disruptions, latestSt.infra),
         gridlock: latestSt.disruptions.rushHourGridlock,
+        infra: latestSt.infra,
       },
     );
     if (this.crossingBellTimer > 0) this.crossingBellTimer -= dt;
@@ -1366,13 +1638,19 @@ export class GameEngine {
   private followVehicle() {
     if (!this.riding) return;
     const sim = this.vehicles[this.riding.vehicleIdx].sim;
+    const st = useGame.getState();
+    const grade = lineInfraGrade(sim.line, st.infra, st.policies);
     const pose = sim.carRigPose(0);
     const gy =
       sim.line.mode === 'bus' || sim.line.mode === 'angkot'
         ? (getGroundY(this.world, pose.fx, pose.fz) + getGroundY(this.world, pose.rx, pose.rz)) * 0.5
-        : sim.line.mode === 'train'
-          ? 0.14
-          : 0.1;
+        : grade === 'elevated'
+          ? sim.line.id === 'lrt'
+            ? 8.22
+            : 5.12
+          : sim.line.mode === 'train'
+            ? 0.14
+            : 0.1;
     // sit on a real seat of the lead car instead of hovering in the middle of the aisle
     const seat = playerVehicleSeat(sim.line.mode, sim.line.carLen, sim.line.carW);
     const sin = Math.sin(pose.yaw);
@@ -1388,8 +1666,10 @@ export class GameEngine {
   private resolveVehicleCollisions(px: number, pz: number, r: number): [number, number] {
     let x = px;
     let z = pz;
+    const st = useGame.getState();
     for (const { sim } of this.vehicles) {
       if (!sim.active || sim.offDuty) continue;
+      if (lineInfraGrade(sim.line, st.infra, st.policies) === 'elevated') continue;
       const line = sim.line;
       const hw = line.carW / 2;
       const hd = line.carLen / 2;
@@ -1713,6 +1993,7 @@ export class GameEngine {
       prompt = { tone: 'dock', text: 'Turun dari sepeda', sub: 'Sepeda dikembalikan otomatis' };
     }
     this.promptNow = prompt;
+    this.fastTravelNow = this.computeFastTravelOffer();
   }
 
   private updateRidingInteraction() {
@@ -1722,6 +2003,7 @@ export class GameEngine {
     for (const dv of this.dockViews) dv.ring.visible = false;
     for (const wv of this.warungViews) wv.ring.visible = false;
     this.targetNow = null;
+    this.fastTravelNow = null;
     if (!this.riding) {
       this.promptNow = null;
       return;
@@ -2215,16 +2497,15 @@ export class GameEngine {
       const s = sv.stop;
       if (s.name.toLowerCase() !== stationKey || seenCodes.has(s.lineCode)) continue;
       seenCodes.add(s.lineCode);
+      const lineDef = LINES.find((l) => l.id === s.lineId);
       const lineRef = { id: s.lineId, mode: s.mode };
       const blocked = isLineBlocked(lineRef, st.disruptions);
       const inSvc = isLineInService(lineRef, st.clockMinutes, st.policies, st.disruptions);
       const etaSec = blocked || !inSvc ? Number.POSITIVE_INFINITY : this.etaToStop(s.lineId, s);
-      const disruptText = isLineDisrupted(lineRef, st.disruptions);
-      const gridlockBypass =
-        st.disruptions.rushHourGridlock &&
-        !st.disruptions.lrtSignalFault &&
-        st.policies.urbanPriority &&
-        (s.mode === 'bus' || s.mode === 'tram');
+      const grade = lineInfraGrade(lineRef, st.infra, st.policies);
+      const disruptText = isLineDisrupted(lineRef, st.disruptions, st.infra, st.policies);
+      const demand = lineDef ? computeLineDemand(lineDef, st.policies, st.disruptions, st.clockMinutes, st.infra, st.weather) : null;
+      const crowded = Boolean(demand?.crowded && !blocked && inSvc);
 
       let status: StopBoardEntry['status'] = 'normal';
       let statusText = etaSec < 1 ? 'Di Halte' : etaSec < 12 ? 'Segera Tiba' : formatEta(etaSec);
@@ -2234,12 +2515,16 @@ export class GameEngine {
       } else if (!inSvc) {
         status = 'closed';
         statusText = 'Tutup 19:00';
-      } else if (disruptText && !gridlockBypass) {
+      } else if (disruptText) {
         status = 'delayed';
         statusText = `${etaSec < 1 ? 'Di Halte' : formatEta(etaSec)} · ${disruptText}`;
+      } else if (crowded) {
+        status = 'delayed';
+        statusText = `${etaSec < 1 ? 'Di Halte' : formatEta(etaSec)} · Padat`;
       }
 
-      const lineName = LINES.find((l) => l.id === s.lineId)?.name ?? s.lineCode;
+      const lineName = lineDef?.name ?? s.lineCode;
+      const infraTag = grade !== 'at-grade' ? INFRA_META[grade].short : undefined;
       entries.push({
         stopId: s.id,
         lineCode: s.lineCode,
@@ -2249,11 +2534,13 @@ export class GameEngine {
         etaSec,
         status,
         statusText,
+        infraTag,
+        crowded,
       });
     }
 
     entries.sort((a, b) => a.lineCode.localeCompare(b.lineCode));
-    const key = `${nearest.name}|${entries.map((e) => `${e.lineCode}:${e.status}:${e.statusText}`).join(',')}`;
+    const key = `${nearest.name}|${entries.map((e) => `${e.lineCode}:${e.status}:${e.statusText}:${e.infraTag ?? ''}`).join(',')}`;
     if (key !== this.lastStopBoardKey) {
       this.lastStopBoardKey = key;
       st.setStopBoard({ stationName: nearest.name, entries });
@@ -2276,6 +2563,13 @@ export class GameEngine {
     if (pKey !== this.lastPromptKey) {
       this.lastPromptKey = pKey;
       useGame.setState({ prompt });
+    }
+
+    const ft = this.fastTravelNow;
+    const ftKey = ft ? `${ft.reason}|${ft.stopId}|${ft.distanceM}|${ft.estMinutes}` : '';
+    if (ftKey !== this.lastFastTravelKey) {
+      this.lastFastTravelKey = ftKey;
+      useGame.setState({ fastTravelOffer: ft });
     }
 
     let ride: RideState | null = null;

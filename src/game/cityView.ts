@@ -56,6 +56,7 @@ export interface EnvVisualState {
   rain: boolean;
   carRatio: number;
   gridlock: boolean;
+  infra?: Record<string, string>;
 }
 
 export interface CityVisuals {
@@ -590,16 +591,15 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
     }
   }
 
-  // Dedicated crimson bus & tram priority lanes (visible when `urbanPriority` policy is enabled)
-  const busLaneMesh = (() => {
+  // Dedicated crimson bus & tram priority lanes (independently visible per BRT/priority line)
+  const buildBusLane = (segs: [number, number, number, number, number, number][]) => {
     const gb = new GeoBuilder();
     const Y_BL = Y_ROAD + 0.022;
     const Y_BL_LINE = Y_ROAD + 0.026;
-    const addLaneSeg = (x0: number, z0: number, x1: number, z1: number, width: number, stripeOff: number) => {
+    for (const [x0, z0, x1, z1, width, stripeOff] of segs) {
       const dx = x1 - x0;
       const dz = z1 - z0;
-      const horizontal = Math.abs(dx) >= Math.abs(dz);
-      if (horizontal) {
+      if (Math.abs(dx) >= Math.abs(dz)) {
         const minX = Math.min(x0, x1);
         const maxX = Math.max(x0, x1);
         const cz = (z0 + z1) / 2;
@@ -612,29 +612,38 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
         gb.add(planeXZ(width, maxZ - minZ), trs(cx, Y_BL, (minZ + maxZ) / 2), 0x991b1b);
         gb.add(planeXZ(0.14, maxZ - minZ), trs(cx + stripeOff, Y_BL_LINE, (minZ + maxZ) / 2), 0xfacc15);
       }
-    };
-    // T1 tram southern loop (±120, 120..240)
-    addLaneSeg(-120, 120, 120, 120, 3.1, -1.55);
-    addLaneSeg(-120, 240, 120, 240, 3.1, 1.55);
-    addLaneSeg(-120, 120, -120, 240, 3.1, -1.55);
-    addLaneSeg(120, 120, 120, 240, 3.1, 1.55);
-    // B1 northern bus loop (±240, -360..-120)
-    addLaneSeg(-240, -360, 240, -360, 3.2, -1.6);
-    addLaneSeg(-240, -120, 240, -120, 3.2, 1.6);
-    addLaneSeg(-240, -360, -240, -120, 3.2, -1.6);
-    addLaneSeg(240, -360, 240, -120, 3.2, 1.6);
-    // B2 southern bus loop (-242.6..357.4, 122.6..357.4)
-    addLaneSeg(-242.6, 122.6, 357.4, 122.6, 3.2, 1.6);
-    addLaneSeg(-242.6, 357.4, 357.4, 357.4, 3.2, -1.6);
-    addLaneSeg(-242.6, 122.6, -242.6, 357.4, 3.2, 1.6);
-    addLaneSeg(357.4, 122.6, 357.4, 357.4, 3.2, -1.6);
+    }
     const mesh = decalMesh(gfx, gb.build(), 460, 760);
     mesh.renderOrder = 3;
     mesh.visible = false;
     scene.addChild(mesh);
     return mesh;
-  })();
+  };
 
+  const busLaneTram = buildBusLane([
+    [-120, 120, 120, 120, 3.1, -1.55],
+    [-120, 240, 120, 240, 3.1, 1.55],
+    [-120, 120, -120, 240, 3.1, -1.55],
+    [120, 120, 120, 240, 3.1, 1.55],
+  ]);
+  const busLaneB1 = buildBusLane([
+    [-240, -360, 240, -360, 3.2, -1.6],
+    [-240, -120, 240, -120, 3.2, 1.6],
+    [-240, -360, -240, -120, 3.2, -1.6],
+    [240, -360, 240, -120, 3.2, 1.6],
+  ]);
+  const busLaneB2 = buildBusLane([
+    [-242.6, 122.6, 357.4, 122.6, 3.2, 1.6],
+    [-242.6, 357.4, 357.4, 357.4, 3.2, -1.6],
+    [-242.6, 122.6, -242.6, 357.4, 3.2, 1.6],
+    [357.4, 122.6, 357.4, 357.4, 3.2, -1.6],
+  ]);
+
+  let thirdMesh: Mesh;
+  let mrtElevatedMesh: Mesh;
+  let lrtElevatedMesh: Mesh;
+  let mrtUndergroundMesh: Mesh;
+  let lrtUndergroundMesh: Mesh;
   {
     const corridors = new GeoBuilder();
     addRect(corridors, -2.5, 2.5, -366, 366, Y_CORRIDOR);
@@ -682,13 +691,108 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
     railsMesh.renderOrder = 4;
     scene.addChild(railsMesh);
 
-    // M1 Metro electrified third rail (yellow safety cover)
+    // M1 Metro electrified third rail (yellow safety cover, visible when at-grade)
     const thirdRail = new GeoBuilder();
     thirdRail.add(boxGeo(0.12, 0.09, 720), trs(1.62, 0.16, 0), 0xeab308);
     thirdRail.add(boxGeo(0.12, 0.09, 720), trs(-1.62, 0.16, 0), 0xeab308);
-    const thirdMesh = solid(gfx, thirdRail.build());
+    thirdMesh = solid(gfx, thirdRail.build());
     thirdMesh.renderOrder = 4;
     scene.addChild(thirdMesh);
+
+    // 3D Grade-Separated Viaducts & Underground Subway Galleries (#4)
+    const buildViaduct = (axis: 'z' | 'x', deckY: number, accentHex: number) => {
+      const gb = new GeoBuilder();
+      const conc = 0xcbd5e1;
+      const pierCol = 0x94a3b8;
+      if (axis === 'z') {
+        // M1 North-South viaduct deck (z = -370..370)
+        gb.add(boxGeo(4.8, 0.72, 740), trs(0, deckY - 0.36, 0), conc);
+        gb.add(boxGeo(0.24, 0.78, 740), trs(-2.35, deckY + 0.36, 0), accentHex);
+        gb.add(boxGeo(0.24, 0.78, 740), trs(2.35, deckY + 0.36, 0), accentHex);
+        for (const r of [-1.1, 1.1]) gb.add(boxGeo(0.14, 0.08, 738), trs(r, deckY + 0.05, 0), 0xe2e8f0);
+        for (let z = -345; z <= 345; z += 30) {
+          if (ROADS.some((r) => Math.abs(z - r) < 11)) continue;
+          gb.add(boxGeo(1.15, deckY - 0.5, 1.15), trs(0, (deckY - 0.5) / 2, z), pierCol);
+          gb.add(boxGeo(4.6, 0.55, 1.3), trs(0, deckY - 0.78, z), pierCol);
+        }
+        // Elevated mezzanine bridges at stations
+        for (const sz of [-360, -120, -16, 16, 120, 360]) {
+          gb.add(boxGeo(7.6, 0.35, 14), trs(0, deckY - 0.15, sz), 0xe2e8f0);
+        }
+      } else {
+        // L1 East-West viaduct deck (x = -370..370) at higher deckY so Persatuan clears cleanly
+        gb.add(boxGeo(740, 0.72, 4.4), trs(0, deckY - 0.36, 0), conc);
+        gb.add(boxGeo(740, 0.78, 0.24), trs(0, deckY + 0.36, -2.15), accentHex);
+        gb.add(boxGeo(740, 0.78, 0.24), trs(0, deckY + 0.36, 2.15), accentHex);
+        for (const r of [-1.1, 1.1]) gb.add(boxGeo(738, 0.08, 0.14), trs(0, deckY + 0.05, r), 0xe2e8f0);
+        for (let x = -345; x <= 345; x += 30) {
+          if (ROADS.some((r) => Math.abs(x - r) < 11)) continue;
+          gb.add(boxGeo(1.15, deckY - 0.5, 1.15), trs(x, (deckY - 0.5) / 2, 0), pierCol);
+          gb.add(boxGeo(1.3, 0.55, 4.2), trs(x, deckY - 0.78, 0), pierCol);
+        }
+        for (const sx of [-300, -180, -16, 16, 180, 300]) {
+          gb.add(boxGeo(13, 0.35, 7.2), trs(sx, deckY - 0.15, 0), 0xe2e8f0);
+        }
+      }
+      const m = solid(gfx, gb.build(), 0xffffff, { castShadow: false });
+      m.visible = false;
+      scene.addChild(m);
+      return m;
+    };
+
+    const buildSubwayGalleries = (axis: 'z' | 'x', accentHex: number) => {
+      const gb = new GeoBuilder();
+      // Cut-and-cover concrete tunnel portals + grassy boulevard promenade between major crossings
+      const segs: [number, number][] =
+        axis === 'z'
+          ? [
+              [-340, -256],
+              [-224, -142],
+              [-98, -28],
+              [28, 98],
+              [142, 224],
+              [256, 340],
+            ]
+          : [
+              [-282, -256],
+              [-224, -198],
+              [-162, -136],
+              [-104, -28],
+              [28, 104],
+              [136, 162],
+              [198, 224],
+              [256, 282],
+            ];
+      for (const [a, b] of segs) {
+        const mid = (a + b) * 0.5;
+        const len = b - a;
+        if (axis === 'z') {
+          gb.add(boxGeo(0.45, 4.3, len), trs(-2.65, 2.15, mid), 0x334155);
+          gb.add(boxGeo(0.45, 4.3, len), trs(2.65, 2.15, mid), 0x334155);
+          gb.add(boxGeo(5.75, 0.45, len), trs(0, 4.45, mid), 0x475569);
+          gb.add(boxGeo(3.6, 0.14, Math.max(4, len - 2)), trs(0, 4.72, mid), 0x4d7c43);
+          // Portal arches at both ends
+          gb.add(boxGeo(5.9, 0.55, 1.1), trs(0, 4.5, a), accentHex);
+          gb.add(boxGeo(5.9, 0.55, 1.1), trs(0, 4.5, b), accentHex);
+        } else {
+          gb.add(boxGeo(len, 4.3, 0.45), trs(mid, 2.15, -2.55), 0x334155);
+          gb.add(boxGeo(len, 4.3, 0.45), trs(mid, 2.15, 2.55), 0x334155);
+          gb.add(boxGeo(len, 0.45, 5.55), trs(mid, 4.45, 0), 0x475569);
+          gb.add(boxGeo(Math.max(4, len - 2), 0.14, 3.4), trs(mid, 4.72, 0), 0x4d7c43);
+          gb.add(boxGeo(1.1, 0.55, 5.7), trs(a, 4.5, 0), accentHex);
+          gb.add(boxGeo(1.1, 0.55, 5.7), trs(b, 4.5, 0), accentHex);
+        }
+      }
+      const m = solid(gfx, gb.build(), 0xffffff, { castShadow: false });
+      m.visible = false;
+      scene.addChild(m);
+      return m;
+    };
+
+    mrtElevatedMesh = buildViaduct('z', 5.05, 0x2563eb);
+    lrtElevatedMesh = buildViaduct('x', 8.15, 0x0d9488);
+    mrtUndergroundMesh = buildSubwayGalleries('z', 0x2563eb);
+    lrtUndergroundMesh = buildSubwayGalleries('x', 0x0d9488);
 
     // Instanced railroad sleepers (ties) for M1, L1, and K1
     const ties: { m: Mat4; color: number }[] = [];
@@ -1629,7 +1733,21 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
       sky.position.copy(camera.position);
 
       const urbanPriority = envState?.urbanPriority ?? false;
-      if (busLaneMesh.visible !== urbanPriority) busLaneMesh.visible = urbanPriority;
+      const infra = envState?.infra;
+      const tramBrt = infra?.tram ? infra.tram === 'brt' : urbanPriority;
+      const b1Brt = infra?.b1 ? infra.b1 === 'brt' : urbanPriority;
+      const b2Brt = infra?.b2 ? infra.b2 === 'brt' : urbanPriority;
+      if (busLaneTram.visible !== tramBrt) busLaneTram.visible = tramBrt;
+      if (busLaneB1.visible !== b1Brt) busLaneB1.visible = b1Brt;
+      if (busLaneB2.visible !== b2Brt) busLaneB2.visible = b2Brt;
+
+      const mrtGrade = infra?.mrt ?? 'elevated';
+      const lrtGrade = infra?.lrt ?? 'at-grade';
+      mrtElevatedMesh.visible = mrtGrade === 'elevated';
+      lrtElevatedMesh.visible = lrtGrade === 'elevated';
+      mrtUndergroundMesh.visible = mrtGrade === 'underground';
+      lrtUndergroundMesh.visible = lrtGrade === 'underground';
+      thirdMesh.visible = mrtGrade === 'at-grade';
 
       // Update dynamic private cars scaled by pro-transit policies
       const carRatio = envState?.carRatio ?? 0.78;
