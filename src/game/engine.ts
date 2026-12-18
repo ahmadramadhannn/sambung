@@ -28,6 +28,7 @@ import {
   type JourneyPlan,
 } from './journey';
 import { buildCity, type CityVisuals } from './cityView';
+import { createSlicer } from './schedule';
 import { buildAmbient, type Ambient } from './ambient';
 import {
   buildCharacter,
@@ -162,17 +163,17 @@ export class GameEngine {
   private readonly canvas: HTMLCanvasElement;
   private readonly renderer: Renderer;
   private readonly gl: GL;
-  private readonly gfx: Gfx;
+  private gfx!: Gfx;
   private readonly scene: Transform;
   private readonly camera: Camera;
-  private readonly world: WorldData;
-  private readonly collision: ReturnType<typeof createCollision>;
-  private readonly visuals: CityVisuals;
-  private readonly ambient: Ambient;
+  private world!: WorldData;
+  private collision!: ReturnType<typeof createCollision>;
+  private visuals!: CityVisuals;
+  private ambient!: Ambient;
   private readonly vehicles: { sim: VehicleSim; rig: VehicleRig; slotIndex: number }[] = [];
   private readonly vehicleSims: VehicleSim[] = [];
   private readonly shadowCasters: GameMesh[] = [];
-  private readonly charModel: CharacterModel;
+  private charModel!: CharacterModel;
   private readonly stopViews: StopView[] = [];
   private readonly gateViews: StopView[] = [];
   private readonly ticketViews: StopView[] = [];
@@ -268,7 +269,6 @@ export class GameEngine {
       powerPreference: 'high-performance',
     });
     this.gl = this.renderer.gl;
-    this.gfx = createGfx(this.gl);
     this.scene = new Transform();
     this.camera = new Camera(this.gl, {
       fov: 62,
@@ -276,7 +276,13 @@ export class GameEngine {
       near: 0.3,
       far: 2100,
     });
+  }
 
+  async init(): Promise<void> {
+    const co = createSlicer();
+    await co.wait();
+    this.gfx = await createGfx(this.gl);
+    if (this.disposed) return;
     const avoid: AvoidPoint[] = [];
     for (const line of LINES) {
       for (const st of line.stops) {
@@ -292,6 +298,8 @@ export class GameEngine {
     for (const f of FOUNTAIN_DEFS) avoid.push({ x: f.x, z: f.z, r: f.r + 2 });
     avoid.push({ x: TOWER_CENTER.x, z: TOWER_CENTER.z, r: 22 });
     this.world = generateWorld(avoid);
+    if (co.due()) await co.wait();
+    if (this.disposed) return;
     const stCol = stationColliders(LINES.flatMap((line) => line.stops));
     this.collision = createCollision(
       [...this.world.colliders, ...stCol.boxes],
@@ -310,11 +318,16 @@ export class GameEngine {
         sin: Math.sin(yaw),
       });
     }
-    this.visuals = buildCity(this.gfx, this.scene, this.world, LINES);
+    if (co.due()) await co.wait();
+    if (this.disposed) return;
+    this.visuals = await buildCity(this.gfx, this.scene, this.world, LINES);
+    if (this.disposed) return;
 
     const initPolicies = useGame.getState().policies;
     for (const line of LINES) {
       for (let i = 0; i < line.vehicleCount; i++) {
+        if (co.due()) await co.wait();
+        if (this.disposed) return;
         const sim = new VehicleSim(line, line.phases[i % line.phases.length]);
         sim.active = i < activeFleetCount(line, initPolicies);
         const rig = buildVehicle(this.gfx, line);
@@ -326,7 +339,11 @@ export class GameEngine {
       }
     }
 
+    if (co.due()) await co.wait();
+    if (this.disposed) return;
     this.ambient = buildAmbient(this.gfx, this.scene, this.world, this.vehicleSims);
+    if (co.due()) await co.wait();
+    if (this.disposed) return;
 
     const savedPlayer = useGame.getState().savedPlayer;
     if (savedPlayer) {

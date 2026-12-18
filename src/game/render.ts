@@ -13,6 +13,7 @@ import {
   Vec3,
   type OGLRenderingContext,
 } from 'ogl';
+import { createSlicer } from './schedule';
 
 export type GL = OGLRenderingContext;
 
@@ -1199,7 +1200,7 @@ function litUniforms(env: Env): Record<string, any> {
   };
 }
 
-export function createGfx(gl: GL): Gfx {
+export async function createGfx(gl: GL): Promise<Gfx> {
   // OGL caches depthFunc=LEQUAL from startup and never sets it, while real GL defaults to LESS;
   // sync the actual state so later layers pass on quantized depth ties at long range.
   gl.depthFunc(gl.LEQUAL);
@@ -1249,37 +1250,42 @@ export function createGfx(gl: GL): Gfx {
     shadowBias: { value: 0.1 },
   };
 
+  const co = createSlicer();
+  const mk = async (opts: ConstructorParameters<typeof Program>[1]) => {
+    if (co.due()) await co.wait();
+    return new Program(gl, opts);
+  };
   const gfx: Gfx = {
     gl,
     env,
-    lit: new Program(gl, {
+    lit: await mk({
       vertex: litVertex({ vcolor: true }),
       fragment: litFragment(''),
       uniforms: litUniforms(env),
     }),
-    litInst: new Program(gl, {
+    litInst: await mk({
       vertex: litVertex({ inst: true }),
       fragment: litFragment(''),
       uniforms: litUniforms(env),
     }),
-    litInstColor: new Program(gl, {
+    litInstColor: await mk({
       // vertex colours let baked details (faces, hands, shoes) share an instanced draw with
       // tinted clothing: aTint.a = 1 marks baked vertices, aTint.a = 0 picks up instanceColor
       vertex: litVertex({ inst: true, instColor: true, vcolor: true, tintMask: true }),
       fragment: litFragment(''),
       uniforms: litUniforms(env),
     }),
-    building: new Program(gl, {
+    building: await mk({
       vertex: litVertex({ inst: true, instColor: true, param: true }),
       fragment: litFragment('#define PARAM'),
       uniforms: litUniforms(env),
     }),
-    foliage: new Program(gl, {
+    foliage: await mk({
       vertex: litVertex({ inst: true, instColor: true, vcolor: true, wind: true }),
       fragment: litFragment(''),
       uniforms: litUniforms(env),
     }),
-    glass: new Program(gl, {
+    glass: await mk({
       vertex: litVertex({ vcolor: true }),
       fragment: litFragment('#define GLASS'),
       uniforms: litUniforms(env),
@@ -1287,14 +1293,14 @@ export function createGfx(gl: GL): Gfx {
       depthWrite: false,
       cullFace: false,
     }),
-    decal: new Program(gl, {
+    decal: await mk({
       vertex: litVertex({ vcolor: true }),
       fragment: litFragment('#define DECAL'),
       uniforms: litUniforms(env),
       transparent: true,
       depthWrite: false,
     }),
-    unlit: new Program(gl, {
+    unlit: await mk({
       vertex: UNLIT_VERT,
       fragment: UNLIT_FRAG,
       uniforms: { ...baseUniforms(), uColor: { value: [1, 1, 1] }, uOpacity: { value: 1 }, uExposure: env.exposure },
@@ -1302,7 +1308,7 @@ export function createGfx(gl: GL): Gfx {
       depthWrite: false,
       cullFace: false,
     }),
-    unlitTex: new Program(gl, {
+    unlitTex: await mk({
       vertex: TEX_VERT,
       fragment: TEX_FRAG,
       uniforms: {
@@ -1320,7 +1326,7 @@ export function createGfx(gl: GL): Gfx {
       transparent: true,
       depthWrite: false,
     }),
-    sky: new Program(gl, {
+    sky: await mk({
       vertex: SKY_VERT,
       fragment: SKY_FRAG,
       uniforms: {
@@ -1338,8 +1344,8 @@ export function createGfx(gl: GL): Gfx {
       depthWrite: false,
       cullFace: false,
     }),
-    depthPlain: new Program(gl, { vertex: depthVertex(false), fragment: DEPTH_FRAG, uniforms: baseUniforms() }),
-    depthInst: new Program(gl, { vertex: depthVertex(true), fragment: DEPTH_FRAG, uniforms: baseUniforms() }),
+    depthPlain: await mk({ vertex: depthVertex(false), fragment: DEPTH_FRAG, uniforms: baseUniforms() }),
+    depthInst: await mk({ vertex: depthVertex(true), fragment: DEPTH_FRAG, uniforms: baseUniforms() }),
     shadowTarget,
     shadowCam,
     shadowSize,

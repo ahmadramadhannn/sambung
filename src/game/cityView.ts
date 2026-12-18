@@ -13,6 +13,7 @@ import {
   type WorldData,
 } from './layout';
 import { ELEVATED_DECK_Y, ELEVATED_RAIL_Y, type LineDef, type StopInfo, type VehicleSim } from './transit';
+import { createSlicer } from './schedule';
 import {
   LABEL_ASPECT,
   RIDE_FLOOR_Y,
@@ -483,8 +484,9 @@ function buildVillageStructure(gb: GeoBuilder, s: VillageStructureDef, baseY: nu
   }
 }
 
-export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: LineDef[]): CityVisuals {
+export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: LineDef[]): Promise<CityVisuals> {
   const gl = gfx.gl;
+  const co = createSlicer();
 
   const chunks: Chunk[] = [];
   for (let i = 0; i < GRID * GRID; i++) {
@@ -621,6 +623,7 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
   }
 
   // ---------- flat layers ----------
+  if (co.due()) await co.wait();
   {
     const roads = new GeoBuilder();
     for (const rx of ROADS) addRect(roads, rx - 6, rx + 6, -366, 366, Y_ROAD);
@@ -744,6 +747,7 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
     setDetail(bikeMesh, gfx.lit, 1);
     scene.addChild(bikeMesh);
 
+    if (co.due()) await co.wait();
     // raised twin steel rails for M1 (MRT), M2 (ring metro), L1 (LRT), and K1 (Commuter Train)
     const ringLine = lines.find((l) => l.id === 'm2');
     const addPolylineBar = (
@@ -811,6 +815,7 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
     scene.addChild(thirdMesh);
 
     // 3D Grade-Separated Viaducts & Underground Subway Galleries (#4)
+    if (co.due()) await co.wait();
     const addElevatedStation = (gb: GeoBuilder, stop: StopInfo, accentHex: number, platformTop: number) => {
       const { yaw, sideSign: s } = stopFrame(stop);
       const c = stopLocal(stop, 0, ELEV_STATION.centerLz);
@@ -1081,7 +1086,9 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
       lines.find((l) => l.id === 'lrt')?.stops ?? [],
       ELEVATED_RAIL_Y.lrt,
     );
+    if (co.due()) await co.wait();
     mrtUndergroundMesh = buildSubwayGalleries('z', 0x2563eb);
+    if (co.due()) await co.wait();
     lrtUndergroundMesh = buildSubwayGalleries('x', 0x0d9488);
     const emptyRingMesh = () => {
       const m = solid(gfx, new GeoBuilder().build(), 0xffffff);
@@ -1090,15 +1097,20 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
       return m;
     };
     if (ringLine) {
+      if (co.due()) await co.wait();
       m2ElevatedMesh = buildRingElevated(ringLine, 0x7c3aed, ELEVATED_DECK_Y.m2, ELEVATED_RAIL_Y.m2);
+      if (co.due()) await co.wait();
       m2UndergroundMesh = buildRingUnderground(ringLine, 0x7c3aed);
     } else {
       m2ElevatedMesh = emptyRingMesh();
       m2UndergroundMesh = emptyRingMesh();
     }
     const railCanopyStops = (id: string) => (lines.find((l) => l.id === id)?.stops ?? []).filter(isRailCanopyStop);
+    if (co.due()) await co.wait();
     mrtAtGradeMesh = buildAtGradeStations(railCanopyStops('mrt'), 0x2563eb);
+    if (co.due()) await co.wait();
     lrtAtGradeMesh = buildAtGradeStations(railCanopyStops('lrt'), 0x0d9488);
+    if (co.due()) await co.wait();
     m2AtGradeMesh = ringLine ? buildAtGradeStations(railCanopyStops('m2'), 0x7c3aed) : emptyRingMesh();
 
     const railYByLine = { mrt: ELEVATED_RAIL_Y.mrt, lrt: ELEVATED_RAIL_Y.lrt, m2: ELEVATED_RAIL_Y.m2 } as const;
@@ -1123,6 +1135,7 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
     }
 
     // Instanced railroad sleepers (ties), split per line so elevated decks hide ground track furniture
+    if (co.due()) await co.wait();
     const buildTies = (items: { m: Mat4; color: number }[]) => {
       if (!items.length) return null;
       const tieData = makeInstanced(gl, boxGeo(2.9, 0.07, 0.3), items.length, true);
@@ -1167,6 +1180,7 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
       if (!nearX(615, z)) k1Ties.push({ m: trs(615, 0.085, z, 0), color: 0x5c402c });
     }
     buildTies(k1Ties);
+    if (co.due()) await co.wait();
 
     // Overhead catenary masts & contact wire: K1 commuter loop stays at ground, L1 toggles with its grade
     const k1Cat = new GeoBuilder();
@@ -1256,6 +1270,7 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
   }
 
   // ---------- road markings (decals) ----------
+  if (co.due()) await co.wait();
 
   const mark = (x0: number, x1: number, z0: number, z1: number, y = Y_MARK, color = PAINT) => {
     const cx = (x0 + x1) / 2;
@@ -1307,6 +1322,7 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
   }
 
   // zebra crossings in urban core
+  if (co.due()) await co.wait();
   for (const rx of ROADS) {
     for (const rz of ROADS) {
       if (rx !== 0) {
@@ -1353,6 +1369,7 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
   };
 
   for (const b of world.buildings) {
+    if (co.due()) await co.wait();
     const c = chunkAt(b.x, b.z);
     const y0 = WORLD.innerH;
     pushBox(c, b.x, y0 + b.h / 2, b.z, b.hw * 2, b.h, b.hd * 2, b.color, [b.style, b.seed, BAY[b.style], 0]);
@@ -1414,7 +1431,9 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
 
   {
     const trunkD = makeInstanced(gl, cylGeo(0.17, 0.27, 2.7, 6), world.trees.length, false);
-    world.trees.forEach((t, i) => {
+    for (let i = 0; i < world.trees.length; i++) {
+      if (co.due()) await co.wait();
+      const t = world.trees[i];
       const base = getGroundY(world, t.x, t.z);
       trunkD.setMatrix(i, trs(t.x, base + 1.35 * t.s, t.z, 0, t.s));
       const c = chunkAt(t.x, t.z);
@@ -1427,7 +1446,7 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
         c.crowns.push({ m: trs(t.x, base + 3.55 * t.s, t.z, hash(t.x, t.z, 3) * 6.28, [r, r * 1.06, r]), color: t.tint });
         c.crownBounds.add(t.x, base + 3.55 * t.s, t.z, r * 1.4, r * 1.4, r * 1.4);
       }
-    });
+    }
     trunkD.flush();
     const trunkMesh = instancedMesh(gfx, trunkD, gfx.litInst, true);
     setLitMaterial(trunkMesh, gfx.litInst, 0x6b4a2f);
@@ -1437,11 +1456,13 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
   // ---------- rural & village features (merged per chunk) ----------
 
   for (const vs of world.villageStructures) {
+    if (co.due()) await co.wait();
     const c = chunkAt(vs.x, vs.z);
     buildVillageStructure(c.detail, vs, getGroundY(world, vs.x, vs.z));
   }
 
   for (const p of world.paddies) {
+    if (co.due()) await co.wait();
     const c = chunkAt(p.x, p.z);
     // earthen dike border
     c.detail.add(boxGeo(p.w + 1.6, 0.22, p.d + 1.6), trs(p.x, 0.11, p.z), 0x7b6748);
@@ -1458,6 +1479,7 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
   }
 
   for (const row of world.teaRows) {
+    if (co.due()) await co.wait();
     const c = chunkAt(row.x, row.z);
     const base = getGroundY(world, row.x, row.z);
     c.detail.add(boxGeo(row.len, 1.15, 2.2), trs(row.x, base + 0.57, row.z, row.rot), 0x3b7a35);
@@ -1465,6 +1487,7 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
   }
 
   for (const f of world.fences) {
+    if (co.due()) await co.wait();
     const cx = (f.x0 + f.x1) / 2;
     const cz = (f.z0 + f.z1) / 2;
     const len = Math.hypot(f.x1 - f.x0, f.z1 - f.z0);
@@ -1680,6 +1703,7 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
   const staticGlass = new GeoBuilder();
 
   for (const l of world.lamps) {
+    if (co.due()) await co.wait();
     const base = getGroundY(world, l.x, l.z);
     const dir = l.z < 0 ? 1 : -1;
     const c = chunkAt(l.x, l.z);
@@ -1737,6 +1761,7 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
     const route: string[] = [];
     for (const stop of line.stops) if (!route.includes(stop.name)) route.push(stop.name);
     for (const stop of line.stops) {
+      if (co.due()) await co.wait();
       const house = stationHouseAnchor(stop);
       const gy = getGroundY(world, house.x, house.z);
       mergeProps(house.x, house.z, stopPropParts(stop, gy, line.name, route));
@@ -1803,7 +1828,9 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
   const lodMeshes: { mesh: Mesh; x: number; z: number; r: number; far: number }[] = [];
   const crown = crownGeo();
   const pineCrown = pineCrownGeo();
-  chunks.forEach((c, i) => {
+  for (let i = 0; i < chunks.length; i++) {
+    if (co.due()) await co.wait();
+    const c = chunks[i];
     const [cx, cz] = chunkCenter(i);
     if (c.boxes.length) {
       const data = makeInstanced(gl, boxGeo(1, 1, 1), c.boxes.length, true, true);
@@ -1845,7 +1872,7 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
       scene.addChild(mesh);
       lodMeshes.push({ mesh, x: cx, z: cz, r: CHUNK * 0.75, far: DECAL_DIST });
     }
-  });
+  }
 
   if (!staticGlass.empty) scene.addChild(glassMesh(gfx, staticGlass.build(), 0xbfe4ff, 0.22));
 
@@ -1854,7 +1881,10 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
   const atlas = new SpriteAtlas(gl, uniqueSigns, world.labels.length);
   if (signs.length) {
     const gb = new GeoBuilder();
-    for (const s of signs) gb.add(atlas.quad(s));
+    for (let i = 0; i < signs.length; i++) {
+      if ((i & 63) === 63 && co.due()) await co.wait();
+      gb.add(atlas.quad(signs[i]));
+    }
     const mesh = new Mesh(gl, { geometry: makeGeometry(gl, gb.build()), program: gfx.unlitTex, frustumCulled: false });
     mesh.onBeforeRender(() => {
       gfx.unlitTex.uniforms.uTex.value = atlas.texture();
@@ -1865,7 +1895,10 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
   if (artSpecs.length) {
     const artAtlas = new StopArtAtlas(gl, artSpecs);
     const gb = new GeoBuilder();
-    for (const spec of artSpecs) gb.add(artAtlas.quad(spec));
+    for (let i = 0; i < artSpecs.length; i++) {
+      if (co.due()) await co.wait();
+      gb.add(artAtlas.quad(artSpecs[i]));
+    }
     const mesh = new Mesh(gl, { geometry: makeGeometry(gl, gb.build()), program: gfx.unlitTex, frustumCulled: false });
     mesh.onBeforeRender(() => {
       gfx.unlitTex.uniforms.uTex.value = artAtlas.texture();

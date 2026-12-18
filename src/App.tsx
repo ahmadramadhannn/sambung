@@ -19,7 +19,10 @@ function loadGame() {
 function nextPaint(): Promise<void> {
   return new Promise((resolve) => {
     requestAnimationFrame(() => {
-      setTimeout(resolve, 0);
+      // second frame guarantees the loading state was actually painted before heavy startup work
+      requestAnimationFrame(() => {
+        setTimeout(resolve, 0);
+      });
     });
   });
 }
@@ -60,12 +63,16 @@ export default function App() {
       if (!host) throw new Error('stage unavailable');
       const engine = new GameEngine(host);
       engineRef.current = engine;
+      await engine.init();
+      if (engineRef.current !== engine) return;
       engine.startGame();
       setSession({ engine, Hud: GameHud });
       setLoading(false);
     } catch (err) {
       console.error('Gagal memulai Sambung', err);
       gameModules = null;
+      engineRef.current?.dispose();
+      engineRef.current = null;
       setError('Dunia gagal dimuat. Periksa koneksi lalu coba lagi.');
       setLoading(false);
     }

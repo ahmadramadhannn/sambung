@@ -245,17 +245,17 @@ const ART_BASE: Record<ArtKind, [number, number]> = {
   posterBrand: [256, 332],
 };
 const ART_PX: Record<ArtKind, [number, number]> = {
-  header: [320, 56],
-  badge: [128, 128],
-  posterRoute: [256, 332],
-  posterBrand: [256, 332],
+  header: [240, 42],
+  badge: [96, 96],
+  posterRoute: [192, 249],
+  posterBrand: [192, 249],
 };
 const ART_PAD = 1.5;
 
-function paintArt(ctx: CanvasRenderingContext2D, spec: ArtSpec, w: number, h: number) {
-  const [bw, bh] = ART_BASE[spec.kind];
+function paintArt(ctx: CanvasRenderingContext2D, spec: ArtSpec, pw: number, ph: number) {
+  const [w, h] = ART_BASE[spec.kind];
   ctx.save();
-  ctx.scale(w / bw, h / bh);
+  ctx.scale(pw / w, ph / h);
   if (spec.kind === 'header') {
     ctx.fillStyle = '#ffffff';
     roundRect(ctx, 3, 3, w - 6, h - 6, 16);
