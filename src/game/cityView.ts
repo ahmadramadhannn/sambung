@@ -2232,21 +2232,26 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
       if (flapData) {
         let dirty = false;
         for (const fg of flapGroups) {
-          const playerNear = Math.hypot(fx - fg.gateX, fz - fg.gateZ) < 3.4 && playerTappedIn;
+          const playerDist = Math.hypot(fx - fg.gateX, fz - fg.gateZ);
+          const playerAtGate = playerDist < 3.4;
+          const playerAllowed = playerAtGate && playerTappedIn;
           let commuterFlow = false;
-          for (const sim of sims) {
-            if (sim.line.id !== fg.lineId) continue;
-            if (sim.atStop?.id === fg.stopId) {
-              commuterFlow = true;
-              break;
-            }
-            const passed = (sim.s - fg.stopS + sim.line.length) % sim.line.length;
-            if (passed < 42) {
-              commuterFlow = true;
-              break;
+          if (!playerAtGate) {
+            for (const sim of sims) {
+              if (sim.line.id !== fg.lineId) continue;
+              if (sim.atStop?.id === fg.stopId) {
+                commuterFlow = true;
+                break;
+              }
+              const passed = (sim.s - fg.stopS + sim.line.length) % sim.line.length;
+              if (passed < 42) {
+                commuterFlow = true;
+                break;
+              }
             }
           }
-          const target = playerNear || commuterFlow ? 1 : 0;
+          // An untapped player at the gate keeps the flaps shut, so the barrier reads as truly locked.
+          const target = playerAllowed || (!playerAtGate && commuterFlow) ? 1 : 0;
           if (Math.abs(target - fg.open) > 0.005) {
             fg.open += (target - fg.open) * Math.min(1, dt * 8.5);
             if (Math.abs(target - fg.open) < 0.008) fg.open = target;

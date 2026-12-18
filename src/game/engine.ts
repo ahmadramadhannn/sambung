@@ -36,6 +36,8 @@ import {
   playerVehicleSeat,
   railStationLayout,
   stationColliders,
+  stopFrame,
+  worldToStopLocal,
   RIDE_FLOOR_Y,
   BIKE_RIG,
   type CharacterModel,
@@ -172,6 +174,7 @@ export class GameEngine {
   private readonly stopViews: StopView[] = [];
   private readonly gateViews: StopView[] = [];
   private readonly ticketViews: StopView[] = [];
+  private readonly fareBarriers: { stop: StopInfo; lz: number; minLx: number; maxLx: number; cos: number; sin: number }[] = [];
   private readonly dockViews: RingView[] = [];
   private readonly warungViews: RingView[] = [];
   // in-world waypoint: a light column and bobbing arrow over the platform to walk to next
@@ -222,6 +225,7 @@ export class GameEngine {
   private promptNow: PromptState | null = null;
   private fastTravelNow: FastTravelOffer | null = null;
   private fastTravelCooldown = 0;
+  private lastGateBumpAt = -99;
 
   private lastPromptKey = '';
   private lastFastTravelKey = '';
@@ -283,6 +287,19 @@ export class GameEngine {
       [...this.world.colliders, ...stCol.boxes],
       [...this.world.circles, ...stCol.circles],
     );
+    for (const stop of LINES.flatMap((line) => line.stops)) {
+      const layout = railStationLayout(stop, 0);
+      if (!layout) continue;
+      const { yaw } = stopFrame(stop);
+      this.fareBarriers.push({
+        stop,
+        lz: layout.barrierLz,
+        minLx: layout.barrierMinLx,
+        maxLx: layout.barrierMaxLx,
+        cos: Math.cos(yaw),
+        sin: Math.sin(yaw),
+      });
+    }
     this.visuals = buildCity(this.gfx, this.scene, this.world, LINES);
 
     const initPolicies = useGame.getState().policies;
@@ -1678,6 +1695,38 @@ export class GameEngine {
     this.player.air = false;
   }
 
+  /** Fare gates are physical barriers: entering the paid area requires an active Tap-In; crossing out auto Tap-Outs. */
+  private resolveFareGates(
+    prevX: number,
+    prevZ: number,
+    nx: number,
+    nz: number,
+    r: number,
+    tappedIn: boolean,
+  ): { x: number; z: number; blocked: boolean; exited: boolean } {
+    let x = nx;
+    let z = nz;
+    let blocked = false;
+    let exited = false;
+    for (const b of this.fareBarriers) {
+      const prev = worldToStopLocal(b.stop, prevX, prevZ);
+      const next = worldToStopLocal(b.stop, x, z);
+      const withinLaneSpan = next.lx >= b.minLx - r && next.lx <= b.maxLx + r;
+      if (!withinLaneSpan) continue;
+      if (prev.lz > b.lz && next.lz <= b.lz) {
+        if (!tappedIn) {
+          const clampedLz = b.lz + r + 0.02;
+          x = b.stop.x + next.lx * b.cos + clampedLz * b.sin;
+          z = b.stop.z - next.lx * b.sin + clampedLz * b.cos;
+          blocked = true;
+        }
+      } else if (prev.lz < b.lz && next.lz >= b.lz) {
+        if (tappedIn) exited = true;
+      }
+    }
+    return { x, z, blocked, exited };
+  }
+
   private resolveVehicleCollisions(px: number, pz: number, r: number): [number, number] {
     let x = px;
     let z = pz;
@@ -1800,6 +1849,17 @@ export class GameEngine {
         nx = prevX;
         nz = prevZ;
       }
+    }
+    // Fare gates block walking into the paid platform area without a valid Tap-In.
+    if (!onElevatedSurface) {
+      const gateRes = this.resolveFareGates(prevX, prevZ, nx, nz, r, !!st.tappedIn);
+      nx = gateRes.x;
+      nz = gateRes.z;
+      if (gateRes.blocked && this.time - this.lastGateBumpAt > 2.5) {
+        this.lastGateBumpAt = this.time;
+        st.pushToast('Gerbang Tiket terkunci — Tap-In Kartu Sambung dulu di reader TAP KARTU (E).', 'warn');
+      }
+      if (gateRes.exited) st.tapOut();
     }
     // Elevated platforms/stairs are walkable, but block stepping through their floor/edges:
     // only the stair steps (≈0.29 m rise each) bridge ground and platform height.

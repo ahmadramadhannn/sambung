@@ -984,7 +984,7 @@ export function stopPeopleSpots(stop: StopInfo): StopPeopleSpots {
   const distToTrack = Math.hypot(stop.px - stop.x, stop.pz - stop.z);
   const lateral = Math.max(0.8, distToTrack - dim.w / 2 - 0.12);
   const door = stopLocal(stop, sideSign * lateral, frontDoorS(stop.mode, dim.len));
-  const exit = stopLocal(stop, sideSign * 0.05, dz + (stop.canopy ? 6.15 : 2.75));
+  const exit = stopLocal(stop, sideSign * (stop.mode === 'train' ? 0.15 : 0.05), dz + (stop.mode === 'train' ? 7.45 : stop.canopy ? 6.15 : 2.75));
   return { wait, door, exit };
 }
 
@@ -1009,6 +1009,11 @@ export interface RailStationLayout {
   ticketZ: number;
   signalX: number;
   signalZ: number;
+  /** local z (relative to stop slot, not canopy base) of the fare-gate line */
+  barrierLz: number;
+  /** physical local-x span of the fare barrier (from back wall to track-side wall) */
+  barrierMinLx: number;
+  barrierMaxLx: number;
   flaps: GateFlapSpec[];
 }
 
@@ -1016,24 +1021,69 @@ export function isRailMode(mode: LineMode): boolean {
   return mode === 'train' || mode === 'mrt' || mode === 'lrt';
 }
 
+/** Convert a world x/z position into stop-local (lx across platform toward track, lz along travel). */
+export function worldToStopLocal(stop: StopInfo, x: number, z: number): { lx: number; lz: number } {
+  const { yaw } = stopFrame(stop);
+  const dx = x - stop.x;
+  const dz = z - stop.z;
+  const cos = Math.cos(yaw);
+  const sin = Math.sin(yaw);
+  return { lx: dx * cos - dz * sin, lz: dx * sin + dz * cos };
+}
+
+/**
+ * At-grade commuter rail station house dimensions in canopy-base coordinates (base z = stop slot + stopDz).
+ * u is the signed across-platform coordinate: physical local x = sideSign * u (+u toward the track).
+ */
+export const TRAIN_HALL = {
+  wallZ0: 5.1,
+  frontZ: 15.0,
+  gateZ: 6.55,
+  roofZ0: 5.02,
+  roofZ1: 16.5,
+  wallTop: 4.5,
+  floorTop: 0.14,
+  backU: -5.0,
+  trackU: 1.65,
+  doorCenterU: -1.68,
+  doorHalf: 1.4,
+  wallThick: 0.24,
+  gatePedU: [-2.85, -0.85, 1.15] as const,
+  gatePedHalfW: 0.11,
+  gatePedHalfD: 0.62,
+  ticketU: -4.5,
+  ticketZ: 10.5,
+  loketU: -4.33,
+  loketZ: 13.35,
+  pylonU: -5.8,
+  pylonZ: 16.25,
+} as const;
+
 export function railStationLayout(stop: StopInfo, groundY: number): RailStationLayout | null {
   if (!isRailMode(stop.mode)) return null;
   const { yaw, sideSign: s } = stopFrame(stop);
   const dz = stopDz(stop);
-  const gateLz = 5.95;
-  const ticketLz = 8.15;
-  const gatePos = stopLocal(stop, s * 0.05, dz + gateLz);
-  const ticketPos = stopLocal(stop, -s * 0.88, dz + ticketLz);
+  const isTrain = stop.mode === 'train';
+  const gateLz = isTrain ? TRAIN_HALL.gateZ : 5.95;
+  const ticketLz = isTrain ? TRAIN_HALL.ticketZ : 8.15;
+  const gateU = isTrain ? TRAIN_HALL.gatePedU[1] : 0.05;
+  const ticketU = isTrain ? TRAIN_HALL.ticketU : -0.88;
+  const gatePos = stopLocal(stop, s * gateU, dz + gateLz);
+  const ticketPos = stopLocal(stop, s * ticketU, dz + ticketLz);
   const signalPos = stopLocal(stop, -s * 1.95, dz - 17.4);
 
-  const p0 = -s * 1.24;
-  const p1 = -s * 0.36;
-  const p2 = s * 0.98;
+  const pedU = isTrain ? TRAIN_HALL.gatePedU : ([-1.24, -0.36, 0.98] as const);
+  const [u0, u1, u2] = pedU;
+  const flapHalf = isTrain ? 0.84 : 0;
+  const flapW = isTrain ? [flapHalf, flapHalf, flapHalf, flapHalf] : [0.3, 0.3, 0.52, 0.52];
+  const hingeOff = isTrain ? TRAIN_HALL.gatePedHalfW + 0.01 : 0.11;
   const flapY = groundY + 0.62;
   const hinge = (lx: number, side: number, w: number): GateFlapSpec => {
     const p = stopLocal(stop, lx, dz + gateLz);
     return { x: p.x, y: flapY, z: p.z, yaw, side, w };
   };
+  const barrierMinU = isTrain ? TRAIN_HALL.backU + TRAIN_HALL.wallThick / 2 : -1.35;
+  const barrierMaxU = isTrain ? TRAIN_HALL.trackU - TRAIN_HALL.wallThick / 2 : 1.1;
 
   return {
     gateX: gatePos.x,
@@ -1042,11 +1092,14 @@ export function railStationLayout(stop: StopInfo, groundY: number): RailStationL
     ticketZ: ticketPos.z,
     signalX: signalPos.x,
     signalZ: signalPos.z,
+    barrierLz: dz + gateLz,
+    barrierMinLx: Math.min(s * barrierMinU, s * barrierMaxU),
+    barrierMaxLx: Math.max(s * barrierMinU, s * barrierMaxU),
     flaps: [
-      hinge(p0 + s * 0.11, s, 0.3),
-      hinge(p1 - s * 0.11, -s, 0.3),
-      hinge(p1 + s * 0.11, s, 0.52),
-      hinge(p2 - s * 0.11, -s, 0.52),
+      hinge(s * (u0 + hingeOff), s, flapW[0]),
+      hinge(s * (u1 - hingeOff), -s, flapW[1]),
+      hinge(s * (u1 + hingeOff), s, flapW[2]),
+      hinge(s * (u2 - hingeOff), -s, flapW[3]),
     ],
   };
 }
@@ -1098,12 +1151,12 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
     const extra = kind === 'posterRoute' ? routeStops : undefined;
     parts.art.push({ kind, w, h, x, y, z, rotY: faceYaw, text: stop.lineCode, sub: lineName, bg: stop.lineColor, extra });
   };
-  const bench = (bx: number, bz: number, bl: number) => {
+  const bench = (bx: number, bz: number, bl: number, back = -s) => {
     add(boxGeo(0.5, 0.08, bl), L(bx, 0.585, bz), wood);
-    add(boxGeo(0.06, 0.4, bl), L(bx - s * 0.22, 0.86, bz, 0, 0, s * 0.2), wood);
+    add(boxGeo(0.06, 0.4, bl), L(bx + back * 0.22, 0.86, bz, 0, 0, -back * 0.2), wood);
     for (const o of [-1, 1]) {
-      add(boxGeo(0.46, 0.45, 0.07), L(bx - s * 0.02, 0.345, bz + o * (bl / 2 - 0.32)), 0x475569);
-      add(boxGeo(0.055, 0.46, 0.055), L(bx - s * 0.19, 0.78, bz + o * (bl / 2 - 0.32), 0, 0, s * 0.2), 0x475569);
+      add(boxGeo(0.46, 0.45, 0.07), L(bx + back * 0.02, 0.345, bz + o * (bl / 2 - 0.32)), 0x475569);
+      add(boxGeo(0.055, 0.46, 0.055), L(bx + back * 0.19, 0.78, bz + o * (bl / 2 - 0.32), 0, 0, -back * 0.2), 0x475569);
     }
   };
 
@@ -1156,13 +1209,14 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
     add(boxGeo(0.05, 1.64, 1.3), L(wallX, 1.68, 3.85), dark);
     poster('posterBrand', posterX, 1.68, 3.85, 1.18, 1.53);
 
-    // tall station totem (placed at concourse entrance for rail modes so fare gates stay clear)
+    // tall station totem (outside the station house for K1, by the concourse for other rail modes)
     const isRail = isRailMode(stop.mode);
-    const pylonZ = isRail ? 8.85 : 6.12;
+    const pylonLx = isTrainStop ? s * TRAIN_HALL.pylonU : -s * 1.15;
+    const pylonZ = isTrainStop ? TRAIN_HALL.pylonZ : isRail ? 8.85 : 6.12;
     const pylonH = isMrtStop || isTrainStop ? 3.5 : 2.52;
-    add(boxGeo(0.14, pylonH, 0.14), L(-s * 1.15, 0.12 + pylonH / 2, pylonZ), steel);
-    add(boxGeo(0.28, 0.14, 0.28), L(-s * 1.15, 0.19, pylonZ), steelMid);
-    badge(-s * 1.15, pylonH + 0.44, pylonZ, isMrtStop || isTrainStop ? 0.82 : 0.62);
+    add(boxGeo(0.14, pylonH, 0.14), L(pylonLx, 0.12 + pylonH / 2, pylonZ), steel);
+    add(boxGeo(0.28, 0.14, 0.28), L(pylonLx, 0.19, pylonZ), steelMid);
+    badge(pylonLx, pylonH + 0.44, pylonZ, isMrtStop || isTrainStop ? 0.82 : 0.62);
 
     if (isMrtStop) {
       // half-height metro platform screen doors along the track edge (leaving door gaps clear)
@@ -1181,8 +1235,8 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
     }
 
     if (isTrainStop) {
-      const [sx, sy, sz] = W(-s * 1.15, pylonH + 1.15, pylonZ);
-      parts.signs.push({ text: 'STASIUN KA', bg: '#db2777', w: 2.1, h: 0.56, x: sx, y: sy, z: sz, rotY: faceYaw });
+      const [sx, sy, sz] = W(pylonLx, pylonH + 1.15, pylonZ);
+      parts.signs.push({ text: 'STASIUN KA', bg: '#db2777', w: 2.1, h: 0.56, x: sx, y: sy, z: sz, rotY: yaw });
     } else if (isMrtStop) {
       const [sx, sy, sz] = W(-s * 1.15, pylonH + 1.15, pylonZ);
       parts.signs.push({
@@ -1201,44 +1255,7 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
     }
 
     if (isRail) {
-      // ---- entrance concourse apron ----
-      const concourseLen = isTrainStop ? 2.4 : 2.95;
-      const concourseZ = isTrainStop ? 8.65 : 7.82;
-      add(boxGeo(pw + 0.12, 0.06, concourseLen + 0.12), L(0, 0.03, concourseZ), 0x9aa3ad);
-      add(boxGeo(pw, 0.12, concourseLen), L(0, 0.06, concourseZ), 0xd4dae2);
-
-      // ---- 2-lane RFID turnstile fare gates (Gerbang Tiket) at lz = 5.95 ----
-      const gateZ = 5.95;
-      const pedX = [-s * 1.24, -s * 0.36, s * 0.98];
-      for (const px of pedX) {
-        add(boxGeo(0.22, 0.96, 1.24), L(px, 0.6, gateZ), 0xcbd5e1);
-        add(boxGeo(0.24, 0.12, 1.28), L(px, 0.18, gateZ), steel);
-        add(boxGeo(0.24, 0.06, 1.26), L(px, 1.09, gateZ), 0x1e293b);
-        // glowing contactless tap-in sensor pad
-        add(boxGeo(0.14, 0.03, 0.22), L(px, 1.13, gateZ + 0.42), 0x38bdf8, 1.1);
-        add(boxGeo(0.14, 0.03, 0.22), L(px, 1.13, gateZ - 0.42), 0x22c55e, 1.1);
-        add(boxGeo(0.1, 0.08, 0.05), L(px, 1.02, gateZ + 0.64), 0x22c55e, 1.4);
-      }
-      // overhead slim gate portal arch
-      add(boxGeo(0.08, 1.42, 0.08), L(-s * 1.24, 1.78, gateZ), steel);
-      add(boxGeo(0.08, 1.42, 0.08), L(s * 0.98, 1.78, gateZ), steel);
-      add(boxGeo(2.38, 0.14, 0.14), L(-s * 0.13, 2.48, gateZ), steel);
-      const [gx, gy, gz] = W(-s * 0.13, 2.74, gateZ);
-      parts.signs.push({ text: 'TAP KARTU', bg: '#0f766e', w: 1.55, h: 0.42, x: gx, y: gy, z: gz, rotY: yaw });
-
-      // ---- ticket & top-up vending machine (Mesin Tiket KMT) ----
-      const tkX = -s * 0.88;
-      const tkZ = 8.15;
-      add(boxGeo(0.76, 1.82, 0.56), L(tkX, 1.03, tkZ), 0x1e293b);
-      add(boxGeo(0.78, 0.22, 0.58), L(tkX, 1.86, tkZ), lc);
-      // glowing touchscreen & contactless top-up reader facing approaching passengers (+Z)
-      add(boxGeo(0.46, 0.48, 0.04), L(tkX, 1.38, tkZ + 0.28), 0x38bdf8, 1.15);
-      add(boxGeo(0.18, 0.16, 0.05), L(tkX + s * 0.2, 0.95, tkZ + 0.28), 0xfbbf24, 0.9);
-      add(boxGeo(0.28, 0.08, 0.04), L(tkX - s * 0.14, 0.92, tkZ + 0.28), 0x0f172a);
-      const [tx, ty, tz] = W(tkX, 2.24, tkZ);
-      parts.signs.push({ text: 'TIKET', bg: '#0284c7', w: 1.05, h: 0.36, x: tx, y: ty, z: tz, rotY: yaw });
-
-      // ---- overhead digital departure display board (Papan Jadwal) ----
+      // ---- overhead digital departure display board (Papan Jadwal) under the platform canopy ----
       const schedZ = isTrainStop ? 3.8 : 4.55;
       add(boxGeo(1.72, 0.48, 0.12), L(0, roofY - 0.52, schedZ), 0x0f172a);
       add(boxGeo(0.06, 0.32, 0.06), L(-0.62, roofY - 0.22, schedZ), steel);
@@ -1258,16 +1275,287 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
         add(boxGeo(pw - 0.3, 0.08, 0.08), L(0, 0.98, -16.35), alu);
         add(boxGeo(pw - 0.3, 0.06, 0.08), L(0, 0.55, -16.35), steelMid);
 
-        // side station Loket / Pos Petugas Stasiun annex outside the back edge at the concourse
-        const annexX = -s * 2.55;
-        const annexZ = 7.9;
-        add(boxGeo(2.2, 0.12, 3.8), L(annexX, 0.06, annexZ), 0xc7cdd5);
-        add(boxGeo(1.65, 2.35, 2.5), L(annexX, 1.29, annexZ), 0xe2e8f0);
-        add(boxGeo(2.1, 0.18, 2.95), L(annexX, 2.56, annexZ), lc);
-        add(boxGeo(0.06, 0.95, 1.45), L(annexX + s * 0.84, 1.5, annexZ), GLASS_DARK);
-        add(boxGeo(0.28, 0.08, 1.65), L(annexX + s * 0.94, 1.0, annexZ), wood);
-        const [lx, ly, lz] = W(annexX, 2.98, annexZ);
-        parts.signs.push({ text: 'LOKET KA', bg: '#be185d', w: 1.5, h: 0.42, x: lx, y: ly, z: lz, rotY: faceYaw });
+        // ================= K1 station house: entrance -> waiting hall -> fare gates -> platform =================
+        const H = TRAIN_HALL;
+        const Y = H.floorTop;
+        const wallC = H.wallThick;
+        const Lu = (u: number, y: number, z: number, ry = 0) => L(s * u, y, z, ry);
+        const frontCz = H.frontZ - wallC / 2;
+        const frontOuterZ = H.frontZ + 0.03;
+        const doorL = H.doorCenterU - H.doorHalf;
+        const doorR = H.doorCenterU + H.doorHalf;
+        const sideZ0 = H.wallZ0;
+        const sideZ1 = frontCz;
+        const sideLen = sideZ1 - sideZ0;
+        const sideMid = (sideZ0 + sideZ1) / 2;
+        const sillY = 1.05;
+        const headY = 3.0;
+        const wallTop = H.wallTop;
+        const cream = 0xe9eef5;
+        const lowerWall = 0x475569;
+
+        // floor slab, steps and entrance plaza
+        add(boxGeo(7.4, 0.1, 10.45), Lu(-1.7, 0.04, 10.0), 0x94a3b8);
+        add(boxGeo(7.16, 0.14, 10.25), Lu(-1.7, Y - 0.07, 10.0), 0xdbe2ea);
+        add(boxGeo(8.4, 0.08, 0.5), Lu(-1.95, 0.09, 17.15), 0xcbd5e1);
+        add(boxGeo(8.5, 0.12, 2.3), Lu(-1.95, 0.06, 16.15), 0xc7cdd5);
+        add(boxGeo(8.6, 0.06, 0.66), Lu(-1.95, 0.03, 17.62), 0xaeb7c2);
+        add(boxGeo(8.52, 0.025, 0.16), Lu(-1.95, 0.125, 17.28), lc);
+        add(boxGeo(0.22, 0.025, 2.15), Lu(H.doorCenterU, 0.126, 16.2), lc);
+
+        // side walls with glazing and wall-colour bands
+        const addSideWall = (u: number) => {
+          add(boxGeo(wallC, sillY - Y, sideLen), Lu(u, (sillY + Y) / 2, sideMid), cream);
+          parts.glass.add(boxGeo(0.07, headY - sillY, sideLen - 0.22), Lu(u, (sillY + headY) / 2, sideMid));
+          add(boxGeo(wallC, wallTop - headY, sideLen), Lu(u, (headY + wallTop) / 2, sideMid), cream);
+          add(boxGeo(wallC + 0.05, 0.35, sideLen + 0.02), Lu(u, Y + 0.175, sideMid), lowerWall);
+          add(boxGeo(wallC + 0.04, 0.1, sideLen + 0.04), Lu(u, sillY, sideMid), alu);
+          add(boxGeo(wallC + 0.04, 0.1, sideLen + 0.04), Lu(u, headY, sideMid), alu);
+          add(boxGeo(wallC + 0.04, 0.17, sideLen + 0.02), Lu(u, wallTop - 0.1, sideMid), lc);
+          const bays = Math.max(2, Math.round(sideLen / 2.3));
+          for (let i = 1; i < bays; i++) {
+            add(boxGeo(0.12, headY - sillY, 0.1), Lu(u, (sillY + headY) / 2, sideZ0 + (sideLen * i) / bays), steel);
+          }
+        };
+        addSideWall(H.backU);
+        addSideWall(H.trackU);
+
+        // front facade, split around a wide open entrance
+        const addFrontSeg = (u0: number, u1: number) => {
+          const w = Math.abs(u1 - u0);
+          const mid = (u0 + u1) / 2;
+          add(boxGeo(w, sillY - Y, wallC), Lu(mid, (sillY + Y) / 2, frontCz), cream);
+          parts.glass.add(boxGeo(w - 0.2, headY - sillY, 0.07), Lu(mid, (sillY + headY) / 2, frontCz));
+          add(boxGeo(w, wallTop - headY, wallC), Lu(mid, (headY + wallTop) / 2, frontCz), cream);
+          add(boxGeo(w + 0.02, 0.35, wallC + 0.04), Lu(mid, Y + 0.175, frontCz), lowerWall);
+          add(boxGeo(w + 0.02, 0.1, wallC + 0.06), Lu(mid, sillY, frontCz), alu);
+          add(boxGeo(w + 0.02, 0.1, wallC + 0.06), Lu(mid, headY, frontCz), alu);
+          add(boxGeo(w + 0.02, 0.17, wallC + 0.06), Lu(mid, wallTop - 0.1, frontCz), lc);
+          add(boxGeo(0.1, headY - sillY, 0.12), Lu(mid, (sillY + headY) / 2, frontCz), steel);
+          // slim vertical battens for facade rhythm
+          for (const du of [-w * 0.28, w * 0.28]) {
+            add(boxGeo(0.06, sillY - Y - 0.35, 0.05), Lu(mid + du, Y + 0.35 + (sillY - Y - 0.35) / 2, frontCz), steelMid);
+          }
+        };
+        addFrontSeg(H.backU, doorL);
+        addFrontSeg(doorR, H.trackU);
+
+        // entrance lintel, pilasters and open glass door leaves
+        add(boxGeo(2 * H.doorHalf + 0.32, wallTop - 3.02, wallC), Lu(H.doorCenterU, (wallTop + 3.02) / 2, frontCz), cream);
+        add(boxGeo(2 * H.doorHalf + 0.34, 0.14, wallC + 0.06), Lu(H.doorCenterU, 3.02, frontCz), lc);
+        add(boxGeo(2 * H.doorHalf + 0.34, 0.17, wallC + 0.06), Lu(H.doorCenterU, wallTop - 0.1, frontCz), lc);
+        for (const du of [doorL - 0.06, doorR + 0.06]) {
+          add(boxGeo(0.16, 3.06 - Y, wallC + 0.08), Lu(du, (3.06 + Y) / 2, frontCz), steel);
+        }
+        for (const du of [doorL + 0.3, doorR - 0.3]) {
+          parts.glass.add(boxGeo(0.42, 2.4, 0.05), Lu(du, Y + 1.36, frontCz - 0.04));
+          for (const fu of [-0.21, 0.21]) add(boxGeo(0.055, 2.54, 0.07), Lu(du + fu, Y + 1.41, frontCz - 0.04), alu);
+          add(boxGeo(0.48, 0.06, 0.07), Lu(du, Y + 2.66, frontCz - 0.04), alu);
+          add(boxGeo(0.42, 0.06, 0.07), Lu(du, Y + 0.16, frontCz - 0.04), alu);
+        }
+        for (const cu of [H.backU, H.trackU]) {
+          add(boxGeo(0.34, wallTop - Y, 0.38), Lu(cu, (wallTop + Y) / 2, H.frontZ - 0.05), lowerWall);
+        }
+
+        // main roof slabs with a raised glazed lantern ridge
+        const roofMinU = H.backU - 0.4;
+        const roofMaxU = H.trackU + 0.3;
+        const roofY = wallTop + 0.19;
+        const roofMidZ = (H.roofZ0 + H.roofZ1) / 2;
+        const roofLen = H.roofZ1 - H.roofZ0;
+        const roofSeg = (u0: number, u1: number) =>
+          add(boxGeo(u1 - u0, 0.28, roofLen), Lu((u0 + u1) / 2, roofY, roofMidZ), 0xf1f5f9);
+        const lantU0 = -2.75;
+        const lantU1 = -0.65;
+        roofSeg(roofMinU, lantU0);
+        roofSeg(lantU1, roofMaxU);
+        add(boxGeo(lantU1 - lantU0, 0.28, 0.55), Lu((lantU0 + lantU1) / 2, roofY, H.roofZ0 + 0.26), 0xf1f5f9);
+        add(boxGeo(lantU1 - lantU0, 0.28, 0.55), Lu((lantU0 + lantU1) / 2, roofY, H.roofZ1 - 0.26), 0xf1f5f9);
+        // perimeter fascia in the line colour
+        add(boxGeo(roofMaxU - roofMinU, 0.23, 0.16), Lu((roofMinU + roofMaxU) / 2, roofY, H.roofZ1), lc);
+        add(boxGeo(roofMaxU - roofMinU, 0.23, 0.16), Lu((roofMinU + roofMaxU) / 2, roofY, H.roofZ0), lc);
+        for (const eu of [roofMinU, roofMaxU]) add(boxGeo(0.16, 0.23, roofLen), Lu(eu, roofY, roofMidZ), lc);
+        // glazed lantern
+        const lantZ0 = H.roofZ0 + 0.52;
+        const lantZ1 = H.roofZ1 - 0.52;
+        const lantLen = lantZ1 - lantZ0;
+        const lantMid = (lantZ0 + lantZ1) / 2;
+        for (const lu of [lantU0, lantU1]) {
+          parts.glass.add(boxGeo(0.07, 0.55, lantLen), Lu(lu, roofY + 0.42, lantMid));
+          add(boxGeo(0.11, 0.08, lantLen + 0.04), Lu(lu, roofY + 0.17, lantMid), lc);
+          add(boxGeo(0.11, 0.08, lantLen + 0.04), Lu(lu, roofY + 0.68, lantMid), lc);
+          for (let i = 0; i <= 5; i++) {
+            add(boxGeo(0.12, 0.58, 0.1), Lu(lu, roofY + 0.42, lantZ0 + (lantLen * i) / 5), steel);
+          }
+        }
+        for (const lz of [lantZ0, lantZ1]) {
+          parts.glass.add(boxGeo(lantU1 - lantU0, 0.55, 0.07), Lu((lantU0 + lantU1) / 2, roofY + 0.42, lz));
+          add(boxGeo(lantU1 - lantU0, 0.1, 0.11), Lu((lantU0 + lantU1) / 2, roofY + 0.68, lz), lc);
+        }
+        const capY = roofY + 0.82;
+        add(boxGeo(lantU1 - lantU0 + 0.34, 0.18, lantLen + 0.36), Lu((lantU0 + lantU1) / 2, capY, lantMid), 0xf8fafc);
+        add(boxGeo(lantU1 - lantU0 - 0.05, 0.06, lantLen + 0.2), Lu((lantU0 + lantU1) / 2, capY + 0.12, lantMid), lc);
+
+        // portico columns supporting the front roof overhang, set wide of the entrance sign
+        for (const cu of [H.backU + 0.55, H.trackU - 0.45]) {
+          add(boxGeo(0.2, wallTop - Y, 0.2), Lu(cu, (wallTop + Y) / 2, 16.12), steel);
+          add(boxGeo(0.32, 0.14, 0.32), Lu(cu, Y + 0.07, 16.12), steelMid);
+          add(boxGeo(0.28, 0.12, 0.28), Lu(cu, wallTop - 0.08, 16.12), steel);
+        }
+
+        // illuminated ceiling fixtures
+        for (const lz of [7.6, 10.1, 12.5, 14.4]) {
+          add(boxGeo(1.2, 0.07, 1.55), Lu(-1.7, 4.34, lz), 0xfff3c9, 1.15);
+          add(boxGeo(0.9, 0.05, 1.4), Lu(-3.65, 4.34, lz), 0xfff3c9, 0.9);
+          add(boxGeo(0.9, 0.05, 1.4), Lu(0.7, 4.34, lz), 0xfff3c9, 0.9);
+        }
+
+        // main station name sign over the entrance (faces arriving passengers)
+        const [hx, hy, hz] = W(s * H.doorCenterU, 3.78, frontOuterZ);
+        parts.art.push({
+          kind: 'header',
+          w: 4.65,
+          h: 0.83,
+          x: hx,
+          y: hy,
+          z: hz,
+          rotY: yaw,
+          text: stop.name,
+          sub: stop.lineCode,
+          bg: stop.lineColor,
+        });
+        // marquee lettering on the entrance canopy fascia
+        const [mx, my, mz] = W(s * H.doorCenterU, roofY, H.roofZ1 + 0.1);
+        parts.signs.push({ text: 'STASIUN KA', bg: '#db2777', w: 2.35, h: 0.55, x: mx, y: my, z: mz, rotY: yaw });
+
+        // -------------------- fare-gate line: 2 lanes with full partition to the walls --------------------
+        const gateZ = H.gateZ;
+        const gateMinU = H.backU + wallC / 2;
+        const gateMaxU = H.trackU - wallC / 2;
+        for (const pu of H.gatePedU) {
+          add(boxGeo(0.24, 0.94, 1.24), Lu(pu, Y + 0.47, gateZ), 0xcbd5e1);
+          add(boxGeo(0.27, 0.12, 1.28), Lu(pu, 0.2, gateZ), steel);
+          add(boxGeo(0.27, 0.08, 1.26), Lu(pu, Y + 0.96, gateZ), 0x1e293b);
+          // glowing contactless readers on both approach sides
+          add(boxGeo(0.15, 0.035, 0.24), Lu(pu, Y + 1.03, gateZ + 0.42), 0x38bdf8, 1.2);
+          add(boxGeo(0.15, 0.035, 0.24), Lu(pu, Y + 1.03, gateZ - 0.42), 0x22c55e, 1.2);
+          add(boxGeo(0.1, 0.2, 0.035), Lu(pu, Y + 0.86, gateZ + 0.635), 0x22c55e, 1.5);
+          add(boxGeo(0.1, 0.2, 0.035), Lu(pu, Y + 0.86, gateZ - 0.635), 0x38bdf8, 1.2);
+        }
+        const addPartition = (u0: number, u1: number) => {
+          const w = u1 - u0;
+          const mid = (u0 + u1) / 2;
+          add(boxGeo(w, 0.14, 0.1), Lu(mid, Y + 0.07, gateZ), steelMid);
+          add(boxGeo(w, 0.08, 0.1), Lu(mid, 1.13, gateZ), steel);
+          parts.glass.add(boxGeo(Math.max(0.05, w - 0.08), 0.82, 0.06), Lu(mid, 0.59, gateZ));
+          add(boxGeo(0.09, 1.04, 0.12), Lu(u0 + 0.045, 0.64, gateZ), steel);
+          add(boxGeo(0.09, 1.04, 0.12), Lu(u1 - 0.045, 0.64, gateZ), steel);
+        };
+        addPartition(gateMinU, H.gatePedU[0] - H.gatePedHalfW);
+        addPartition(H.gatePedU[2] + H.gatePedHalfW, gateMaxU);
+
+        // overhead gate portal arch + clear TAP KARTU sign
+        for (const pu of [gateMinU, gateMaxU]) {
+          add(boxGeo(0.1, 1.55, 0.12), Lu(pu, 1.9, gateZ), steel);
+        }
+        add(boxGeo(gateMaxU - gateMinU, 0.13, 0.16), Lu((gateMinU + gateMaxU) / 2, 2.72, gateZ), steel);
+        const [gx, gy, gz] = W(s * ((gateMinU + gateMaxU) / 2), 2.99, gateZ);
+        parts.signs.push({ text: 'TAP KARTU', bg: '#0f766e', w: 2.0, h: 0.52, x: gx, y: gy, z: gz, rotY: yaw });
+
+        // floor guidance from the entrance to the fare lanes
+        add(boxGeo(0.22, 0.02, 7.25), Lu(H.doorCenterU, Y + 0.011, 11.2), lc);
+        add(boxGeo(3.65, 0.02, 0.22), Lu(-1.7, Y + 0.011, 7.55), lc);
+        add(boxGeo(0.16, 0.026, 1.4), Lu(-1.85, Y + 0.014, 7.95), 0xfbbf24);
+        add(boxGeo(0.16, 0.026, 1.4), Lu(0.15, Y + 0.014, 7.95), 0xfbbf24);
+
+        // -------------------- ticket hall furnishings --------------------
+        // Mesin Tiket KMT against the back wall, screen facing into the hall
+        const tkBase = new Mat4().copy(base).multiply(trs(s * H.ticketU, 0, H.ticketZ, s * Math.PI * 0.5));
+        const TL = (x: number, y: number, z: number) => new Mat4().copy(tkBase).multiply(trs(x, y, z));
+        add(boxGeo(0.76, 1.72, 0.56), TL(0, Y + 0.86, 0), 0x1e293b);
+        add(boxGeo(0.8, 0.18, 0.6), TL(0, Y + 1.79, 0), lc);
+        add(boxGeo(0.46, 0.48, 0.04), TL(0, Y + 1.3, 0.29), 0x38bdf8, 1.15);
+        add(boxGeo(0.18, 0.16, 0.05), TL(0.2, Y + 0.86, 0.29), 0xfbbf24, 0.9);
+        add(boxGeo(0.28, 0.08, 0.04), TL(-0.14, Y + 0.82, 0.29), 0x0f172a);
+        const [tx, ty, tz] = W(s * H.ticketU, 2.3, H.ticketZ);
+        parts.signs.push({ text: 'TIKET', bg: '#0284c7', w: 1.05, h: 0.36, x: tx, y: ty, z: tz, rotY: faceYaw });
+
+        // Loket / ticket counter built into the back wall
+        const lkU = H.loketU;
+        const lkZ = H.loketZ;
+        const lkDepth = 1.1;
+        const lkLen = 2.2;
+        const lkFrontU = lkU + lkDepth / 2 + 0.02;
+        add(boxGeo(lkDepth, 0.98, lkLen), Lu(lkU, Y + 0.49, lkZ), cream);
+        add(boxGeo(lkDepth + 0.14, 0.08, lkLen + 0.14), Lu(lkU, Y + 1.0, lkZ), wood);
+        parts.glass.add(boxGeo(0.05, 1.1, lkLen - 0.2), Lu(lkFrontU, Y + 1.65, lkZ));
+        for (const oz of [-lkLen / 2 + 0.08, -0.42, 0.42, lkLen / 2 - 0.08]) {
+          add(boxGeo(0.08, 1.26, 0.08), Lu(lkFrontU, Y + 1.66, lkZ + oz), lc);
+        }
+        add(boxGeo(0.08, 1.26, lkLen - 0.2), Lu(lkFrontU, Y + 1.64, lkZ), lc);
+        add(boxGeo(lkDepth + 0.2, 0.46, lkLen + 0.26), Lu(lkU, Y + 2.38, lkZ), 0xbe185d);
+        const [lx, ly, lz] = W(s * (lkFrontU + 0.05), Y + 2.38, lkZ);
+        parts.signs.push({ text: 'LOKET TIKET', bg: '#be185d', w: 1.75, h: 0.4, x: lx, y: ly, z: lz, rotY: faceYaw });
+
+        // waiting benches (back wall and track-side wall)
+        bench(s * -4.42, 8.4, 2.8);
+        bench(s * 1.08, 11.3, 3.0, s);
+
+        // route map poster inside the hall above the back-wall bench
+        add(boxGeo(0.05, 1.56, 1.24), Lu(H.backU + wallC / 2 + 0.03, 1.96, 7.9), dark);
+        poster('posterRoute', s * (H.backU + wallC / 2 + 0.07), 1.96, 7.9, 1.15, 1.5);
+
+        // indoor departure board and waiting-area sign hanging from the ceiling
+        const hbZ = 9.55;
+        add(boxGeo(1.85, 0.5, 0.12), Lu(H.doorCenterU, 3.55, hbZ), 0x0f172a);
+        for (const sy of [0.12, -0.02, -0.15]) {
+          add(boxGeo(1.5, 0.055, 0.14), Lu(H.doorCenterU, 3.55 + sy, hbZ), sy > 0 ? 0xfbbf24 : 0x38bdf8, 1.2);
+        }
+        for (const du of [-0.66, 0.66]) add(boxGeo(0.06, 0.68, 0.06), Lu(H.doorCenterU + du, 4.14, hbZ), steel);
+        const swZ = 11.9;
+        add(boxGeo(1.94, 0.46, 0.08), Lu(H.doorCenterU, 3.44, swZ), 0x0f766e);
+        const [sx, sy, sz] = W(s * H.doorCenterU, 3.44, swZ + 0.05);
+        parts.signs.push({ text: 'RUANG TUNGGU', bg: '#0f766e', w: 1.86, h: 0.42, x: sx, y: sy, z: sz, rotY: yaw });
+        for (const du of [-0.72, 0.72]) add(boxGeo(0.06, 0.72, 0.06), Lu(H.doorCenterU + du, 3.95, swZ), steel);
+      } else {
+        // ---- MRT / LRT ground concourse: apron, 2-lane gates, ticket machine ----
+        const concourseLen = 2.95;
+        const concourseZ = 7.82;
+        add(boxGeo(pw + 0.12, 0.06, concourseLen + 0.12), L(0, 0.03, concourseZ), 0x9aa3ad);
+        add(boxGeo(pw, 0.12, concourseLen), L(0, 0.06, concourseZ), 0xd4dae2);
+
+        const gateZ = 5.95;
+        const pedX = [-s * 1.24, -s * 0.36, s * 0.98];
+        for (const px of pedX) {
+          add(boxGeo(0.22, 0.96, 1.24), L(px, 0.6, gateZ), 0xcbd5e1);
+          add(boxGeo(0.24, 0.12, 1.28), L(px, 0.18, gateZ), steel);
+          add(boxGeo(0.24, 0.06, 1.26), L(px, 1.09, gateZ), 0x1e293b);
+          add(boxGeo(0.14, 0.03, 0.22), L(px, 1.13, gateZ + 0.42), 0x38bdf8, 1.1);
+          add(boxGeo(0.14, 0.03, 0.22), L(px, 1.13, gateZ - 0.42), 0x22c55e, 1.1);
+          add(boxGeo(0.1, 0.08, 0.05), L(px, 1.02, gateZ + 0.64), 0x22c55e, 1.4);
+        }
+        // light glass screens filling the gaps beside the outer pedestals
+        parts.glass.add(boxGeo(0.7, 0.86, 0.06), L(-s * 2.0, 0.58, gateZ));
+        add(boxGeo(0.74, 0.07, 0.1), L(-s * 2.0, 1.08, gateZ), steel);
+        add(boxGeo(0.08, 0.98, 0.1), L(-s * 2.37, 0.6, gateZ), steel);
+        parts.glass.add(boxGeo(0.22, 0.86, 0.06), L(s * 1.28, 0.58, gateZ));
+        add(boxGeo(0.26, 0.07, 0.1), L(s * 1.28, 1.08, gateZ), steel);
+        // overhead slim gate portal arch
+        add(boxGeo(0.08, 1.42, 0.08), L(-s * 2.37, 1.78, gateZ), steel);
+        add(boxGeo(0.08, 1.42, 0.08), L(s * 1.39, 1.78, gateZ), steel);
+        add(boxGeo(3.84, 0.14, 0.14), L(-s * 0.49, 2.48, gateZ), steel);
+        const [gx, gy, gz] = W(-s * 0.13, 2.74, gateZ);
+        parts.signs.push({ text: 'TAP KARTU', bg: '#0f766e', w: 1.55, h: 0.42, x: gx, y: gy, z: gz, rotY: yaw });
+
+        const tkX = -s * 0.88;
+        const tkZ = 8.15;
+        add(boxGeo(0.76, 1.82, 0.56), L(tkX, 1.03, tkZ), 0x1e293b);
+        add(boxGeo(0.78, 0.22, 0.58), L(tkX, 1.86, tkZ), lc);
+        add(boxGeo(0.46, 0.48, 0.04), L(tkX, 1.38, tkZ + 0.28), 0x38bdf8, 1.15);
+        add(boxGeo(0.18, 0.16, 0.05), L(tkX + s * 0.2, 0.95, tkZ + 0.28), 0xfbbf24, 0.9);
+        add(boxGeo(0.28, 0.08, 0.04), L(tkX - s * 0.14, 0.92, tkZ + 0.28), 0x0f172a);
+        const [tx, ty, tz] = W(tkX, 2.24, tkZ);
+        parts.signs.push({ text: 'TIKET', bg: '#0284c7', w: 1.05, h: 0.36, x: tx, y: ty, z: tz, rotY: yaw });
       }
     }
 
@@ -1342,8 +1630,12 @@ export function stationColliders(stops: readonly StopInfo[]): { boxes: ColliderD
         for (const pz of [-13.2, -8.2]) addCircle(-s * 1.52, pz, 0.16);
       }
       // station totem & trash bin
-      const pylonZ = isRailMode(stop.mode) ? 8.85 : 6.12;
-      addCircle(-s * 1.15, pylonZ, 0.15);
+      if (isTrain) {
+        addCircle(s * TRAIN_HALL.pylonU, TRAIN_HALL.pylonZ, 0.16);
+      } else {
+        const pylonZ = isRailMode(stop.mode) ? 8.85 : 6.12;
+        addCircle(-s * 1.15, pylonZ, 0.15);
+      }
       addCircle(-s * 1.02, -5.95, 0.25);
 
       if (isMrt) {
@@ -1357,21 +1649,55 @@ export function stationColliders(stops: readonly StopInfo[]): { boxes: ColliderD
         }
       }
 
-      if (isRailMode(stop.mode)) {
+      if (isTrain) {
+        const H = TRAIN_HALL;
+        const wallC = H.wallThick;
+        const sideZ0 = H.wallZ0;
+        const sideZ1 = H.frontZ - wallC / 2;
+        const sideMid = (sideZ0 + sideZ1) / 2;
+        const sideHalf = (sideZ1 - sideZ0) / 2;
+        const frontCz = H.frontZ - wallC / 2;
+        const doorL = H.doorCenterU - H.doorHalf;
+        const doorR = H.doorCenterU + H.doorHalf;
+
+        // station house walls (back, track-side, and front facade with an open entrance bay)
+        addBox(s * H.backU, sideMid, wallC / 2, sideHalf);
+        addBox(s * H.trackU, sideMid, wallC / 2, sideHalf);
+        addBox(s * ((H.backU + doorL) / 2), frontCz, (doorL - H.backU) / 2, wallC / 2);
+        addBox(s * ((doorR + H.trackU) / 2), frontCz, (H.trackU - doorR) / 2, wallC / 2);
+        // entrance portico columns
+        for (const cu of [H.backU + 0.55, H.trackU - 0.45]) addCircle(s * cu, 16.12, 0.13);
+
+        // fare-gate line: pedestals plus full glass partitions to both walls (no bypass)
+        const gateMinU = H.backU + wallC / 2;
+        const gateMaxU = H.trackU - wallC / 2;
+        const leftEdge = H.gatePedU[0] - H.gatePedHalfW;
+        const rightEdge = H.gatePedU[2] + H.gatePedHalfW;
+        addBox(s * ((gateMinU + leftEdge) / 2), H.gateZ, (leftEdge - gateMinU) / 2, 0.09);
+        addBox(s * ((rightEdge + gateMaxU) / 2), H.gateZ, (gateMaxU - rightEdge) / 2, 0.09);
+        for (const pu of H.gatePedU) addBox(s * pu, H.gateZ, 0.115, 0.62);
+
+        // Mesin Tiket KMT (rotated against the back wall)
+        addBox(s * H.ticketU, H.ticketZ, 0.32, 0.42);
+        // Loket ticket counter built into the back wall
+        addBox(s * H.loketU, H.loketZ, 0.6, 1.16);
+        // hall waiting benches
+        addBox(s * -4.42, 8.4, 0.26, 1.4);
+        addBox(s * 1.08, 11.3, 0.26, 1.5);
+
+        // K1 perimeter safety railings
+        addBox(-s * (pw / 2 - 0.14), -5.5, 0.08, 10.9);
+        addBox(0, -16.35, (pw - 0.3) / 2, 0.08);
+      } else if (isRailMode(stop.mode)) {
         // 3 turnstile fare-gate pedestals (leaving main Lane 2 >= 1.12m clear to walk through)
         for (const px of [-s * 1.24, -s * 0.36, s * 0.98]) {
           addBox(px, 5.95, 0.11, 0.62);
         }
+        // side screens beside the outer pedestals
+        addBox(-s * 2.0, 5.95, 0.35, 0.05);
+        addBox(s * 1.28, 5.95, 0.11, 0.05);
         // Mesin Tiket KMT vending kiosk
         addBox(-s * 0.88, 8.15, 0.39, 0.29);
-
-        if (isTrain) {
-          // K1 perimeter safety railings
-          addBox(-s * (pw / 2 - 0.14), -5.5, 0.08, 10.9);
-          addBox(0, -16.35, (pw - 0.3) / 2, 0.08);
-          // Loket KA ticket booth annex
-          addBox(-s * 2.55, 7.9, 0.84, 1.26);
-        }
       }
     } else {
       // curbside bus / angkot / tram shelter back windscreen, bench, totem, and bin
