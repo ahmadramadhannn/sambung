@@ -815,7 +815,7 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
       const { yaw, sideSign: s } = stopFrame(stop);
       const c = stopLocal(stop, 0, ELEV_STATION.centerLz);
       const base = trs(c.x, 0, c.z, yaw);
-      const L = (lx: number, y: number, lz: number) => new Mat4().copy(base).multiply(trs(lx, y, lz));
+      const L = (lx: number, y: number, lz: number, rx = 0) => new Mat4().copy(base).multiply(trs(lx, y, lz, 0, 1, rx));
       const gy = getGroundY(world, stop.x, stop.z);
       const pw = ELEV_STATION.platformW;
       const pl = ELEV_STATION.platformL;
@@ -851,6 +851,33 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
           );
         }
         gb.add(boxGeo(ELEV_STATION.landingW, 0.26, ELEV_STATION.landingL), L(-s * ELEV_STATION.landingOffset, platformTop - 0.13, ELEV_STATION.landingLz), 0xc7cdd5);
+        // Canopy over the landing, plus pitched rain canopies on both sides of the stair flight
+        gb.add(boxGeo(1.5, 0.24, 2.2), L(-s * ELEV_STATION.stairOffset, roofY, ELEV_STATION.landingLz + 0.05), 0xf1f5f9);
+        gb.add(boxGeo(1.24, 0.07, 1.9), L(-s * ELEV_STATION.stairOffset, roofY + 0.155, ELEV_STATION.landingLz + 0.05), accentHex);
+        for (const pz of [ELEV_STATION.landingLz - 0.55, ELEV_STATION.landingLz + 0.55]) {
+          gb.add(boxGeo(0.14, 2.98, 0.14), L(-s * (ELEV_STATION.stairOffset + 0.55), platformTop + 1.49, pz), 0x334155);
+        }
+        const flightLen = zBottom - zTop;
+        const yBottomC = gy + 2.8;
+        const yTopC = platformTop + 2.95;
+        const dy = yTopC - yBottomC;
+        const rx = Math.atan2(dy, flightLen);
+        const canopyLen = Math.hypot(flightLen, dy) + 0.2;
+        const canopyZ = (zBottom + zTop) / 2;
+        const canopyY = (yBottomC + yTopC) / 2;
+        for (const side of [-0.32, 0.32]) {
+          gb.add(boxGeo(0.64, 0.14, canopyLen), L(stairLx + side, canopyY, canopyZ, rx), 0xf1f5f9);
+        }
+        gb.add(boxGeo(0.18, 0.07, canopyLen), L(stairLx, canopyY + 0.095, canopyZ, rx), accentHex);
+        for (const pz of [6.4, 3.5, 0.6, -2.3, -4.6]) {
+          const t = (zBottom - pz) / flightLen;
+          const yBase = gy + rise * t;
+          const yTop = yBottomC + dy * t - 0.07;
+          const h = yTop - yBase;
+          for (const side of [-0.58, 0.58]) {
+            gb.add(boxGeo(0.07, h, 0.07), L(stairLx + side, yBase + h / 2, pz), 0x334155);
+          }
+        }
       }
     };
     const buildViaduct = (axis: 'z' | 'x', deckY: number, accentHex: number, stops: readonly StopInfo[], railY: number) => {
