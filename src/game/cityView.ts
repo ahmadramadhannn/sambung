@@ -91,7 +91,7 @@ export interface CityVisuals {
   ): CrossingStatus;
   resolveCarCollisions(x: number, z: number, r: number): [number, number];
   resolveInfraCollisions(x: number, z: number, r: number, infra?: Record<string, string>, playerY?: number): [number, number];
-  resolveInfraGround(x: number, z: number, groundY: number, infra?: Record<string, string>): number;
+  resolveInfraGround(x: number, z: number, groundY: number, infra?: Record<string, string>, curY?: number): number;
 }
 
 const MRT_GALLERY_SEGMENTS: [number, number][] = [
@@ -1184,20 +1184,30 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         zBottom,
         steps,
       });
-      // lightweight side guardrails while walking across the elevated bridge deck
-      for (const sd of [-1, 1]) {
-        const gLocal = stopLocal(stop, s * uMid, ELEV_STATION.centerLz + deckLz + sd * (deckW * 0.5));
+      // lightweight side guardrails while walking across the elevated bridge deck;
+      // leave open entry gaps on the stair side (sd = +1) where both stair flights land.
+      const minU = Math.min(uMin, uMax);
+      const maxU = Math.max(uMin, uMax);
+      const pushRail = (a: number, b: number, sd: number) => {
+        if (b - a < 0.08) return;
+        const gLocal = stopLocal(stop, s * ((a + b) * 0.5), ELEV_STATION.centerLz + deckLz + sd * (deckW * 0.5));
         skybridgeGuardrails.push({
           lineId,
           cx: gLocal.x,
           cz: gLocal.z,
-          hw: span * 0.5,
+          hw: (b - a) * 0.5,
           hd: 0.12,
           cos,
           sin,
           minY: deckY - 0.5,
         });
-      }
+      };
+      pushRail(minU, maxU, -1);
+      const openHalf = stairW * 0.5 + 0.12;
+      const [sLo, sHi] = stairU1 < stairU2 ? [stairU1, stairU2] : [stairU2, stairU1];
+      pushRail(minU, sLo - openHalf, 1);
+      pushRail(sLo + openHalf, sHi - openHalf, 1);
+      pushRail(sHi + openHalf, maxU, 1);
     };
 
     const mrtRails = new GeoBuilder();
@@ -3026,7 +3036,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       }
       return [nx, nz];
     },
-    resolveInfraGround(x, z, groundY, infra) {
+    resolveInfraGround(x, z, groundY, infra, curY) {
       const mrtGrade = infra?.mrt ?? 'elevated';
       const lrtGrade = infra?.lrt ?? 'at-grade';
       const m2Grade = infra?.m2 ?? 'elevated';
@@ -3035,6 +3045,12 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       const m2Elevated = m2Grade === 'elevated';
       let best = groundY;
       const pad = 0.14;
+      // When curY is supplied, skip overhead decks/platforms/steps that are above step-up reach
+      // so the player can walk freely underneath JPO skybridges and elevated stations.
+      const maxReach = curY !== undefined ? curY + 0.95 : Infinity;
+      const consider = (surfY: number) => {
+        if (surfY <= maxReach) best = Math.max(best, surfY);
+      };
       // Walkable cross-platform JPO skybridges & stairs (always active for K1; active when at-grade for M1/L1/M2)
       for (const sb of skybridges) {
         if (sb.lineId === 'mrt' && mrtGrade !== 'at-grade') continue;
@@ -3046,7 +3062,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         const lz = dx * sb.sin + dz * sb.cos;
         const u = lx * sb.sideSign;
         if (u >= sb.uMin - pad && u <= sb.uMax + pad && Math.abs(lz - sb.deckLz) <= sb.deckHalfW + pad) {
-          best = Math.max(best, sb.deckY);
+          consider(sb.deckY);
           continue;
         }
         const zLo = Math.min(sb.zTop, sb.zBottom) - pad;
@@ -3055,7 +3071,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
           if (Math.abs(u - sb.stairU1) <= sb.stairW * 0.5 + pad || Math.abs(u - sb.stairU2) <= sb.stairW * 0.5 + pad) {
             const t = Math.max(0, Math.min(1, (sb.zBottom - lz) / (sb.zBottom - sb.zTop)));
             const stepIdx = Math.min(sb.steps - 1, Math.floor(t * sb.steps));
-            best = Math.max(best, sb.gy + (sb.deckY - sb.gy) * ((stepIdx + 1) / sb.steps));
+            consider(sb.gy + (sb.deckY - sb.gy) * ((stepIdx + 1) / sb.steps));
           }
         }
       }
@@ -3072,7 +3088,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         const onPlatform =
           Math.abs(lx) <= ELEV_STATION.platformW / 2 + pad && Math.abs(lz) <= ELEV_STATION.platformL / 2 + pad;
         if (onPlatform) {
-          best = Math.max(best, st.top);
+          consider(st.top);
           continue;
         }
         if (st.stairMode === 'end') {
@@ -3083,7 +3099,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
           if (Math.abs(lx) <= ELEV_STATION.endStairW / 2 + pad && lz >= zLo && lz <= zHi) {
             const t = Math.max(0, Math.min(1, (zBottom - lz) / (zBottom - zTop)));
             const stepIdx = Math.min(ELEV_STATION.steps - 1, Math.floor(t * ELEV_STATION.steps));
-            best = Math.max(best, st.gy + (st.top - st.gy) * ((stepIdx + 1) / ELEV_STATION.steps));
+            consider(st.gy + (st.top - st.gy) * ((stepIdx + 1) / ELEV_STATION.steps));
           }
           continue;
         }
@@ -3091,7 +3107,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
           Math.abs(lx + s * ELEV_STATION.landingOffset) <= ELEV_STATION.landingW / 2 + pad &&
           Math.abs(lz - ELEV_STATION.landingLz) <= ELEV_STATION.landingL / 2 + pad;
         if (onLanding) {
-          best = Math.max(best, st.top);
+          consider(st.top);
           continue;
         }
         const stairLx = -s * ELEV_STATION.stairOffset;
@@ -3102,7 +3118,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         ) {
           const t = Math.max(0, Math.min(1, (ELEV_STATION.zBottom - lz) / (ELEV_STATION.zBottom - ELEV_STATION.zTop)));
           const stepIdx = Math.min(ELEV_STATION.steps - 1, Math.floor(t * ELEV_STATION.steps));
-          best = Math.max(best, st.gy + (st.top - st.gy) * ((stepIdx + 1) / ELEV_STATION.steps));
+          consider(st.gy + (st.top - st.gy) * ((stepIdx + 1) / ELEV_STATION.steps));
         }
       }
       return best;

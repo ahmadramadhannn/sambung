@@ -23,6 +23,7 @@ import {
   buildM2AltTrack,
   elevatedRailY,
   isBoardable,
+  isFourTrackStation,
   stationTrackCount,
   type AltTrackDef,
   type CarRigPose,
@@ -51,6 +52,7 @@ import {
   stationColliders,
   stationHouseAnchor,
   stopFrame,
+  stopLocal,
   worldToStopLocal,
   RIDE_FLOOR_Y,
   BIKE_RIG,
@@ -302,7 +304,14 @@ export class GameEngine {
         avoid.push({ x: st.x, z: st.z, r: line.mode === 'train' ? 14 : 4.5 });
         if (isRailCanopyStop(st)) {
           const house = stationHouseAnchor(st);
-          avoid.push({ x: house.x, z: house.z, r: 9.5 });
+          avoid.push({ x: house.x, z: house.z, r: 10.5 });
+        }
+        if (line.mode === 'train') {
+          const opp = stopLocal(st, stopFrame(st).sideSign * (isFourTrackStation(st) ? 20 : 12), 0);
+          avoid.push({ x: opp.x, z: opp.z, r: 9.5 });
+        } else if (st.lineId === 'm2' && isRailCanopyStop(st)) {
+          const opp = stopLocal(st, stopFrame(st).sideSign * (isFourTrackStation(st) ? 16 : 10.5), 0);
+          avoid.push({ x: opp.x, z: opp.z, r: 6.5 });
         }
       }
     }
@@ -486,7 +495,9 @@ export class GameEngine {
       this.guideColor[2] = c[2];
     }
     const baseGy = getGroundY(this.world, stop.x, stop.z);
-    const gy = this.visuals.resolveInfraGround(stop.x, stop.z, baseGy, useGame.getState().infra);
+    const curInfra = useGame.getState().infra;
+    const isElev = lineInfraGrade({ id: stop.lineId, mode: stop.mode }, curInfra, useGame.getState().policies) === 'elevated';
+    const gy = this.visuals.resolveInfraGround(stop.x, stop.z, baseGy, curInfra, isElev ? undefined : baseGy + 0.5);
     this.guideGroup.position.set(stop.x, gy, stop.z);
     this.guideGroup.visible = true;
     this.guideArrow.position.y = 9.9 + Math.sin(this.time * 2.6) * 0.35;
@@ -977,11 +988,15 @@ export class GameEngine {
     this.player.air = false;
     this.player.yOff = 0;
     this.player.vy = 0;
+    const dropBaseGy = getGroundY(this.world, safeX, safeZ);
+    const dropState = useGame.getState();
+    const dropElev = lineInfraGrade(sim.line, dropState.infra, dropState.policies) === 'elevated';
     this.player.footY = this.visuals.resolveInfraGround(
       safeX,
       safeZ,
-      getGroundY(this.world, safeX, safeZ),
-      useGame.getState().infra,
+      dropBaseGy,
+      dropState.infra,
+      dropElev ? undefined : dropBaseGy + 0.5,
     );
     this.player.yaw = Math.atan2(dropX - lookX, dropZ - lookZ);
     this.camYaw = this.player.yaw;
@@ -1299,11 +1314,14 @@ export class GameEngine {
 
     this.player.x = safeX;
     this.player.z = safeZ;
+    const ftBaseGy = getGroundY(this.world, safeX, safeZ);
+    const ftElev = lineInfraGrade({ id: sv.stop.lineId, mode: sv.stop.mode }, st.infra, st.policies) === 'elevated';
     this.player.footY = this.visuals.resolveInfraGround(
       safeX,
       safeZ,
-      getGroundY(this.world, safeX, safeZ),
+      ftBaseGy,
       st.infra,
+      ftElev ? undefined : ftBaseGy + 0.5,
     );
     this.player.yOff = 0;
     this.player.vy = 0;
@@ -1917,7 +1935,7 @@ export class GameEngine {
 
     const r = this.onBike ? MOVE.bikeRadius : MOVE.radius;
     const prevBaseGy = getGroundY(this.world, prevX, prevZ);
-    const prevElev = this.visuals.resolveInfraGround(prevX, prevZ, prevBaseGy, st.infra);
+    const prevElev = this.visuals.resolveInfraGround(prevX, prevZ, prevBaseGy, st.infra, this.player.footY);
     const onElevatedSurface = prevElev > prevBaseGy + 0.8;
     let nx = this.player.x;
     let nz = this.player.z;
@@ -1954,7 +1972,7 @@ export class GameEngine {
     }
     // Elevated platforms/stairs are walkable, but block stepping through their floor/edges:
     // only the stair steps (≈0.29 m rise each) bridge ground and platform height.
-    const nextElev = this.visuals.resolveInfraGround(nx, nz, getGroundY(this.world, nx, nz), st.infra);
+    const nextElev = this.visuals.resolveInfraGround(nx, nz, getGroundY(this.world, nx, nz), st.infra, prevElev);
     if (Math.abs(nextElev - prevElev) > 0.8) {
       nx = prevX;
       nz = prevZ;
@@ -1976,7 +1994,7 @@ export class GameEngine {
     if (this.landTimer > 0) this.landTimer = Math.max(0, this.landTimer - dt);
     void wasAir;
     const baseGy = getGroundY(this.world, this.player.x, this.player.z);
-    const gy = this.visuals.resolveInfraGround(this.player.x, this.player.z, baseGy, st.infra);
+    const gy = this.visuals.resolveInfraGround(this.player.x, this.player.z, baseGy, st.infra, prevElev);
     this.player.footY = damp(this.player.footY, gy, 18, dt);
   }
 
@@ -2085,11 +2103,14 @@ export class GameEngine {
       const near = d < 9 || guide;
       sv.ring.visible = near;
       if (near) {
+        const ringBase = getGroundY(this.world, sv.stop.x, sv.stop.z);
+        const ringElev = lineInfraGrade({ id: sv.stop.lineId, mode: sv.stop.mode }, st.infra, st.policies) === 'elevated';
         const ringGy = this.visuals.resolveInfraGround(
           sv.stop.x,
           sv.stop.z,
-          getGroundY(this.world, sv.stop.x, sv.stop.z),
+          ringBase,
           st.infra,
+          ringElev ? undefined : ringBase + 0.5,
         );
         sv.ring.position.y = ringGy + 0.07;
         setRing(sv.ring, sv.ring === targetRing ? pulse * 1.08 : guide && d >= 9 ? pulse * 1.3 : pulse);
@@ -2100,7 +2121,15 @@ export class GameEngine {
       const near = d < 9;
       asv.ring.visible = near;
       if (near) {
-        const ringGy = this.visuals.resolveInfraGround(asv.x, asv.z, getGroundY(this.world, asv.x, asv.z), st.infra);
+        const ringBase = getGroundY(this.world, asv.x, asv.z);
+        const ringElev = lineInfraGrade({ id: asv.stop.lineId, mode: asv.stop.mode }, st.infra, st.policies) === 'elevated';
+        const ringGy = this.visuals.resolveInfraGround(
+          asv.x,
+          asv.z,
+          ringBase,
+          st.infra,
+          ringElev ? undefined : ringBase + 0.5,
+        );
         asv.ring.position.y = ringGy + 0.07;
         setRing(asv.ring, asv.ring === targetRing ? pulse * 1.08 : pulse);
       }
