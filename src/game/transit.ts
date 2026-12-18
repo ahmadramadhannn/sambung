@@ -607,7 +607,7 @@ function buildD3(): LineDef {
       { name: 'Taman Selatan', x: -300, z: 368, dir: 0, toward: 'Loop Barat & Selatan' },
       { name: 'Pasar Lama', x: -368, z: 180, dir: 0, toward: 'Loop Barat & Selatan' },
       { name: 'Harapan Barat', x: -368, z: -18, dir: 0, toward: 'Loop Barat & Selatan' },
-      { name: 'Desa Cibodas', x: -608, z: 0, dir: 0, toward: 'Loop Barat & Selatan' },
+      { name: 'Desa Cibodas', x: -608, z: 10, dir: 0, toward: 'Loop Barat & Selatan' },
       { name: 'Hutan Lindung', x: -608, z: 220, dir: 0, toward: 'Loop Barat & Selatan' },
       { name: 'Sawah Barat', x: -608, z: 520, dir: 0, toward: 'Loop Barat & Selatan' },
       { name: 'Desa Cikaret', x: -32, z: 608, dir: 0, toward: 'Loop Barat & Selatan' },
