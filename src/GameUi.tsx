@@ -260,6 +260,11 @@ export function GameHud({ engine }: { engine: GameEngine }) {
                       <span className="stop-board-line">
                         {entry.lineName}
                         {entry.infraTag ? <em className="stop-board-infra">{entry.infraTag}</em> : null}
+                        {entry.tracks ? (
+                          <em className={`stop-board-tracks${entry.tracks === 4 ? ' is-four' : ''}`}>
+                            {entry.tracks} Jalur
+                          </em>
+                        ) : null}
                       </span>
                       <span className={`stop-board-eta status-${entry.status}`}>{entry.statusText}</span>
                     </div>

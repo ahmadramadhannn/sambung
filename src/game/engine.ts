@@ -16,7 +16,18 @@ import {
   type DockDef,
   type WarungDef,
 } from './layout';
-import { LINES, VehicleSim, elevatedRailY, isBoardable, type CarRigPose, type StopInfo } from './transit';
+import {
+  LINES,
+  VehicleSim,
+  buildK1AltTrack,
+  buildM2AltTrack,
+  elevatedRailY,
+  isBoardable,
+  stationTrackCount,
+  type AltTrackDef,
+  type CarRigPose,
+  type StopInfo,
+} from './transit';
 import {
   clusterId,
   destinationOptions,
@@ -175,6 +186,8 @@ export class GameEngine {
   private readonly shadowCasters: GameMesh[] = [];
   private charModel!: CharacterModel;
   private readonly stopViews: StopView[] = [];
+  private readonly altStopViews: { stop: StopInfo; x: number; z: number; ring: Mesh }[] = [];
+  private readonly altTracks: AltTrackDef[] = [];
   private readonly gateViews: StopView[] = [];
   private readonly ticketViews: StopView[] = [];
   private readonly fareBarriers: { stop: StopInfo; lz: number; minLx: number; maxLx: number; cos: number; sin: number }[] = [];
@@ -337,6 +350,22 @@ export class GameEngine {
         this.vehicleSims.push(sim);
         this.vehicleHornTimers.push(2 + i * 1.3);
       }
+      if (line.id === 'k1' || line.id === 'm2') {
+        const alt = line.id === 'k1' ? buildK1AltTrack(line) : buildM2AltTrack(line);
+        this.altTracks.push(alt);
+        for (let i = 0; i < alt.phases.length; i++) {
+          if (co.due()) await co.wait();
+          if (this.disposed) return;
+          const sim = new VehicleSim(line, alt.phases[i], alt);
+          sim.active = i < activeFleetCount(line, initPolicies);
+          const rig = buildVehicle(this.gfx, line);
+          rig.root.visible = sim.active;
+          this.scene.addChild(rig.root);
+          this.vehicles.push({ sim, rig, slotIndex: i });
+          this.vehicleSims.push(sim);
+          this.vehicleHornTimers.push(3.5 + i * 1.4);
+        }
+      }
     }
 
     if (co.due()) await co.wait();
@@ -400,6 +429,17 @@ export class GameEngine {
           this.gateViews.push({ stop, ring: makeRing(layout.gateX, layout.gateZ, 0x10b981, true, 0.14) });
           this.ticketViews.push({ stop, ring: makeRing(layout.ticketX, layout.ticketZ, 0x0ea5e9, true, 0.14) });
         }
+      }
+    }
+    for (const alt of this.altTracks) {
+      const lineColor = LINES.find((l) => l.id === alt.lineId)?.colorHex ?? 0x38bdf8;
+      for (const ast of alt.stops) {
+        this.altStopViews.push({
+          stop: ast.stop,
+          x: ast.platX,
+          z: ast.platZ,
+          ring: makeRing(ast.platX, ast.platZ, lineColor),
+        });
       }
     }
     for (const dock of this.world.docks) {
@@ -547,10 +587,14 @@ export class GameEngine {
     for (const { sim } of this.vehicles) {
       if (sim.line.id !== lineId || !sim.active || sim.offDuty) continue;
       if (sim.atStop?.id === stop.id) return 0;
-      const distance = (stop.s - sim.s + sim.line.length) % sim.line.length;
+      const altStop = sim.altTrack?.stops.find((a) => a.stop.id === stop.id);
+      const trackLen = sim.altTrack ? sim.altTrack.path.length : sim.line.length;
+      const targetS = altStop ? altStop.s : stop.s;
+      const distance = (targetS - sim.s + trackLen) % trackLen;
       let dwellTime = 0;
-      for (const candidate of sim.line.stops) {
-        const ahead = (candidate.s - sim.s + sim.line.length) % sim.line.length;
+      const candidates = sim.altTrack ? sim.altTrack.stops : sim.line.stops;
+      for (const candidate of candidates) {
+        const ahead = (candidate.s - sim.s + trackLen) % trackLen;
         if (ahead > 0.1 && ahead < distance) dwellTime += sim.line.dwell;
       }
       const speed = effectiveLineSpeed(sim.line, st.policies, st.disruptions, st.infra, st.weather);
@@ -849,11 +893,20 @@ export class GameEngine {
   // ---------- game actions ----------
 
   private findVehicleAtStop(stop: StopInfo): number {
+    let fallback = -1;
+    let bestD = Number.POSITIVE_INFINITY;
     for (let i = 0; i < this.vehicles.length; i++) {
       const sim = this.vehicles[i].sim;
-      if (sim.line.id === stop.lineId && isBoardable(sim, stop.id)) return i;
+      if (sim.line.id !== stop.lineId || !isBoardable(sim, stop.id)) continue;
+      const px = sim.atAltStop ? sim.atAltStop.platX : stop.x;
+      const pz = sim.atAltStop ? sim.atAltStop.platZ : stop.z;
+      const d = Math.hypot(this.player.x - px, this.player.z - pz);
+      if (d < bestD) {
+        bestD = d;
+        fallback = i;
+      }
     }
-    return -1;
+    return fallback;
   }
 
   private board(vi: number) {
@@ -912,8 +965,13 @@ export class GameEngine {
     if (!stop) return;
     const journey = this.activeJourney;
     const leg = journey?.plan.legs[journey.legIndex];
+    const altStop = sim.atAltStop;
+    const dropX = altStop ? altStop.platX : stop.x;
+    const dropZ = altStop ? altStop.platZ : stop.z;
+    const lookX = altStop ? altStop.trackX : stop.px;
+    const lookZ = altStop ? altStop.trackZ : stop.pz;
     this.riding = null;
-    const [safeX, safeZ] = this.collision.resolve(stop.x, stop.z, this.onBike ? MOVE.bikeRadius : MOVE.radius);
+    const [safeX, safeZ] = this.collision.resolve(dropX, dropZ, this.onBike ? MOVE.bikeRadius : MOVE.radius);
     this.player.x = safeX;
     this.player.z = safeZ;
     this.player.air = false;
@@ -925,7 +983,7 @@ export class GameEngine {
       getGroundY(this.world, safeX, safeZ),
       useGame.getState().infra,
     );
-    this.player.yaw = Math.atan2(stop.x - stop.px, stop.z - stop.pz);
+    this.player.yaw = Math.atan2(dropX - lookX, dropZ - lookZ);
     this.camYaw = this.player.yaw;
     this.lastSafe = { x: this.player.x, z: this.player.z, yaw: this.player.yaw };
     this.promptNow = null;
@@ -1868,8 +1926,10 @@ export class GameEngine {
       [nx, nz] = this.resolveVehicleCollisions(nx, nz, r);
       [nx, nz] = this.ambient.resolveCollisions(nx, nz, r);
       [nx, nz] = this.visuals.resolveCarCollisions(nx, nz, r);
-      [nx, nz] = this.visuals.resolveInfraCollisions(nx, nz, r, st.infra);
+      [nx, nz] = this.visuals.resolveInfraCollisions(nx, nz, r, st.infra, prevElev);
       [nx, nz] = this.collision.resolve(nx, nz, r);
+    } else {
+      [nx, nz] = this.visuals.resolveInfraCollisions(nx, nz, r, st.infra, prevElev);
     }
     nx = Math.max(-WORLD.playHalf, Math.min(WORLD.playHalf, nx));
     nz = Math.max(-WORLD.playHalf, Math.min(WORLD.playHalf, nz));
@@ -1936,9 +1996,9 @@ export class GameEngine {
     const pz = this.player.z;
     const st = useGame.getState();
 
-    // auto-clear paid-zone Tap-In if player walks away (>36 m) from all rail stations without riding
+    // auto-clear paid-zone Tap-In if player walks away (>48 m) from all rail stations without riding
     if (st.tappedIn) {
-      const nearAnyRail = this.stopViews.some((sv) => isRailMode(sv.stop.mode) && Math.hypot(px - sv.stop.x, pz - sv.stop.z) < 36);
+      const nearAnyRail = this.stopViews.some((sv) => isRailMode(sv.stop.mode) && Math.hypot(px - sv.stop.x, pz - sv.stop.z) < 48);
       if (!nearAnyRail) st.tapOut(true);
     }
 
@@ -1952,6 +2012,14 @@ export class GameEngine {
         bestD = d;
         target = { kind: 'stop', stop: sv.stop };
         targetRing = sv.ring;
+      }
+    }
+    for (const asv of this.altStopViews) {
+      const d = Math.hypot(px - asv.x, pz - asv.z);
+      if (d < INTERACT_R.stop && d < bestD) {
+        bestD = d;
+        target = { kind: 'stop', stop: asv.stop };
+        targetRing = asv.ring;
       }
     }
     for (let i = 0; i < this.dockViews.length; i++) {
@@ -2025,6 +2093,16 @@ export class GameEngine {
         );
         sv.ring.position.y = ringGy + 0.07;
         setRing(sv.ring, sv.ring === targetRing ? pulse * 1.08 : guide && d >= 9 ? pulse * 1.3 : pulse);
+      }
+    }
+    for (const asv of this.altStopViews) {
+      const d = Math.hypot(px - asv.x, pz - asv.z);
+      const near = d < 9;
+      asv.ring.visible = near;
+      if (near) {
+        const ringGy = this.visuals.resolveInfraGround(asv.x, asv.z, getGroundY(this.world, asv.x, asv.z), st.infra);
+        asv.ring.position.y = ringGy + 0.07;
+        setRing(asv.ring, asv.ring === targetRing ? pulse * 1.08 : pulse);
       }
     }
     for (const gv of this.gateViews) {
@@ -2129,6 +2207,7 @@ export class GameEngine {
 
   private updateRidingInteraction() {
     for (const sv of this.stopViews) sv.ring.visible = false;
+    for (const asv of this.altStopViews) asv.ring.visible = false;
     for (const gv of this.gateViews) gv.ring.visible = false;
     for (const tv of this.ticketViews) tv.ring.visible = false;
     for (const dv of this.dockViews) dv.ring.visible = false;
@@ -2612,6 +2691,13 @@ export class GameEngine {
         nearest = sv.stop;
       }
     }
+    for (const asv of this.altStopViews) {
+      const d = Math.hypot(this.player.x - asv.x, this.player.z - asv.z);
+      if (d < bestDist) {
+        bestDist = d;
+        nearest = asv.stop;
+      }
+    }
 
     if (!nearest) {
       if (this.lastStopBoardKey !== '') {
@@ -2656,6 +2742,7 @@ export class GameEngine {
 
       const lineName = lineDef?.name ?? s.lineCode;
       const infraTag = grade !== 'at-grade' ? INFRA_META[grade].short : undefined;
+      const tracks = isRailMode(s.mode) ? stationTrackCount(s.name) : undefined;
       entries.push({
         stopId: s.id,
         lineCode: s.lineCode,
@@ -2666,12 +2753,13 @@ export class GameEngine {
         status,
         statusText,
         infraTag,
+        tracks,
         crowded,
       });
     }
 
     entries.sort((a, b) => a.lineCode.localeCompare(b.lineCode));
-    const key = `${nearest.name}|${entries.map((e) => `${e.lineCode}:${e.status}:${e.statusText}:${e.infraTag ?? ''}`).join(',')}`;
+    const key = `${nearest.name}|${entries.map((e) => `${e.lineCode}:${e.status}:${e.statusText}:${e.infraTag ?? ''}:${e.tracks ?? ''}`).join(',')}`;
     if (key !== this.lastStopBoardKey) {
       this.lastStopBoardKey = key;
       st.setStopBoard({ stationName: nearest.name, entries });

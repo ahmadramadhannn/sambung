@@ -653,6 +653,25 @@ kbd {
   letter-spacing: 0.02em;
 }
 
+.stop-board-tracks {
+  flex: none;
+  font-style: normal;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: rgba(148, 163, 184, 0.16);
+  border: 1px solid rgba(148, 163, 184, 0.34);
+  color: #cbd5e1;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.stop-board-tracks.is-four {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #fcd34d;
+}
+
 .stop-board-eta {
   font-size: 11px;
   font-weight: 700;

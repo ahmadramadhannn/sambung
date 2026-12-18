@@ -211,6 +211,7 @@ function buildLine(cfg: LineConfig): LineDef {
       s = poly.project(sp.x, sp.z, range[0], range[1]).s;
     }
     const p = poly.pointAt(s);
+    const trackOff = cfg.isLoop ? 0 : lineTrackOffset(cfg.id);
     return {
       id: `${cfg.id}-${slug(sp.name)}-${sp.dir > 0 ? 'p' : sp.dir < 0 ? 'm' : 'l'}`,
       lineId: cfg.id,
@@ -222,12 +223,12 @@ function buildLine(cfg: LineConfig): LineDef {
       dir: sp.dir,
       x: sp.x,
       z: sp.z,
-      px: p.x,
-      pz: p.z,
+      px: p.x + p.tz * trackOff,
+      pz: p.z - p.tx * trackOff,
       s,
       tangentX: p.tx,
       tangentZ: p.tz,
-      facing: Math.atan2(p.x - sp.x, p.z - sp.z),
+      facing: Math.atan2(p.x + p.tz * trackOff - sp.x, p.z - p.tx * trackOff - sp.z),
       canopy: sp.canopy ?? false,
     };
   });
@@ -281,6 +282,63 @@ export function elevatedRailY(lineId: string): number {
   return ELEVATED_RAIL_Y.mrt;
 }
 
+export type TrackCount = 2 | 4;
+
+/** Visual half-gauge of one rail track (matches bogie wheel centres at ±1.08 m). */
+export const TRACK_HALF_GAUGE = 1.05;
+
+/** Center-to-center spacing between adjacent parallel tracks per rail line. */
+export const RAIL_TRACK_SPACING = {
+  mrt: 3.6,
+  m2: 3.6,
+  lrt: 3.4,
+  k1: 3.8,
+} as const;
+
+/** Extra outer express track offset from centerline at 4-track M1/L1 stations (clears island platforms). */
+export const EXPRESS_OUTER_OFFSET = {
+  mrt: 8.1,
+  lrt: 8.0,
+} as const;
+
+/** Half-width of a 4-track station zone (before tapered turnout throats). */
+export const FOUR_TRACK_ZONE_HALF = 12.5;
+/** Length of each angled turnout / switch throat connecting parallel tracks. */
+export const FOUR_TRACK_TURNOUT_LEN = 14.0;
+
+/**
+ * Busy interchange / transit hub stations built with 4 parallel tracks (local + express/passing).
+ * All other rail stations use a standard 2-track layout.
+ */
+export const FOUR_TRACK_STATIONS = new Set<string>([
+  'Persatuan',
+  'Stasiun Utara',
+  'Stasiun Selatan',
+  'Selatan Permai',
+  'Alun-Alun Utara',
+  'Kampus Utara',
+  'Pusat Kota',
+  'Harapan Barat',
+]);
+
+export function stationTrackCount(stationName: string): TrackCount {
+  return FOUR_TRACK_STATIONS.has(stationName) ? 4 : 2;
+}
+
+export function isFourTrackStation(stop: Pick<StopInfo, 'name'>): boolean {
+  return FOUR_TRACK_STATIONS.has(stop.name);
+}
+
+/**
+ * Lateral right-hand offset (perpendicular to travel direction: nx = tz, nz = -tx)
+ * used by opposing-direction double-track trains on M1 and L1.
+ */
+export function lineTrackOffset(lineId: string): number {
+  if (lineId === 'mrt') return RAIL_TRACK_SPACING.mrt * 0.5;
+  if (lineId === 'lrt') return RAIL_TRACK_SPACING.lrt * 0.5;
+  return 0;
+}
+
 function buildMrt(): LineDef {
   const pts: Pt[] = [
     [0, -360],
@@ -288,7 +346,7 @@ function buildMrt(): LineDef {
   ];
   const LF = 720;
   const specs: StopSpec[] = [
-    { name: 'Stasiun Utara', x: 3.2, z: -342, dir: 0, toward: 'Stasiun Utara', sFixed: 18, canopy: true },
+    { name: 'Stasiun Utara', x: 5.0, z: -342, dir: 0, toward: 'Stasiun Utara', sFixed: 18, canopy: true },
   ];
   // every platform steps off its crossing: southbound stops before it, northbound stops after it
   const mid: { name: string; z: number; zPos?: number; zNeg?: number }[] = [
@@ -297,10 +355,10 @@ function buildMrt(): LineDef {
     { name: 'Stasiun Selatan', z: 120, zPos: 104, zNeg: 136 },
   ];
   for (const st of mid) {
-    specs.push({ name: st.name, x: 3.2, z: st.zPos ?? st.z, dir: 1, toward: 'Selatan Permai', sRange: [0, LF], canopy: true });
-    specs.push({ name: st.name, x: -3.2, z: st.zNeg ?? st.z, dir: -1, toward: 'Stasiun Utara', sRange: [LF, LF * 2], canopy: true });
+    specs.push({ name: st.name, x: 5.0, z: st.zPos ?? st.z, dir: 1, toward: 'Selatan Permai', sRange: [0, LF], canopy: true });
+    specs.push({ name: st.name, x: -5.0, z: st.zNeg ?? st.z, dir: -1, toward: 'Stasiun Utara', sRange: [LF, LF * 2], canopy: true });
   }
-  specs.push({ name: 'Selatan Permai', x: 3.2, z: 342, dir: 0, toward: 'Selatan Permai', sFixed: 702, canopy: true });
+  specs.push({ name: 'Selatan Permai', x: 5.0, z: 342, dir: 0, toward: 'Selatan Permai', sFixed: 702, canopy: true });
   return buildLine({
     id: 'mrt',
     code: 'M1',
@@ -317,8 +375,8 @@ function buildMrt(): LineDef {
     carGap: 0.8,
     carW: 3.0,
     carH: 3.5,
-    vehicleCount: 2,
-    phases: [0.16, 0.66],
+    vehicleCount: 4,
+    phases: [0.06, 0.34, 0.56, 0.84],
   });
 }
 
@@ -383,8 +441,8 @@ function buildLrt(): LineDef {
   ];
   const specs: StopSpec[] = [];
   for (const st of stations) {
-    specs.push({ name: st.name, x: st.xPos ?? st.x, z: -3.2, dir: 1, toward: 'Harapan Timur', sRange: [0, LF], canopy: true });
-    specs.push({ name: st.name, x: st.xNeg ?? st.x, z: 3.2, dir: -1, toward: 'Harapan Barat', sRange: [LF, LF * 2], canopy: true });
+    specs.push({ name: st.name, x: st.xPos ?? st.x, z: -4.9, dir: 1, toward: 'Harapan Timur', sRange: [0, LF], canopy: true });
+    specs.push({ name: st.name, x: st.xNeg ?? st.x, z: 4.9, dir: -1, toward: 'Harapan Barat', sRange: [LF, LF * 2], canopy: true });
   }
   return buildLine({
     id: 'lrt',
@@ -402,8 +460,8 @@ function buildLrt(): LineDef {
     carGap: 0.6,
     carW: 2.7,
     carH: 3.3,
-    vehicleCount: 2,
-    phases: [0.1, 0.6],
+    vehicleCount: 4,
+    phases: [0.04, 0.32, 0.54, 0.82],
   });
 }
 
@@ -680,22 +738,153 @@ export interface CarRigPose {
   rearSteer: number;
 }
 
+export interface AltTrackStop {
+  stop: StopInfo;
+  s: number;
+  /** World-space Peron 2 center where riders stand & alight */
+  platX: number;
+  platZ: number;
+  /** Track center where the opposing train nose stops */
+  trackX: number;
+  trackZ: number;
+}
+
+export interface AltTrackDef {
+  lineId: 'k1' | 'm2';
+  path: PolyPath;
+  stops: AltTrackStop[];
+  phases: number[];
+}
+
+function buildAltStops(line: LineDef, path: PolyPath, platformOffsetOf: (st: StopInfo) => number): AltTrackStop[] {
+  const out: AltTrackStop[] = [];
+  for (const st of line.stops) {
+    const off = platformOffsetOf(st);
+    const trackDX = st.px - st.x;
+    const trackDZ = st.pz - st.z;
+    const sideSign = Math.sign(trackDX * st.tangentZ - trackDZ * st.tangentX) || 1;
+    const yaw = Math.atan2(st.tangentX, st.tangentZ);
+    const platX = st.x + Math.cos(yaw) * sideSign * off;
+    const platZ = st.z - Math.sin(yaw) * sideSign * off;
+    const proj = path.project(platX, platZ);
+    const tp = path.pointAt(proj.s);
+    out.push({ stop: st, s: proj.s, platX, platZ, trackX: tp.x, trackZ: tp.z });
+  }
+  out.sort((a, b) => a.s - b.s);
+  return out;
+}
+
+/**
+ * Counter-clockwise Track 2 / Track 4 loop path for K1 commuter trains.
+ * Matches every rail drawn in cityView.ts and curves outward onto Track 4 directly beside Peron 2
+ * at the 3 four-track hub stations (Stasiun Utara, Selatan Permai, Harapan Barat).
+ */
+export function buildK1AltTrack(k1Line: LineDef): AltTrackDef {
+  const sp = RAIL_TRACK_SPACING.k1; // 3.8
+  const pts: Pt[] = [
+    // West leg going south (+z), curving out to Track 4 beside Harapan Barat Peron 2
+    [-403, -418.8],
+    [-411.2, -400],
+    [-411.2, -57],
+    [-411.2 + sp * 2, -45],
+    [-411.2 + sp * 2, -19],
+    [-411.2, -7],
+    [-411.2, 411.2],
+    // South leg going east (+x), curving out to Track 4 beside Selatan Permai Peron 2
+    [-51, 411.2],
+    [-39, 411.2 - sp * 2],
+    [-13, 411.2 - sp * 2],
+    [-2, 411.2],
+    [611.2, 411.2],
+    // East leg going north (-z)
+    [611.2, -400],
+    // North leg going west (-x), curving out to Track 4 beside Stasiun Utara Peron 2
+    [603, -418.8],
+    [50, -418.8],
+    [39, -418.8 - sp * 2],
+    [15, -418.8 - sp * 2],
+    [6, -418.8],
+  ];
+  const path = new PolyPath(pts);
+  const stops = buildAltStops(k1Line, path, (st) => 4.5 + (isFourTrackStation(st) ? sp * 3 : sp) + 3.1);
+  return { lineId: 'k1', path, stops, phases: [0.16, 0.41, 0.66, 0.91] };
+}
+
+/**
+ * Counter-clockwise Track 2 / Track 4 loop path for M2 ring metro trains.
+ * Sits inside the CW loop (-3.6 m) and curves inward onto Track 4 (-10.8 m) directly beside Peron 2
+ * at the 4 four-track hub stations.
+ */
+export function buildM2AltTrack(m2Line: LineDef): AltTrackDef {
+  const sp = RAIL_TRACK_SPACING.m2; // 3.6
+  const basePts: Pt[] = [
+    [-120, -120],
+    [-120, 120],
+    [120, 120],
+    [120, -120],
+  ];
+  const loop = filletLoop(basePts, 16);
+  // Shift every CCW point inward toward the origin (for CCW, right-hand normal points outward, so left = inward)
+  const raw: Pt[] = [];
+  const tmp = new PolyPath(loop);
+  const step = 4;
+  for (let s = 0; s < tmp.length; s += step) {
+    const p = tmp.pointAt(s);
+    // Inward normal for CCW loop [-120,-120]->[-120,120]->[120,120]->[120,-120] points right (+tz, -tx)
+    const inX = p.tz;
+    const inZ = -p.tx;
+    let off = sp;
+    const kick = (val: number, center: number) => {
+      const d = Math.abs(val - center);
+      if (d >= 21) return 0;
+      if (d <= 10.5) return 1;
+      return (21 - d) / 10.5;
+    };
+    // Smoothly kick inward to Track 4 (sp * 3 = 10.8 m) along the 4-track hub platforms
+    // West leg: Kampus Utara (st.pz = 28, hub center = 32.2)
+    if (p.x < -118 && Math.abs(p.z - 32.2) < 21) off = sp + sp * 2 * kick(p.z, 32.2);
+    // South leg: Stasiun Selatan (st.px = 16, hub center = 20.2)
+    else if (p.z > 118 && Math.abs(p.x - 20.2) < 21) off = sp + sp * 2 * kick(p.x, 20.2);
+    // East leg: Pusat Kota (st.pz = 28, hub center = 23.8)
+    else if (p.x > 118 && Math.abs(p.z - 23.8) < 21) off = sp + sp * 2 * kick(p.z, 23.8);
+    // North leg: Alun-Alun Utara (st.px = 24, hub center = 19.8)
+    else if (p.z < -118 && Math.abs(p.x - 19.8) < 21) off = sp + sp * 2 * kick(p.x, 19.8);
+    raw.push([p.x + inX * off, p.z + inZ * off]);
+  }
+  const path = new PolyPath(raw);
+  // Platform offset measured from Peron 1 (3.2m outside Track 1):
+  // 2-track: Track 2 is 3.6m inside Track 1 -> Peron 2 is 3.2m inside Track 2 = 3.2 + 3.6 + 3.2 = 10.0m from Peron 1
+  // 4-track: Track 4 is 10.8m inside Track 1 -> Peron 2 is 3.2m inside Track 4 = 3.2 + 10.8 + 3.2 = 17.2m from Peron 1
+  const stops = buildAltStops(m2Line, path, (st) => 3.2 + (isFourTrackStation(st) ? sp * 3 : sp) + 3.2);
+  return { lineId: 'm2', path, stops, phases: [0.22, 0.56, 0.89] };
+}
+
 export class VehicleSim {
   readonly line: LineDef;
+  readonly altTrack: AltTrackDef | null;
+  readonly trackNumber: 1 | 2;
   s: number;
   travelled = 0;
   dwell = 0;
   atStop: StopInfo | null = null;
+  atAltStop: AltTrackStop | null = null;
   nextIdx = 0;
   active = true;
   offDuty = false;
 
-  constructor(line: LineDef, phase: number) {
+  constructor(line: LineDef, phase: number, altTrack: AltTrackDef | null = null) {
     this.line = line;
-    const L = line.length;
+    this.altTrack = altTrack;
+    this.trackNumber = altTrack ? 2 : 1;
+    const L = altTrack ? altTrack.path.length : line.length;
     this.s = (((phase % 1) + 1) % 1) * L;
-    this.nextIdx = line.stops.findIndex((st) => st.s > this.s + 0.05);
+    const stopList = altTrack ? altTrack.stops : line.stops;
+    this.nextIdx = stopList.findIndex((st) => st.s > this.s + 0.05);
     if (this.nextIdx < 0) this.nextIdx = 0;
+  }
+
+  private activePath(): PolyPath {
+    return this.altTrack ? this.altTrack.path : this.line.poly;
   }
 
   update(dt: number, speedMult = 1, inService = true) {
@@ -706,28 +895,37 @@ export class VehicleSim {
     if (this.offDuty) return;
 
     const line = this.line;
-    const L = line.length;
+    const path = this.activePath();
+    const L = path.length;
+    const stopCount = this.altTrack ? this.altTrack.stops.length : line.stops.length;
     if (this.dwell > 0) {
       this.dwell -= dt;
       if (this.dwell <= 0) {
         this.dwell = 0;
         this.atStop = null;
-        this.nextIdx = (this.nextIdx + 1) % line.stops.length;
+        this.atAltStop = null;
+        this.nextIdx = (this.nextIdx + 1) % stopCount;
         if (!inService) {
           this.offDuty = true;
         }
       }
       return;
     }
-    const target = line.stops[this.nextIdx];
-    let dist = target.s - this.s;
+    const targetS = this.altTrack ? this.altTrack.stops[this.nextIdx].s : line.stops[this.nextIdx].s;
+    let dist = targetS - this.s;
     if (dist <= 0) dist += L;
     const step = line.speed * speedMult * dt;
     if (dist <= step) {
       this.travelled += dist;
-      this.s = target.s;
+      this.s = targetS;
       this.dwell = line.dwell;
-      this.atStop = target;
+      if (this.altTrack) {
+        this.atAltStop = this.altTrack.stops[this.nextIdx];
+        this.atStop = this.atAltStop.stop;
+      } else {
+        this.atAltStop = null;
+        this.atStop = line.stops[this.nextIdx];
+      }
     } else {
       this.travelled += step;
       this.s += step;
@@ -737,15 +935,19 @@ export class VehicleSim {
 
   carRigPose(k: number): CarRigPose {
     const line = this.line;
+    const poly = this.activePath();
     const behind = k * (line.carLen + line.carGap) + line.carLen / 2;
     const wb = vehicleWheelZ(line.mode, line.carLen);
     if (!line.isLoop) {
-      const nose = line.poly.pointAt(this.s);
+      const nose = poly.pointAt(this.s);
+      const trackOff = lineTrackOffset(line.id);
       const yaw = Math.atan2(nose.tx, nose.tz);
       const sin = Math.sin(yaw);
       const cos = Math.cos(yaw);
-      const x = nose.x - sin * behind;
-      const z = nose.z - cos * behind;
+      const ox = nose.tz * trackOff;
+      const oz = -nose.tx * trackOff;
+      const x = nose.x + ox - sin * behind;
+      const z = nose.z + oz - cos * behind;
       return {
         x,
         z,
@@ -759,9 +961,9 @@ export class VehicleSim {
       };
     }
     const sc = this.s - behind;
-    const cp = line.poly.pointAt(sc);
-    const fp = line.poly.pointAt(sc + wb);
-    const rp = line.poly.pointAt(sc - wb);
+    const cp = poly.pointAt(sc);
+    const fp = poly.pointAt(sc + wb);
+    const rp = poly.pointAt(sc - wb);
     const dx = fp.x - rp.x;
     const dz = fp.z - rp.z;
     const x = (fp.x + rp.x) * 0.5;
@@ -788,8 +990,9 @@ export class VehicleSim {
   }
 
   nosePose(): { x: number; z: number; yaw: number } {
-    const p = this.line.poly.pointAt(this.s);
-    return { x: p.x, z: p.z, yaw: Math.atan2(p.tx, p.tz) };
+    const p = this.activePath().pointAt(this.s);
+    const trackOff = this.line.isLoop || this.altTrack ? 0 : lineTrackOffset(this.line.id);
+    return { x: p.x + p.tz * trackOff, z: p.z - p.tx * trackOff, yaw: Math.atan2(p.tx, p.tz) };
   }
 }
 

@@ -314,9 +314,18 @@ export const BRIDGE_DEFS: BridgeDef[] = [
 ];
 
 export const RAIL_BRIDGE_DEFS: BridgeDef[] = [
-  { x: 523, z: -415, span: 56, halfW: 3.4, name: 'Jembatan Kereta Utara' },
-  { x: 525, z: 415, span: 56, halfW: 3.4, name: 'Jembatan Kereta Selatan' },
+  { x: 523, z: -416.9, span: 56, halfW: 5.5, name: 'Jembatan Kereta Utara' },
+  { x: 525, z: 413.1, span: 56, halfW: 5.5, name: 'Jembatan Kereta Selatan' },
 ];
+
+/**
+ * Local perpendicular gate offsets (szMin, szMax) for a K1 double-track crossing in crossing-frame
+ * coordinates (ns: +sz is +z south; ew: +sz is +x east).
+ */
+export function railCrossingSpan(rc: RailCrossingDef): [number, number] {
+  if (rc.roadAxis === 'ns') return [-7.2, 3.4]; // north & south legs both place track 2 north (-z)
+  return rc.x < 0 ? [-3.4, 7.2] : [-7.2, 3.4]; // west leg expands east (+x); east leg expands west (-x)
+}
 
 export const RAIL_CROSSINGS: RailCrossingDef[] = [
   { x: -360, z: -415, roadAxis: 'ns', roadHalf: 5 },
@@ -1131,7 +1140,8 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
     const rot = rc.roadAxis === 'ns' ? 0 : Math.PI / 2;
     const cs = Math.cos(rot);
     const sn = Math.sin(rot);
-    for (const sz of [-3.4, 3.4]) {
+    const [szMin, szMax] = railCrossingSpan(rc);
+    for (const sz of [szMin, szMax]) {
       const px = sz < 0 ? -(rc.roadHalf + 1.0) : rc.roadHalf + 1.0;
       colliders.push({
         x: rc.x + px * cs + sz * sn,

@@ -107,6 +107,7 @@ export interface StopBoardEntry {
   status: 'normal' | 'closed' | 'blocked' | 'delayed';
   statusText: string;
   infraTag?: string;
+  tracks?: 2 | 4;
   crowded?: boolean;
 }
 
