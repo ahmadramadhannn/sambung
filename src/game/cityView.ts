@@ -75,6 +75,7 @@ export interface CityVisuals {
   ): CrossingStatus;
   resolveCarCollisions(x: number, z: number, r: number): [number, number];
   resolveInfraCollisions(x: number, z: number, r: number, infra?: Record<string, string>): [number, number];
+  resolveInfraGround(x: number, z: number, groundY: number, infra?: Record<string, string>): number;
 }
 
 const MRT_GALLERY_SEGMENTS: [number, number][] = [
@@ -95,6 +96,34 @@ const LRT_GALLERY_SEGMENTS: [number, number][] = [
   [198, 224],
   [256, 282],
 ];
+
+// Elevated station footprint in stop-local coordinates (origin at stop slot, +x toward track).
+// Shared by the viaduct builder and the walkable height resolver so stairs and platforms line up.
+const ELEV_STATION = {
+  centerLz: -4.2,
+  platformW: 3.0,
+  platformL: 12.8,
+  stairOffset: 2.7,
+  stairW: 1.3,
+  steps: 22,
+  zBottom: 7.6,
+  zTop: -5.2,
+  landingOffset: 2.425,
+  landingW: 1.85,
+  landingL: 1.5,
+  landingLz: -5.55,
+} as const;
+
+interface ElevatedStationAccess {
+  lineId: 'mrt' | 'lrt';
+  cx: number;
+  cz: number;
+  cos: number;
+  sin: number;
+  sideSign: number;
+  gy: number;
+  top: number;
+}
 
 const Y_WATER = 0.015;
 const Y_BANK = 0.008;
@@ -672,6 +701,7 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
   let lrtElevatedMesh: Mesh;
   let mrtUndergroundMesh: Mesh;
   let lrtUndergroundMesh: Mesh;
+  const elevatedStations: ElevatedStationAccess[] = [];
   {
     const corridors = new GeoBuilder();
     addRect(corridors, -2.5, 2.5, -366, 366, Y_CORRIDOR);
@@ -777,13 +807,13 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
       // Elevated station platforms, canopies and stairs (usable floating platforms at train floor height)
       for (const stop of stops) {
         const { yaw, sideSign: s } = stopFrame(stop);
-        const c = stopLocal(stop, 0, -4.2);
+        const c = stopLocal(stop, 0, ELEV_STATION.centerLz);
         const base = trs(c.x, 0, c.z, yaw);
         const L = (lx: number, y: number, lz: number) => new Mat4().copy(base).multiply(trs(lx, y, lz));
         const platformTop = railY + RIDE_FLOOR_Y;
         const gy = getGroundY(world, stop.x, stop.z);
-        const pw = 3.0;
-        const pl = 12.8;
+        const pw = ELEV_STATION.platformW;
+        const pl = ELEV_STATION.platformL;
         gb.add(boxGeo(pw, 0.32, pl), L(0, platformTop - 0.16, 0), 0xc7cdd5);
         gb.add(boxGeo(0.34, 0.05, pl - 0.2), L(s * (pw / 2 - 0.26), platformTop + 0.025, 0), accentHex);
         gb.add(boxGeo(0.12, 0.03, pl - 0.9), L(s * (pw / 2 - 0.68), platformTop + 0.015, 0), 0xf8fafc);
@@ -797,10 +827,10 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
         gb.add(boxGeo(3.9, 0.24, 13.2), L(0, roofY, 0), 0xf1f5f9);
         gb.add(boxGeo(3.4, 0.07, 12.8), L(0, roofY + 0.155, 0), accentHex);
         // Stair flight along the outer edge from the ground concourse up to the platform
-        const stairLx = -s * 2.7;
-        const steps = 22;
-        const zBottom = 7.6;
-        const zTop = -5.2;
+        const stairLx = -s * ELEV_STATION.stairOffset;
+        const steps = ELEV_STATION.steps;
+        const zBottom = ELEV_STATION.zBottom;
+        const zTop = ELEV_STATION.zTop;
         const rise = platformTop - gy;
         if (rise > 0.5) {
           for (let i = 0; i < steps; i++) {
@@ -808,9 +838,9 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
             const t1 = (i + 1) / steps;
             const y = gy + rise * t1;
             const z = zBottom + (zTop - zBottom) * (t0 + t1) * 0.5;
-            gb.add(boxGeo(1.3, 0.26, (zBottom - zTop) / steps + 0.04), L(stairLx, y - 0.13, z), 0x94a3b8);
+            gb.add(boxGeo(ELEV_STATION.stairW, 0.26, (zBottom - zTop) / steps + 0.04), L(stairLx, y - 0.13, z), 0x94a3b8);
           }
-          gb.add(boxGeo(1.85, 0.26, 1.5), L(-s * 2.425, platformTop - 0.13, zTop - 0.35), 0xc7cdd5);
+          gb.add(boxGeo(ELEV_STATION.landingW, 0.26, ELEV_STATION.landingL), L(-s * ELEV_STATION.landingOffset, platformTop - 0.13, ELEV_STATION.landingLz), 0xc7cdd5);
         }
       }
       const m = solid(gfx, gb.build(), 0xffffff, { castShadow: false });
@@ -867,6 +897,26 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
     );
     mrtUndergroundMesh = buildSubwayGalleries('z', 0x2563eb);
     lrtUndergroundMesh = buildSubwayGalleries('x', 0x0d9488);
+
+    for (const lineId of ['mrt', 'lrt'] as const) {
+      const line = lines.find((l) => l.id === lineId);
+      if (!line) continue;
+      const top = (lineId === 'mrt' ? ELEVATED_RAIL_Y.mrt : ELEVATED_RAIL_Y.lrt) + RIDE_FLOOR_Y;
+      for (const stop of line.stops) {
+        const { yaw, sideSign } = stopFrame(stop);
+        const c = stopLocal(stop, 0, ELEV_STATION.centerLz);
+        elevatedStations.push({
+          lineId,
+          cx: c.x,
+          cz: c.z,
+          cos: Math.cos(yaw),
+          sin: Math.sin(yaw),
+          sideSign,
+          gy: getGroundY(world, stop.x, stop.z),
+          top,
+        });
+      }
+    }
 
     // Instanced railroad sleepers (ties), split per line so elevated decks hide ground track furniture
     const buildTies = (items: { m: Mat4; color: number }[]) => {
@@ -1837,6 +1887,42 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
         }
       }
       return [nx, nz];
+    },
+    resolveInfraGround(x, z, groundY, infra) {
+      const mrtElevated = (infra?.mrt ?? 'elevated') === 'elevated';
+      const lrtElevated = (infra?.lrt ?? 'at-grade') === 'elevated';
+      if (!mrtElevated && !lrtElevated) return groundY;
+      let best = groundY;
+      const pad = 0.12;
+      for (const st of elevatedStations) {
+        if (st.lineId === 'mrt' && !mrtElevated) continue;
+        if (st.lineId === 'lrt' && !lrtElevated) continue;
+        const dx = x - st.cx;
+        const dz = z - st.cz;
+        const lx = dx * st.cos - dz * st.sin;
+        const lz = dx * st.sin + dz * st.cos;
+        const s = st.sideSign;
+        const onPlatform =
+          Math.abs(lx) <= ELEV_STATION.platformW / 2 + pad && Math.abs(lz) <= ELEV_STATION.platformL / 2 + pad;
+        const onLanding =
+          Math.abs(lx + s * ELEV_STATION.landingOffset) <= ELEV_STATION.landingW / 2 + pad &&
+          Math.abs(lz - ELEV_STATION.landingLz) <= ELEV_STATION.landingL / 2 + pad;
+        if (onPlatform || onLanding) {
+          best = Math.max(best, st.top);
+          continue;
+        }
+        const stairLx = -s * ELEV_STATION.stairOffset;
+        if (
+          Math.abs(lx - stairLx) <= ELEV_STATION.stairW / 2 + pad &&
+          lz >= ELEV_STATION.zTop - pad &&
+          lz <= ELEV_STATION.zBottom + pad
+        ) {
+          const t = Math.max(0, Math.min(1, (ELEV_STATION.zBottom - lz) / (ELEV_STATION.zBottom - ELEV_STATION.zTop)));
+          const stepIdx = Math.min(ELEV_STATION.steps - 1, Math.floor(t * ELEV_STATION.steps));
+          best = Math.max(best, st.gy + (st.top - st.gy) * ((stepIdx + 1) / ELEV_STATION.steps));
+        }
+      }
+      return best;
     },
 
     update(camera, fx, fz, yaw, dt = 0.016, sims = [], playerTappedIn = false, envState) {

@@ -313,7 +313,12 @@ export class GameEngine {
     this.charModel = buildCharacter(this.gfx);
     this.charModel.group.position.set(this.player.x, 0, this.player.z);
     this.scene.addChild(this.charModel.group);
-    this.player.footY = getGroundY(this.world, this.player.x, this.player.z);
+    this.player.footY = this.visuals.resolveInfraGround(
+      this.player.x,
+      this.player.z,
+      getGroundY(this.world, this.player.x, this.player.z),
+      useGame.getState().infra,
+    );
 
     this.buildRings();
     this.buildGuideMarker();
@@ -391,12 +396,14 @@ export class GameEngine {
     }
     if (this.guideStopId !== stop.id) {
       this.guideStopId = stop.id;
-      this.guideGroup.position.set(stop.x, getGroundY(this.world, stop.x, stop.z), stop.z);
       const c = lin3(parseInt(stop.lineColor.slice(1), 16));
       this.guideColor[0] = c[0];
       this.guideColor[1] = c[1];
       this.guideColor[2] = c[2];
     }
+    const baseGy = getGroundY(this.world, stop.x, stop.z);
+    const gy = this.visuals.resolveInfraGround(stop.x, stop.z, baseGy, useGame.getState().infra);
+    this.guideGroup.position.set(stop.x, gy, stop.z);
     this.guideGroup.visible = true;
     this.guideArrow.position.y = 9.9 + Math.sin(this.time * 2.6) * 0.35;
     this.guideArrow.rotation.y = this.time * 1.5;
@@ -868,7 +875,12 @@ export class GameEngine {
     this.player.air = false;
     this.player.yOff = 0;
     this.player.vy = 0;
-    this.player.footY = getGroundY(this.world, safeX, safeZ);
+    this.player.footY = this.visuals.resolveInfraGround(
+      safeX,
+      safeZ,
+      getGroundY(this.world, safeX, safeZ),
+      useGame.getState().infra,
+    );
     this.player.yaw = Math.atan2(stop.x - stop.px, stop.z - stop.pz);
     this.camYaw = this.player.yaw;
     this.lastSafe = { x: this.player.x, z: this.player.z, yaw: this.player.yaw };
@@ -1183,7 +1195,12 @@ export class GameEngine {
 
     this.player.x = safeX;
     this.player.z = safeZ;
-    this.player.footY = getGroundY(this.world, safeX, safeZ);
+    this.player.footY = this.visuals.resolveInfraGround(
+      safeX,
+      safeZ,
+      getGroundY(this.world, safeX, safeZ),
+      st.infra,
+    );
     this.player.yOff = 0;
     this.player.vy = 0;
     this.player.air = false;
@@ -1759,21 +1776,35 @@ export class GameEngine {
     }
 
     const r = this.onBike ? MOVE.bikeRadius : MOVE.radius;
-    let [nx, nz] = this.collision.resolve(this.player.x, this.player.z, r);
-    [nx, nz] = this.resolveVehicleCollisions(nx, nz, r);
-    [nx, nz] = this.ambient.resolveCollisions(nx, nz, r);
-    [nx, nz] = this.visuals.resolveCarCollisions(nx, nz, r);
-    [nx, nz] = this.visuals.resolveInfraCollisions(nx, nz, r, st.infra);
-    [nx, nz] = this.collision.resolve(nx, nz, r);
+    const prevBaseGy = getGroundY(this.world, prevX, prevZ);
+    const prevElev = this.visuals.resolveInfraGround(prevX, prevZ, prevBaseGy, st.infra);
+    const onElevatedSurface = prevElev > prevBaseGy + 0.8;
+    let nx = this.player.x;
+    let nz = this.player.z;
+    if (!onElevatedSurface) {
+      [nx, nz] = this.collision.resolve(nx, nz, r);
+      [nx, nz] = this.resolveVehicleCollisions(nx, nz, r);
+      [nx, nz] = this.ambient.resolveCollisions(nx, nz, r);
+      [nx, nz] = this.visuals.resolveCarCollisions(nx, nz, r);
+      [nx, nz] = this.visuals.resolveInfraCollisions(nx, nz, r, st.infra);
+      [nx, nz] = this.collision.resolve(nx, nz, r);
+    }
     nx = Math.max(-WORLD.playHalf, Math.min(WORLD.playHalf, nx));
     nz = Math.max(-WORLD.playHalf, Math.min(WORLD.playHalf, nz));
-    if (isInWater(nx, nz) && getGroundY(this.world, nx, nz) < 0.2) {
+    if (!onElevatedSurface && isInWater(nx, nz) && getGroundY(this.world, nx, nz) < 0.2) {
       if (!isInWater(nx, prevZ) || getGroundY(this.world, nx, prevZ) >= 0.2) nz = prevZ;
       else if (!isInWater(prevX, nz) || getGroundY(this.world, prevX, nz) >= 0.2) nx = prevX;
       else {
         nx = prevX;
         nz = prevZ;
       }
+    }
+    // Elevated platforms/stairs are walkable, but block stepping through their floor/edges:
+    // only the stair steps (≈0.29 m rise each) bridge ground and platform height.
+    const nextElev = this.visuals.resolveInfraGround(nx, nz, getGroundY(this.world, nx, nz), st.infra);
+    if (Math.abs(nextElev - prevElev) > 0.8) {
+      nx = prevX;
+      nz = prevZ;
     }
     this.player.x = nx;
     this.player.z = nz;
@@ -1791,7 +1822,8 @@ export class GameEngine {
     }
     if (this.landTimer > 0) this.landTimer = Math.max(0, this.landTimer - dt);
     void wasAir;
-    const gy = getGroundY(this.world, this.player.x, this.player.z);
+    const baseGy = getGroundY(this.world, this.player.x, this.player.z);
+    const gy = this.visuals.resolveInfraGround(this.player.x, this.player.z, baseGy, st.infra);
     this.player.footY = damp(this.player.footY, gy, 18, dt);
   }
 
@@ -1891,7 +1923,16 @@ export class GameEngine {
       const guide = sv.stop.id === guideStopId && d < 110;
       const near = d < 9 || guide;
       sv.ring.visible = near;
-      if (near) setRing(sv.ring, sv.ring === targetRing ? pulse * 1.08 : guide && d >= 9 ? pulse * 1.3 : pulse);
+      if (near) {
+        const ringGy = this.visuals.resolveInfraGround(
+          sv.stop.x,
+          sv.stop.z,
+          getGroundY(this.world, sv.stop.x, sv.stop.z),
+          st.infra,
+        );
+        sv.ring.position.y = ringGy + 0.07;
+        setRing(sv.ring, sv.ring === targetRing ? pulse * 1.08 : guide && d >= 9 ? pulse * 1.3 : pulse);
+      }
     }
     for (const gv of this.gateViews) {
       const near = Math.hypot(px - gv.ring.position.x, pz - gv.ring.position.z) < 8;
