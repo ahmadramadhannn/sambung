@@ -268,6 +268,15 @@ export const LINE_COLORS = {
   k1: '#db2777',
 } as const;
 
+// grade-separated rail heights: MRT deck clears the at-grade L1 catenary wire (4.25 m),
+// LRT deck clears the MRT train roof (5.52 + 3.5 = 9.02 m) at the Persatuan crossing
+export const ELEVATED_DECK_Y = { mrt: 5.45, lrt: 10.4 } as const;
+export const ELEVATED_RAIL_Y = { mrt: 5.52, lrt: 10.47 } as const;
+
+export function elevatedRailY(lineId: string): number {
+  return lineId === 'lrt' ? ELEVATED_RAIL_Y.lrt : ELEVATED_RAIL_Y.mrt;
+}
+
 function buildMrt(): LineDef {
   const pts: Pt[] = [
     [0, -360],

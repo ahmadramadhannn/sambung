@@ -101,7 +101,7 @@ function rideLeg(lineId: string, from: StopInfo, to: StopInfo, opts?: PlanOption
   if (opts?.disruptions?.rushHourGridlock && grade === 'at-grade') {
     if (line.mode === 'bus' || line.mode === 'tram') speedMult *= 0.58;
     else if (line.mode === 'angkot') speedMult *= 0.72;
-    else if (line.mode === 'lrt') speedMult *= 0.84;
+    else if (line.mode === 'lrt' || line.mode === 'mrt') speedMult *= 0.84;
   }
   if (opts?.weather === 'rain' && grade === 'at-grade' && (line.mode === 'bus' || line.mode === 'tram' || line.mode === 'angkot')) {
     speedMult *= 0.92;

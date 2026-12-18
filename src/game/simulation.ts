@@ -289,7 +289,7 @@ export function isLineDisrupted(
   if (disruptions.lrtSignalFault && line.id === 'lrt') {
     return grade === 'underground' ? 'Sinyal L1 Cadangan (−28%)' : 'Gangguan Sinyal (−50%)';
   }
-  if (disruptions.rushHourGridlock && grade === 'at-grade' && (line.mode === 'bus' || line.mode === 'tram' || line.mode === 'angkot' || line.mode === 'lrt')) {
+  if (disruptions.rushHourGridlock && grade === 'at-grade' && (line.mode === 'bus' || line.mode === 'tram' || line.mode === 'angkot' || line.mode === 'lrt' || line.mode === 'mrt')) {
     return 'Macet Jam Sibuk';
   }
   return null;
@@ -340,7 +340,7 @@ export function lineSpeedMultiplier(
   if (disruptions.rushHourGridlock && grade === 'at-grade') {
     if (line.mode === 'bus' || line.mode === 'tram') mult *= 0.58;
     else if (line.mode === 'angkot') mult *= 0.72;
-    else if (line.mode === 'lrt') mult *= 0.84;
+    else if (line.mode === 'lrt' || line.mode === 'mrt') mult *= 0.84;
   }
   if (weather === 'rain' && grade === 'at-grade' && (line.mode === 'bus' || line.mode === 'tram' || line.mode === 'angkot')) {
     mult *= 0.92;
@@ -442,7 +442,7 @@ export function computeLineDemand(
   const hourlyDemand = (dailyRiders / serviceHours) * tod;
 
   const tripsPerHour = Math.max(0.5, 60 / Math.max(1.5, headway));
-  const perVehicleCap = line.cars * CAR_CAP_BY_MODE[line.mode] * (grade === 'underground' ? 1.15 : 1.0);
+  const perVehicleCap = line.cars * CAR_CAP_BY_MODE[line.mode] * INFRA_META[grade].capMult;
   const hourlyCapacity = tripsPerHour * perVehicleCap;
   const loadRatio = Number((hourlyDemand / Math.max(1, hourlyCapacity)).toFixed(2));
 
@@ -468,6 +468,7 @@ export function activeCarTrafficRatio(
   if (policies.integratedFare) ratio -= 0.16;
   if (policies.ruralFleetBoost > 0) ratio -= policies.ruralFleetBoost * 0.08;
   if (policies.ruralNightService) ratio -= 0.08;
+  if (infra.mrt && infra.mrt !== 'at-grade') ratio -= 0.08;
   if (infra.lrt && infra.lrt !== 'at-grade') ratio -= 0.07;
   if (disruptions.rushHourGridlock) ratio += 0.22;
   return Math.max(0.18, Math.min(1, ratio));

@@ -1,13 +1,14 @@
 import { Euler, Mat4, Quat, Transform, Vec3, type Mesh } from 'ogl';
 import { WORLD, getGroundY, resolveCircleObb, resolveCirclePoint, type WorldData } from './layout';
-import { LINES, type VehicleSim } from './transit';
-import { stopPeopleSpots } from './models';
+import { LINES, elevatedRailY, type VehicleSim } from './transit';
+import { RIDE_FLOOR_Y, stopPeopleSpots } from './models';
+import { lineInfraGrade, type InfraConfig, type PolicyState } from './simulation';
 import { instancedMesh, makeInstanced, setLitMaterial, type Gfx, type InstancedData, type RawGeo } from './render';
 import { buildCyclistParts, buildPedArm, buildPedHead, buildPedLeg, buildPedTorso, NPC_CYC_RIG } from './npc';
 import { solve2Bone, solveArmTarget } from './rig';
 
 export interface Ambient {
-  update(dt: number, camX: number, camZ: number): void;
+  update(dt: number, camX: number, camZ: number, infra?: InfraConfig, policies?: PolicyState): void;
   resolveCollisions(x: number, z: number, r: number): [number, number];
   nearbyPeople(x: number, z: number, maxDist?: number): { commuters: number; peds: number; intensity: number };
 }
@@ -195,8 +196,10 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
   // ---------- commuters waiting on platforms and stepping on / off vehicles ----------
   const commuters: Commuter[] = [];
   const crowds = new Map<string, StopCrowd>();
+  const stopMeta = new Map<string, { stop: (typeof LINES)[number]['stops'][number]; line: (typeof LINES)[number] }>();
   for (const line of LINES) {
     for (const stop of line.stops) {
+      stopMeta.set(stop.id, { stop, line });
       const spots = stopPeopleSpots(stop);
       const y = getGroundY(world, stop.x, stop.z) + 0.12;
       const waiters: number[] = [];
@@ -603,7 +606,7 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
   const arrivedStops = new Set<string>();
   let clock = 0;
 
-  const updateCommuters = (dt: number, camX: number, camZ: number) => {
+  const updateCommuters = (dt: number, camX: number, camZ: number, infra?: InfraConfig, policies?: PolicyState) => {
     // rising edge: a vehicle just pulled in at this stop
     for (const sim of sims) {
       if (sim.atStop) arrivedStops.add(sim.atStop.id);
@@ -686,7 +689,16 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
 
       const variant = pedHead[idx];
       const slot = pedHeadSlot[idx];
-      c.y = getGroundY(world, c.x, c.z) + 0.12;
+      const meta = stopMeta.get(c.stopId);
+      if (meta) {
+        const grade = lineInfraGrade({ id: meta.line.id, mode: meta.line.mode }, infra, policies);
+        c.y =
+          grade === 'elevated'
+            ? elevatedRailY(meta.line.id) + RIDE_FLOOR_Y
+            : getGroundY(world, meta.stop.x, meta.stop.z) + 0.12;
+      } else {
+        c.y = getGroundY(world, c.x, c.z) + 0.12;
+      }
       const inRange = visible && Math.abs(c.x - camX) <= RANGE && Math.abs(c.z - camZ) <= RANGE;
       if (!inRange) {
         if (!c.zeroed) {
@@ -748,11 +760,11 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
   updateCyclists(0, 0, 0);
 
   return {
-    update(dt, camX, camZ) {
+    update(dt, camX, camZ, infra, policies) {
       if (dt <= 0) return;
       clock += dt;
       updatePeds(dt, camX, camZ);
-      updateCommuters(dt, camX, camZ);
+      updateCommuters(dt, camX, camZ, infra, policies);
       updateCyclists(dt, camX, camZ);
     },
     resolveCollisions(px, pz, r) {

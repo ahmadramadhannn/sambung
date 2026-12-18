@@ -16,7 +16,7 @@ import {
   type DockDef,
   type WarungDef,
 } from './layout';
-import { LINES, VehicleSim, isBoardable, type CarRigPose, type StopInfo } from './transit';
+import { LINES, VehicleSim, elevatedRailY, isBoardable, type CarRigPose, type StopInfo } from './transit';
 import {
   clusterId,
   destinationOptions,
@@ -1386,9 +1386,7 @@ export class GameEngine {
       const isRoad = v.sim.line.mode === 'bus' || v.sim.line.mode === 'angkot';
       const railY =
         grade === 'elevated'
-          ? v.sim.line.id === 'lrt'
-            ? 8.22
-            : 5.12
+          ? elevatedRailY(v.sim.line.id)
           : v.sim.line.mode === 'train'
             ? 0.14
             : 0.1;
@@ -1455,7 +1453,7 @@ export class GameEngine {
       }
     }
 
-    this.ambient.update(dt, this.camera.position.x, this.camera.position.z);
+    this.ambient.update(dt, this.camera.position.x, this.camera.position.z, latestSt.infra, latestSt.policies);
 
     if (playing && !uiBlocked) {
       this.updatePlayer(dt);
@@ -1645,9 +1643,7 @@ export class GameEngine {
       sim.line.mode === 'bus' || sim.line.mode === 'angkot'
         ? (getGroundY(this.world, pose.fx, pose.fz) + getGroundY(this.world, pose.rx, pose.rz)) * 0.5
         : grade === 'elevated'
-          ? sim.line.id === 'lrt'
-            ? 8.22
-            : 5.12
+          ? elevatedRailY(sim.line.id)
           : sim.line.mode === 'train'
             ? 0.14
             : 0.1;
@@ -1767,6 +1763,7 @@ export class GameEngine {
     [nx, nz] = this.resolveVehicleCollisions(nx, nz, r);
     [nx, nz] = this.ambient.resolveCollisions(nx, nz, r);
     [nx, nz] = this.visuals.resolveCarCollisions(nx, nz, r);
+    [nx, nz] = this.visuals.resolveInfraCollisions(nx, nz, r, st.infra);
     [nx, nz] = this.collision.resolve(nx, nz, r);
     nx = Math.max(-WORLD.playHalf, Math.min(WORLD.playHalf, nx));
     nz = Math.max(-WORLD.playHalf, Math.min(WORLD.playHalf, nz));
