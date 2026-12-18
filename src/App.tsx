@@ -1243,8 +1243,9 @@ function HelpOverlay({ onClose }: { onClose: () => void }) {
             <ol className="help-steps">
               <li>Dekati halte, Mesin Tiket, atau Gerbang Tiket stasiun sesuai lingkaran berwarna di lantai.</li>
               <li>
-                Untuk Kereta (K1), MRT (M1/M2), dan LRT (L1), gunakan Mesin Tiket untuk beli Tiket Terusan Harian (Rp18.000)
-                atau isi saldo, lalu Tap-In di Gerbang Tiket (<kbd>E</kbd>).
+                Untuk Kereta (K1), MRT (M1/M2), dan LRT (L1), masuk lewat gedung stasiun → ruang tunggu → Mesin Tiket
+                (Tiket Terusan Harian Rp18.000 atau isi saldo) → Tap-In di Gerbang Tiket (<kbd>E</kbd>). Palang gerbang
+                benar-benar terkunci bila belum Tap-In, dan Tap-Out otomatis saat keluar.
               </li>
               <li>
                 Angkot desa (D1–D3) berfrekuensi jarang dan berhenti beroperasi pkl 19:00 kecuali diubah di menu Evaluasi (<kbd>K</kbd>).

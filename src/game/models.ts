@@ -1056,7 +1056,7 @@ export const TRAIN_HALL = {
   loketU: -4.33,
   loketZ: 13.35,
   pylonU: -5.8,
-  pylonZ: 16.25,
+  pylonZ: 17.15,
 } as const;
 
 export function railStationLayout(stop: StopInfo, groundY: number): RailStationLayout | null {
@@ -1236,7 +1236,7 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
 
     if (isTrainStop) {
       const [sx, sy, sz] = W(pylonLx, pylonH + 1.15, pylonZ);
-      parts.signs.push({ text: 'STASIUN KA', bg: '#db2777', w: 2.1, h: 0.56, x: sx, y: sy, z: sz, rotY: yaw });
+      parts.signs.push({ text: stop.name.toUpperCase(), bg: '#0f172a', w: 2.4, h: 0.56, x: sx, y: sy, z: sz, rotY: yaw });
     } else if (isMrtStop) {
       const [sx, sy, sz] = W(-s * 1.15, pylonH + 1.15, pylonZ);
       parts.signs.push({
@@ -1356,6 +1356,12 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
         for (const cu of [H.backU, H.trackU]) {
           add(boxGeo(0.34, wallTop - Y, 0.38), Lu(cu, (wallTop + Y) / 2, H.frontZ - 0.05), lowerWall);
         }
+        // facade clock between the entrance and the track-side corner
+        const clockU = 0.78;
+        add(cylGeo(0.31, 0.31, 0.07, 20), L(s * clockU, 2.45, frontOuterZ, 0, Math.PI / 2), steel);
+        add(cylGeo(0.26, 0.26, 0.035, 20), L(s * clockU, 2.45, frontOuterZ + 0.05, 0, Math.PI / 2), 0xf8fafc);
+        add(boxGeo(0.035, 0.16, 0.025), L(s * clockU, 2.5, frontOuterZ + 0.09), 0x0f172a);
+        add(boxGeo(0.11, 0.03, 0.025), L(s * clockU + 0.045, 2.45, frontOuterZ + 0.09), 0x0f172a);
 
         // main roof slabs with a raised glazed lantern ridge
         const roofMinU = H.backU - 0.4;
@@ -1461,6 +1467,8 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
         add(boxGeo(gateMaxU - gateMinU, 0.13, 0.16), Lu((gateMinU + gateMaxU) / 2, 2.72, gateZ), steel);
         const [gx, gy, gz] = W(s * ((gateMinU + gateMaxU) / 2), 2.99, gateZ);
         parts.signs.push({ text: 'TAP KARTU', bg: '#0f766e', w: 2.0, h: 0.52, x: gx, y: gy, z: gz, rotY: yaw });
+        const [ex, ey, ez] = W(s * ((gateMinU + gateMaxU) / 2), 2.99, gateZ - 0.12);
+        parts.signs.push({ text: 'KELUAR · TAP-OUT', bg: '#1d4ed8', w: 2.2, h: 0.5, x: ex, y: ey, z: ez, rotY: yaw + Math.PI });
 
         // floor guidance from the entrance to the fare lanes
         add(boxGeo(0.22, 0.02, 7.25), Lu(H.doorCenterU, Y + 0.011, 11.2), lc);
