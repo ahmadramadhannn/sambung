@@ -1185,7 +1185,16 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
       parts.signs.push({ text: 'STASIUN KA', bg: '#db2777', w: 2.1, h: 0.56, x: sx, y: sy, z: sz, rotY: faceYaw });
     } else if (isMrtStop) {
       const [sx, sy, sz] = W(-s * 1.15, pylonH + 1.15, pylonZ);
-      parts.signs.push({ text: 'METRO MRT', bg: '#2563eb', w: 2.1, h: 0.56, x: sx, y: sy, z: sz, rotY: faceYaw });
+      parts.signs.push({
+        text: stop.lineId === 'm2' ? 'MRT LINGKAR' : 'METRO MRT',
+        bg: stop.lineColor,
+        w: 2.1,
+        h: 0.56,
+        x: sx,
+        y: sy,
+        z: sz,
+        rotY: faceYaw,
+      });
     } else if (stop.mode === 'lrt') {
       const [sx, sy, sz] = W(-s * 1.15, pylonH + 0.98, pylonZ);
       parts.signs.push({ text: 'STASIUN LRT', bg: '#0d9488', w: 1.9, h: 0.5, x: sx, y: sy, z: sz, rotY: faceYaw });

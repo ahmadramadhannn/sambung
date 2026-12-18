@@ -12,7 +12,7 @@ import {
   type VillageStructureDef,
   type WorldData,
 } from './layout';
-import { ELEVATED_DECK_Y, ELEVATED_RAIL_Y, type LineDef, type VehicleSim } from './transit';
+import { ELEVATED_DECK_Y, ELEVATED_RAIL_Y, type LineDef, type StopInfo, type VehicleSim } from './transit';
 import {
   LABEL_ASPECT,
   RIDE_FLOOR_Y,
@@ -105,7 +105,7 @@ const ELEV_STATION = {
   platformL: 12.8,
   stairOffset: 2.7,
   stairW: 1.3,
-  steps: 22,
+  steps: 44,
   zBottom: 7.6,
   zTop: -5.2,
   landingOffset: 2.425,
@@ -115,7 +115,7 @@ const ELEV_STATION = {
 } as const;
 
 interface ElevatedStationAccess {
-  lineId: 'mrt' | 'lrt';
+  lineId: 'mrt' | 'lrt' | 'm2';
   cx: number;
   cz: number;
   cos: number;
@@ -694,14 +694,19 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
   let thirdMesh: Mesh;
   let mrtRailsMesh: Mesh;
   let lrtRailsMesh: Mesh;
+  let m2RailsMesh: Mesh;
   let mrtTiesMesh: Mesh;
   let lrtTiesMesh: Mesh;
+  let m2TiesMesh: Mesh;
   let lrtCatenaryMesh: Mesh;
   let mrtElevatedMesh: Mesh;
   let lrtElevatedMesh: Mesh;
+  let m2ElevatedMesh: Mesh;
   let mrtUndergroundMesh: Mesh;
   let lrtUndergroundMesh: Mesh;
+  let m2UndergroundMesh: Mesh;
   const elevatedStations: ElevatedStationAccess[] = [];
+  const ringWallColliders: { cx: number; cz: number; hw: number; hd: number; cos: number; sin: number }[] = [];
   {
     const corridors = new GeoBuilder();
     addRect(corridors, -2.5, 2.5, -366, 366, Y_CORRIDOR);
@@ -734,10 +739,38 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
     setDetail(bikeMesh, gfx.lit, 1);
     scene.addChild(bikeMesh);
 
-    // raised twin steel rails for M1 (MRT), L1 (LRT), and K1 (Commuter Train)
+    // raised twin steel rails for M1 (MRT), M2 (ring metro), L1 (LRT), and K1 (Commuter Train)
+    const ringLine = lines.find((l) => l.id === 'm2');
+    const addPolylineBar = (
+      gb: GeoBuilder,
+      pts: readonly (readonly [number, number])[],
+      offset: number,
+      w: number,
+      h: number,
+      y: number,
+      color: number,
+      extend = 0.2,
+    ) => {
+      const n = pts.length;
+      for (let i = 0; i < n; i++) {
+        const [ax, az] = pts[i];
+        const [bx, bz] = pts[(i + 1) % n];
+        const dx = bx - ax;
+        const dz = bz - az;
+        const len = Math.hypot(dx, dz);
+        if (len < 0.01) continue;
+        const tx = dx / len;
+        const tz = dz / len;
+        const yaw = Math.atan2(tx, tz);
+        const cx = (ax + bx) / 2 + tz * offset;
+        const cz = (az + bz) / 2 - tx * offset;
+        gb.add(boxGeo(w, h, len + extend), trs(cx, y, cz, yaw), color);
+      }
+    };
     const mrtRails = new GeoBuilder();
     const lrtRails = new GeoBuilder();
     const k1Rails = new GeoBuilder();
+    const m2Rails = new GeoBuilder();
     for (const r of [-1.1, 1.1]) {
       mrtRails.add(boxGeo(0.14, 0.08, 732), trs(r, Y_RAIL, 0));
       lrtRails.add(boxGeo(732, 0.08, 0.14), trs(0, Y_RAIL, r));
@@ -747,12 +780,19 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
       k1Rails.add(boxGeo(0.14, 0.08, 830), trs(-415 + r, Y_RAIL, 0));
       k1Rails.add(boxGeo(0.14, 0.08, 830), trs(615 + r, Y_RAIL, 0));
     }
+    if (ringLine) {
+      for (const r of [-1.1, 1.1]) addPolylineBar(m2Rails, ringLine.pts, r, 0.14, 0.08, Y_RAIL, 0xcbd5e1, 0.28);
+      for (const r of [-1.62, 1.62]) addPolylineBar(m2Rails, ringLine.pts, r, 0.12, 0.09, 0.16, 0xeab308, 0.28);
+    }
     mrtRailsMesh = solid(gfx, mrtRails.build(), 0xcbd5e1);
     mrtRailsMesh.renderOrder = 4;
     scene.addChild(mrtRailsMesh);
     lrtRailsMesh = solid(gfx, lrtRails.build(), 0xcbd5e1);
     lrtRailsMesh.renderOrder = 4;
     scene.addChild(lrtRailsMesh);
+    m2RailsMesh = solid(gfx, m2Rails.build(), 0xffffff);
+    m2RailsMesh.renderOrder = 4;
+    scene.addChild(m2RailsMesh);
     const railsMesh = solid(gfx, k1Rails.build(), 0xcbd5e1);
     railsMesh.renderOrder = 4;
     scene.addChild(railsMesh);
@@ -766,7 +806,49 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
     scene.addChild(thirdMesh);
 
     // 3D Grade-Separated Viaducts & Underground Subway Galleries (#4)
-    const buildViaduct = (axis: 'z' | 'x', deckY: number, accentHex: number, stops: readonly import('./transit').StopInfo[], railY: number) => {
+    const addElevatedStation = (gb: GeoBuilder, stop: StopInfo, accentHex: number, platformTop: number) => {
+      const { yaw, sideSign: s } = stopFrame(stop);
+      const c = stopLocal(stop, 0, ELEV_STATION.centerLz);
+      const base = trs(c.x, 0, c.z, yaw);
+      const L = (lx: number, y: number, lz: number) => new Mat4().copy(base).multiply(trs(lx, y, lz));
+      const gy = getGroundY(world, stop.x, stop.z);
+      const pw = ELEV_STATION.platformW;
+      const pl = ELEV_STATION.platformL;
+      gb.add(boxGeo(pw, 0.32, pl), L(0, platformTop - 0.16, 0), 0xc7cdd5);
+      gb.add(boxGeo(0.34, 0.05, pl - 0.2), L(s * (pw / 2 - 0.26), platformTop + 0.025, 0), accentHex);
+      gb.add(boxGeo(0.12, 0.03, pl - 0.9), L(s * (pw / 2 - 0.68), platformTop + 0.015, 0), 0xf8fafc);
+      for (const pz of [-4.6, 4.6]) {
+        gb.add(boxGeo(0.55, platformTop - gy - 0.32, 0.55), L(-s * 0.9, gy + (platformTop - gy - 0.32) / 2, pz), 0x94a3b8);
+      }
+      const roofY = platformTop + 3.1;
+      for (const pz of [-5.75, -1.95, 1.95, 5.75]) {
+        gb.add(boxGeo(0.18, 3.0, 0.18), L(-s * 1.32, platformTop + 1.5, pz), 0x334155);
+      }
+      gb.add(boxGeo(3.9, 0.24, 13.2), L(0, roofY, 0), 0xf1f5f9);
+      gb.add(boxGeo(3.4, 0.07, 12.8), L(0, roofY + 0.155, 0), accentHex);
+      // Stair flight along the outer edge from the ground concourse up to the platform
+      const stairLx = -s * ELEV_STATION.stairOffset;
+      const steps = ELEV_STATION.steps;
+      const zBottom = ELEV_STATION.zBottom;
+      const zTop = ELEV_STATION.zTop;
+      const rise = platformTop - gy;
+      if (rise > 0.5) {
+        const stepThick = Math.max(0.26, (rise / steps) * 1.35);
+        for (let i = 0; i < steps; i++) {
+          const t0 = i / steps;
+          const t1 = (i + 1) / steps;
+          const y = gy + rise * t1;
+          const z = zBottom + (zTop - zBottom) * (t0 + t1) * 0.5;
+          gb.add(
+            boxGeo(ELEV_STATION.stairW, stepThick, (zBottom - zTop) / steps + 0.04),
+            L(stairLx, y - stepThick / 2, z),
+            0x94a3b8,
+          );
+        }
+        gb.add(boxGeo(ELEV_STATION.landingW, 0.26, ELEV_STATION.landingL), L(-s * ELEV_STATION.landingOffset, platformTop - 0.13, ELEV_STATION.landingLz), 0xc7cdd5);
+      }
+    };
+    const buildViaduct = (axis: 'z' | 'x', deckY: number, accentHex: number, stops: readonly StopInfo[], railY: number) => {
       const gb = new GeoBuilder();
       const conc = 0xcbd5e1;
       const pierCol = 0x94a3b8;
@@ -805,44 +887,7 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
         }
       }
       // Elevated station platforms, canopies and stairs (usable floating platforms at train floor height)
-      for (const stop of stops) {
-        const { yaw, sideSign: s } = stopFrame(stop);
-        const c = stopLocal(stop, 0, ELEV_STATION.centerLz);
-        const base = trs(c.x, 0, c.z, yaw);
-        const L = (lx: number, y: number, lz: number) => new Mat4().copy(base).multiply(trs(lx, y, lz));
-        const platformTop = railY + RIDE_FLOOR_Y;
-        const gy = getGroundY(world, stop.x, stop.z);
-        const pw = ELEV_STATION.platformW;
-        const pl = ELEV_STATION.platformL;
-        gb.add(boxGeo(pw, 0.32, pl), L(0, platformTop - 0.16, 0), 0xc7cdd5);
-        gb.add(boxGeo(0.34, 0.05, pl - 0.2), L(s * (pw / 2 - 0.26), platformTop + 0.025, 0), accentHex);
-        gb.add(boxGeo(0.12, 0.03, pl - 0.9), L(s * (pw / 2 - 0.68), platformTop + 0.015, 0), 0xf8fafc);
-        for (const pz of [-4.6, 4.6]) {
-          gb.add(boxGeo(0.55, platformTop - gy - 0.32, 0.55), L(-s * 0.9, gy + (platformTop - gy - 0.32) / 2, pz), 0x94a3b8);
-        }
-        const roofY = platformTop + 3.1;
-        for (const pz of [-5.75, -1.95, 1.95, 5.75]) {
-          gb.add(boxGeo(0.18, 3.0, 0.18), L(-s * 1.32, platformTop + 1.5, pz), 0x334155);
-        }
-        gb.add(boxGeo(3.9, 0.24, 13.2), L(0, roofY, 0), 0xf1f5f9);
-        gb.add(boxGeo(3.4, 0.07, 12.8), L(0, roofY + 0.155, 0), accentHex);
-        // Stair flight along the outer edge from the ground concourse up to the platform
-        const stairLx = -s * ELEV_STATION.stairOffset;
-        const steps = ELEV_STATION.steps;
-        const zBottom = ELEV_STATION.zBottom;
-        const zTop = ELEV_STATION.zTop;
-        const rise = platformTop - gy;
-        if (rise > 0.5) {
-          for (let i = 0; i < steps; i++) {
-            const t0 = i / steps;
-            const t1 = (i + 1) / steps;
-            const y = gy + rise * t1;
-            const z = zBottom + (zTop - zBottom) * (t0 + t1) * 0.5;
-            gb.add(boxGeo(ELEV_STATION.stairW, 0.26, (zBottom - zTop) / steps + 0.04), L(stairLx, y - 0.13, z), 0x94a3b8);
-          }
-          gb.add(boxGeo(ELEV_STATION.landingW, 0.26, ELEV_STATION.landingL), L(-s * ELEV_STATION.landingOffset, platformTop - 0.13, ELEV_STATION.landingLz), 0xc7cdd5);
-        }
-      }
+      for (const stop of stops) addElevatedStation(gb, stop, accentHex, railY + RIDE_FLOOR_Y);
       const m = solid(gfx, gb.build(), 0xffffff, { castShadow: false });
       m.visible = false;
       scene.addChild(m);
@@ -881,6 +926,93 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
       return m;
     };
 
+    const buildRingElevated = (line: LineDef, accentHex: number, deckY: number, railY: number) => {
+      const gb = new GeoBuilder();
+      const conc = 0xcbd5e1;
+      const pierCol = 0x94a3b8;
+      addPolylineBar(gb, line.pts, 0, 4.8, 0.72, deckY - 0.36, conc, 0.55);
+      addPolylineBar(gb, line.pts, -2.35, 0.24, 0.78, deckY + 0.36, accentHex, 0.45);
+      addPolylineBar(gb, line.pts, 2.35, 0.24, 0.78, deckY + 0.36, accentHex, 0.45);
+      for (const r of [-1.1, 1.1]) addPolylineBar(gb, line.pts, r, 0.14, 0.08, deckY + 0.05, 0xe2e8f0, 0.3);
+      for (const r of [-1.62, 1.62]) addPolylineBar(gb, line.pts, r, 0.12, 0.09, deckY + 0.11, 0xeab308, 0.3);
+      const L = line.length;
+      for (let s = 0; s < L; s += 25) {
+        const p = line.poly.pointAt(s);
+        if (ROADS.some((r) => Math.abs(p.x - r) < 10) && ROADS.some((r) => Math.abs(p.z - r) < 10)) continue;
+        const nearStop = line.stops.some((st) => {
+          const d = Math.abs(st.s - s) % L;
+          return Math.min(d, L - d) < 13;
+        });
+        if (nearStop) continue;
+        const yaw = Math.atan2(p.tx, p.tz);
+        gb.add(boxGeo(1.15, deckY - 0.5, 1.15), trs(p.x, (deckY - 0.5) / 2, p.z, yaw), pierCol);
+        gb.add(boxGeo(4.6, 0.55, 1.3), trs(p.x, deckY - 0.78, p.z, yaw), pierCol);
+      }
+      for (const stop of line.stops) addElevatedStation(gb, stop, accentHex, railY + RIDE_FLOOR_Y);
+      const m = solid(gfx, gb.build(), 0xffffff, { castShadow: false });
+      m.visible = false;
+      scene.addChild(m);
+      return m;
+    };
+
+    const buildRingUnderground = (line: LineDef, accentHex: number) => {
+      const gb = new GeoBuilder();
+      const L = line.length;
+      const gaps: { s: number; half: number }[] = [];
+      for (const st of line.stops) gaps.push({ s: st.s, half: 16 });
+      const junctions: [number, number][] = [
+        [0, -120],
+        [120, 0],
+        [0, 120],
+        [-120, 0],
+        [-120, -120],
+        [120, -120],
+        [120, 120],
+        [-120, 120],
+      ];
+      for (const [gx, gz] of junctions) gaps.push({ s: line.poly.project(gx, gz).s, half: 9 });
+      const circDist = (a: number, b: number) => {
+        const d = Math.abs(a - b) % L;
+        return Math.min(d, L - d);
+      };
+      const blocked = (s: number) => gaps.some((g) => circDist(s, g.s) < g.half);
+      const step = 4;
+      for (let s0 = 0; s0 < L; s0 += step) {
+        const s1 = Math.min(L, s0 + step);
+        if (blocked((s0 + s1) / 2)) continue;
+        const p0 = line.poly.pointAt(s0);
+        const p1 = line.poly.pointAt(s1);
+        const dx = p1.x - p0.x;
+        const dz = p1.z - p0.z;
+        const len = Math.hypot(dx, dz);
+        if (len < 0.05) continue;
+        const tx = dx / len;
+        const tz = dz / len;
+        const yaw = Math.atan2(tx, tz);
+        const cx = (p0.x + p1.x) / 2;
+        const cz = (p0.z + p1.z) / 2;
+        const base = trs(cx, 0, cz, yaw);
+        const M = (lx: number, y: number, lz: number) => new Mat4().copy(base).multiply(trs(lx, y, lz));
+        const wallLen = len + 0.3;
+        gb.add(boxGeo(0.45, 4.55, wallLen), M(-2.65, 2.275, 0), 0x334155);
+        gb.add(boxGeo(0.45, 4.55, wallLen), M(2.65, 2.275, 0), 0x334155);
+        gb.add(boxGeo(0.5, 0.26, wallLen), M(-2.65, 4.47, 0), accentHex);
+        gb.add(boxGeo(0.5, 0.26, wallLen), M(2.65, 4.47, 0), accentHex);
+        gb.add(boxGeo(5.75, 0.45, wallLen), M(0, 4.7, 0), 0x475569);
+        gb.add(boxGeo(3.6, 0.14, len + 0.1), M(0, 4.97, 0), 0x4d7c43);
+        const cos = Math.cos(yaw);
+        const sin = Math.sin(yaw);
+        for (const side of [-2.65, 2.65]) {
+          const wc = new Mat4().copy(base).multiply(trs(side, 0, 0));
+          ringWallColliders.push({ cx: wc[12], cz: wc[14], hw: 0.225, hd: wallLen / 2, cos, sin });
+        }
+      }
+      const m = solid(gfx, gb.build(), 0xffffff, { castShadow: false });
+      m.visible = false;
+      scene.addChild(m);
+      return m;
+    };
+
     mrtElevatedMesh = buildViaduct(
       'z',
       ELEVATED_DECK_Y.mrt,
@@ -897,11 +1029,25 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
     );
     mrtUndergroundMesh = buildSubwayGalleries('z', 0x2563eb);
     lrtUndergroundMesh = buildSubwayGalleries('x', 0x0d9488);
+    const emptyRingMesh = () => {
+      const m = solid(gfx, new GeoBuilder().build(), 0xffffff);
+      m.visible = false;
+      scene.addChild(m);
+      return m;
+    };
+    if (ringLine) {
+      m2ElevatedMesh = buildRingElevated(ringLine, 0x7c3aed, ELEVATED_DECK_Y.m2, ELEVATED_RAIL_Y.m2);
+      m2UndergroundMesh = buildRingUnderground(ringLine, 0x7c3aed);
+    } else {
+      m2ElevatedMesh = emptyRingMesh();
+      m2UndergroundMesh = emptyRingMesh();
+    }
 
-    for (const lineId of ['mrt', 'lrt'] as const) {
+    const railYByLine = { mrt: ELEVATED_RAIL_Y.mrt, lrt: ELEVATED_RAIL_Y.lrt, m2: ELEVATED_RAIL_Y.m2 } as const;
+    for (const lineId of ['mrt', 'lrt', 'm2'] as const) {
       const line = lines.find((l) => l.id === lineId);
       if (!line) continue;
-      const top = (lineId === 'mrt' ? ELEVATED_RAIL_Y.mrt : ELEVATED_RAIL_Y.lrt) + RIDE_FLOOR_Y;
+      const top = railYByLine[lineId] + RIDE_FLOOR_Y;
       for (const stop of line.stops) {
         const { yaw, sideSign } = stopFrame(stop);
         const c = stopLocal(stop, 0, ELEV_STATION.centerLz);
@@ -945,6 +1091,14 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
     }
     mrtTiesMesh = buildTies(mrtTies)!;
     lrtTiesMesh = buildTies(lrtTies)!;
+    const m2Ties: { m: Mat4; color: number }[] = [];
+    if (ringLine) {
+      for (let s = 0; s < ringLine.length; s += 2.2) {
+        const p = ringLine.poly.pointAt(s);
+        m2Ties.push({ m: trs(p.x, 0.085, p.z, Math.atan2(p.tx, p.tz)), color: 0x94a3b8 });
+      }
+    }
+    m2TiesMesh = buildTies(m2Ties)!;
     const k1Ties: { m: Mat4; color: number }[] = [];
     for (let x = -414; x <= 614; x += 2.0) {
       if (!nearX(x, -415)) k1Ties.push({ m: trs(x, 0.085, -415, Math.PI / 2), color: 0x5c402c });
@@ -1872,6 +2026,7 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
       let nz = z;
       const mrtGrade = infra?.mrt ?? 'elevated';
       const lrtGrade = infra?.lrt ?? 'at-grade';
+      const m2Grade = infra?.m2 ?? 'elevated';
       if (mrtGrade === 'underground') {
         for (const [a, b] of MRT_GALLERY_SEGMENTS) {
           const mid = (a + b) * 0.5;
@@ -1886,17 +2041,22 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
           for (const sz of [-2.55, 2.55]) [nx, nz] = resolveCircleObb(nx, nz, r, mid, sz, hw, 0.225, 1, 0);
         }
       }
+      if (m2Grade === 'underground') {
+        for (const c of ringWallColliders) [nx, nz] = resolveCircleObb(nx, nz, r, c.cx, c.cz, c.hw, c.hd, c.cos, c.sin);
+      }
       return [nx, nz];
     },
     resolveInfraGround(x, z, groundY, infra) {
       const mrtElevated = (infra?.mrt ?? 'elevated') === 'elevated';
       const lrtElevated = (infra?.lrt ?? 'at-grade') === 'elevated';
-      if (!mrtElevated && !lrtElevated) return groundY;
+      const m2Elevated = (infra?.m2 ?? 'elevated') === 'elevated';
+      if (!mrtElevated && !lrtElevated && !m2Elevated) return groundY;
       let best = groundY;
       const pad = 0.12;
       for (const st of elevatedStations) {
         if (st.lineId === 'mrt' && !mrtElevated) continue;
         if (st.lineId === 'lrt' && !lrtElevated) continue;
+        if (st.lineId === 'm2' && !m2Elevated) continue;
         const dx = x - st.cx;
         const dz = z - st.cz;
         const lx = dx * st.cos - dz * st.sin;
@@ -1940,14 +2100,19 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
 
       const mrtGrade = infra?.mrt ?? 'elevated';
       const lrtGrade = infra?.lrt ?? 'at-grade';
+      const m2Grade = infra?.m2 ?? 'elevated';
       mrtElevatedMesh.visible = mrtGrade === 'elevated';
       lrtElevatedMesh.visible = lrtGrade === 'elevated';
+      m2ElevatedMesh.visible = m2Grade === 'elevated';
       mrtUndergroundMesh.visible = mrtGrade === 'underground';
       lrtUndergroundMesh.visible = lrtGrade === 'underground';
+      m2UndergroundMesh.visible = m2Grade === 'underground';
       mrtRailsMesh.visible = mrtGrade !== 'elevated';
       lrtRailsMesh.visible = lrtGrade !== 'elevated';
+      m2RailsMesh.visible = m2Grade !== 'elevated';
       mrtTiesMesh.visible = mrtGrade !== 'elevated';
       lrtTiesMesh.visible = lrtGrade !== 'elevated';
+      m2TiesMesh.visible = m2Grade !== 'elevated';
       lrtCatenaryMesh.visible = lrtGrade === 'at-grade';
       thirdMesh.visible = mrtGrade !== 'elevated';
 

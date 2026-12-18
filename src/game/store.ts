@@ -30,6 +30,7 @@ export const TASKS: TaskDef[] = [
   { id: 'taman', title: 'Jalan sore di Taman Kota Selatan', hint: 'Taman di dalam loop Trem Selatan', points: 50, reward: 0 },
   { id: 'tram', title: 'Selesaikan perjalanan Trem (T1)', hint: 'Naik T1 lalu turun di halte tujuan', points: 75, reward: 0 },
   { id: 'mrt', title: 'Selesaikan perjalanan MRT (M1)', hint: 'Lintas cepat utara–selatan', points: 75, reward: 0 },
+  { id: 'ring', title: 'Keliling MRT Lingkar Kota (M2)', hint: 'Lin lingkar yang menghubungkan Alun-Alun, Pusat Kota, Menara Lestari & Kampus Utara', points: 100, reward: 5000 },
   { id: 'bus', title: 'Jajal bus TransKota', hint: 'Tiba di tujuan dengan B1 atau B2', points: 75, reward: 0 },
   { id: 'lrt', title: 'Jajal LRT (L1)', hint: 'Lin timur–barat di Boulevard Persatuan', points: 75, reward: 0 },
   { id: 'train', title: 'Naik Kereta Komuter (K1)', hint: 'Lintasi jembatan sungai & pedesaan naik kereta api', points: 100, reward: 10000 },

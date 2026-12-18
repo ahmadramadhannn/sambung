@@ -173,6 +173,7 @@ export const INFRA_META: Record<InfraGrade, InfraMetaDef> = {
 
 export const DEFAULT_INFRA: InfraConfig = {
   mrt: 'elevated',
+  m2: 'elevated',
   lrt: 'at-grade',
   tram: 'at-grade',
   b1: 'at-grade',
@@ -190,6 +191,7 @@ export const CONFIGURABLE_INFRA_LINES: {
   options: InfraGrade[];
 }[] = [
   { lineId: 'mrt', code: 'M1', name: 'MRT Utara–Selatan', options: ['at-grade', 'elevated', 'underground'] },
+  { lineId: 'm2', code: 'M2', name: 'MRT Lingkar Kota', options: ['at-grade', 'elevated', 'underground'] },
   { lineId: 'lrt', code: 'L1', name: 'LRT Timur–Barat', options: ['at-grade', 'elevated', 'underground'] },
   { lineId: 'b1', code: 'B1', name: 'TransKota Utara', options: ['at-grade', 'brt'] },
   { lineId: 'b2', code: 'B2', name: 'TransKota Selatan', options: ['at-grade', 'brt'] },
@@ -203,7 +205,7 @@ export function lineInfraGrade(
 ): InfraGrade {
   const configured = infra[line.id];
   if (configured) return configured;
-  if (line.id === 'mrt') return 'elevated';
+  if (line.id === 'mrt' || line.id === 'm2') return 'elevated';
   if (policies.urbanPriority && (line.mode === 'bus' || line.mode === 'tram')) return 'brt';
   return 'at-grade';
 }
@@ -224,6 +226,7 @@ export const ZONE_DEMOGRAPHICS: Record<string, ZoneDemographics> = {
   'kampus utara': { population: 14500, jobs: 12000, downtown: true },
   'pasar lama': { population: 15000, jobs: 11000, downtown: true },
   'taman kota': { population: 11500, jobs: 7500, downtown: true },
+  'taman utara': { population: 11000, jobs: 8500, downtown: true },
   'harapan tengah': { population: 12500, jobs: 9500, downtown: true },
   'harapan barat': { population: 10500, jobs: 7200 },
   'harapan timur': { population: 11200, jobs: 7800 },
@@ -469,6 +472,7 @@ export function activeCarTrafficRatio(
   if (policies.ruralFleetBoost > 0) ratio -= policies.ruralFleetBoost * 0.08;
   if (policies.ruralNightService) ratio -= 0.08;
   if (infra.mrt && infra.mrt !== 'at-grade') ratio -= 0.08;
+  if (infra.m2 && infra.m2 !== 'at-grade') ratio -= 0.08;
   if (infra.lrt && infra.lrt !== 'at-grade') ratio -= 0.07;
   if (disruptions.rushHourGridlock) ratio += 0.22;
   return Math.max(0.18, Math.min(1, ratio));
@@ -508,7 +512,7 @@ export function computeBudgetSummary(
   }
   fareRevenueRp = Math.round(fareRevenueRp / 1000) * 1000;
 
-  const baseNetworkOps = 7200000;
+  const baseNetworkOps = 8000000;
   const fleetExtraOps = policies.ruralFleetBoost * 950000;
   const nightOps = policies.ruralNightService ? 1350000 : 0;
   const fareClearingOps = policies.integratedFare ? 1400000 : 0;
@@ -527,7 +531,7 @@ export function computeBudgetSummary(
   }
 
   const costBreakdown: BudgetLineItem[] = [
-    { label: 'Operasional dasar 9 lin transit', amountRp: baseNetworkOps },
+    { label: `Operasional dasar ${TRANSIT_LINES.length} lin transit`, amountRp: baseNetworkOps },
   ];
   if (fleetExtraOps > 0) {
     costBreakdown.push({ label: `Ekstra armada angkot (+${policies.ruralFleetBoost} unit/lin)`, amountRp: fleetExtraOps });

@@ -73,7 +73,7 @@ export interface PlanOptions {
 export function resolveLineInfra(line: Pick<LineDef, 'id' | 'mode'>, opts?: Pick<PlanOptions, 'infra' | 'urbanPriority'>): InfraGrade {
   const configured = opts?.infra?.[line.id];
   if (configured) return configured;
-  if (line.id === 'mrt') return 'elevated';
+  if (line.id === 'mrt' || line.id === 'm2') return 'elevated';
   if (opts?.urbanPriority && (line.mode === 'bus' || line.mode === 'tram')) return 'brt';
   return 'at-grade';
 }

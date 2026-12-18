@@ -896,7 +896,9 @@ export class GameEngine {
     const state = useGame.getState();
     state.completeTask(
       leg.mode === 'mrt'
-        ? 'mrt'
+        ? leg.lineId === 'm2'
+          ? 'ring'
+          : 'mrt'
         : leg.mode === 'lrt'
           ? 'lrt'
           : leg.mode === 'train'

@@ -258,6 +258,7 @@ function buildLine(cfg: LineConfig): LineDef {
 
 export const LINE_COLORS = {
   mrt: '#2563eb',
+  m2: '#7c3aed',
   lrt: '#0d9488',
   tram: '#dc2626',
   b1: '#ea580c',
@@ -268,13 +269,16 @@ export const LINE_COLORS = {
   k1: '#db2777',
 } as const;
 
-// grade-separated rail heights: MRT deck clears the at-grade L1 catenary wire (4.25 m),
-// LRT deck clears the MRT train roof (5.52 + 3.5 = 9.02 m) at the Persatuan crossing
-export const ELEVATED_DECK_Y = { mrt: 5.45, lrt: 10.4 } as const;
-export const ELEVATED_RAIL_Y = { mrt: 5.52, lrt: 10.47 } as const;
+// grade-separated rail heights, stacked where loops cross:
+// M1 clears the at-grade L1 catenary (4.25 m); M2 ring clears M1 elevated stations;
+// L1 elevated sits on top so it clears the M2 ring train roof at the inner-city crossings
+export const ELEVATED_DECK_Y = { mrt: 5.45, m2: 10.9, lrt: 15.8 } as const;
+export const ELEVATED_RAIL_Y = { mrt: 5.52, m2: 10.97, lrt: 15.87 } as const;
 
 export function elevatedRailY(lineId: string): number {
-  return lineId === 'lrt' ? ELEVATED_RAIL_Y.lrt : ELEVATED_RAIL_Y.mrt;
+  if (lineId === 'lrt') return ELEVATED_RAIL_Y.lrt;
+  if (lineId === 'm2') return ELEVATED_RAIL_Y.m2;
+  return ELEVATED_RAIL_Y.mrt;
 }
 
 function buildMrt(): LineDef {
@@ -315,6 +319,51 @@ function buildMrt(): LineDef {
     carH: 3.5,
     vehicleCount: 2,
     phases: [0.16, 0.66],
+  });
+}
+
+function buildRing(): LineDef {
+  const ringStop = (name: string, x: number, z: number): StopSpec => ({
+    name,
+    x,
+    z,
+    dir: 0,
+    toward: 'Loop Lingkar Kota',
+    canopy: true,
+  });
+  return buildLine({
+    id: 'm2',
+    code: 'M2',
+    name: 'MRT Lingkar Kota',
+    mode: 'mrt',
+    color: LINE_COLORS.m2,
+    isLoop: true,
+    pts: [
+      [-120, -120],
+      [120, -120],
+      [120, 120],
+      [-120, 120],
+    ],
+    stopSpecs: [
+      ringStop('Alun-Alun Utara', 24, -123.2),
+      ringStop('Harapan Tengah', 123.2, -68),
+      ringStop('Pusat Kota', 123.2, 28),
+      ringStop('Menara Lestari', 84, 123.2),
+      ringStop('Stasiun Selatan', 16, 123.2),
+      ringStop('Pasar Lama', -84, 123.2),
+      ringStop('Kampus Utara', -123.2, 28),
+      ringStop('Taman Utara', -96, -123.2),
+    ],
+    speed: 23.0,
+    dwell: 2.4,
+    cars: 2,
+    carLen: 14,
+    carGap: 0.7,
+    carW: 3.0,
+    carH: 3.5,
+    vehicleCount: 3,
+    phases: [0.06, 0.4, 0.74],
+    cornerRadius: 16,
   });
 }
 
@@ -613,7 +662,7 @@ function buildK1(): LineDef {
   });
 }
 
-export const LINES: LineDef[] = [buildMrt(), buildLrt(), buildK1(), buildTram(), buildB1(), buildB2(), buildD1(), buildD2(), buildD3()];
+export const LINES: LineDef[] = [buildMrt(), buildRing(), buildLrt(), buildK1(), buildTram(), buildB1(), buildB2(), buildD1(), buildD2(), buildD3()];
 
 export function getLine(id: string): LineDef {
   return LINES.find((l) => l.id === id)!;

@@ -375,7 +375,7 @@ function Hud({ engine }: { engine: GameEngine }) {
                     <div className="guide-main">
                       {waiting
                         ? `Menunggu ${activeJourney.lineCode} di ${activeJourney.boardStop}`
-                        : !tappedIn && (activeJourney.lineCode === 'K1' || activeJourney.lineCode === 'M1' || activeJourney.lineCode === 'L1')
+                        : !tappedIn && (activeJourney.lineCode === 'K1' || activeJourney.lineCode === 'M1' || activeJourney.lineCode === 'M2' || activeJourney.lineCode === 'L1')
                           ? `Tap-In dulu di Gerbang Tiket ${activeJourney.boardStop}`
                           : `${activeJourney.legIndex > 0 ? 'Pindah ke ' : 'Naik '}${activeJourney.lineCode} di ${activeJourney.boardStop}`}
                     </div>
@@ -590,7 +590,7 @@ function JourneyOverlay({ engine, onClose }: { engine: GameEngine; onClose: () =
   }, []);
   if (!picker) return null;
   const options = engine.getJourneyOptions(picker.stopId);
-  const isRailStation = picker.lineCode === 'K1' || picker.lineCode === 'M1' || picker.lineCode === 'L1';
+  const isRailStation = picker.lineCode === 'K1' || picker.lineCode === 'M1' || picker.lineCode === 'M2' || picker.lineCode === 'L1';
   const personaDef = getPersona(persona);
   return (
     <div className="overlay-backdrop" onClick={onClose}>
@@ -1243,7 +1243,7 @@ function HelpOverlay({ onClose }: { onClose: () => void }) {
             <ol className="help-steps">
               <li>Dekati halte, Mesin Tiket, atau Gerbang Tiket stasiun sesuai lingkaran berwarna di lantai.</li>
               <li>
-                Untuk Kereta (K1), MRT (M1), dan LRT (L1), gunakan Mesin Tiket untuk beli Tiket Terusan Harian (Rp18.000)
+                Untuk Kereta (K1), MRT (M1/M2), dan LRT (L1), gunakan Mesin Tiket untuk beli Tiket Terusan Harian (Rp18.000)
                 atau isi saldo, lalu Tap-In di Gerbang Tiket (<kbd>E</kbd>).
               </li>
               <li>
