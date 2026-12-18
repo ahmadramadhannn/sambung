@@ -640,7 +640,7 @@ function buildK1(): LineDef {
       [-415, 415],
     ],
     stopSpecs: [
-      { name: 'Stasiun Utara', x: 24, z: -410.5, dir: 0, toward: 'Loop Komuter', canopy: true },
+      { name: 'Stasiun Utara', x: 30, z: -410.5, dir: 0, toward: 'Loop Komuter', canopy: true },
       { name: 'Gerbang Kebun', x: 295, z: -410.5, dir: 0, toward: 'Loop Komuter', canopy: true },
       { name: 'Desa Rawa Indah', x: 619.5, z: 32, dir: 0, toward: 'Loop Komuter', canopy: true },
       { name: 'Gerbang Situ', x: 619.5, z: 320, dir: 0, toward: 'Loop Komuter', canopy: true },
