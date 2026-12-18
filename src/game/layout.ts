@@ -1046,8 +1046,10 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
   // boulevard lamps (within urban core + main rural gateway)
   for (let x = -421; x <= 421; x += 36) {
     if (nearUrbanRoad(x, 13)) continue;
-    lamps.push({ x, z: -9.2, rot: 0 });
-    lamps.push({ x, z: 9.2, rot: Math.PI });
+    for (const z of [-9.2, 9.2]) {
+      if (avoid.some((a) => Math.abs(x - a.x) < a.r + 1.0 && Math.abs(z - a.z) < a.r + 1.0)) continue;
+      lamps.push({ x, z, rot: z < 0 ? 0 : Math.PI });
+    }
   }
 
   const labels: LabelDef[] = [

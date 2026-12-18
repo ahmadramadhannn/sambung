@@ -288,19 +288,19 @@ function buildMrt(): LineDef {
   ];
   const LF = 720;
   const specs: StopSpec[] = [
-    { name: 'Stasiun Utara', x: 3.2, z: -360, dir: 0, toward: 'Stasiun Utara', sFixed: 0, canopy: true },
+    { name: 'Stasiun Utara', x: 3.2, z: -342, dir: 0, toward: 'Stasiun Utara', sFixed: 18, canopy: true },
   ];
-  // the Persatuan platforms step off the LRT crossing: southbound stops before it, northbound after it
+  // every platform steps off its crossing: southbound stops before it, northbound stops after it
   const mid: { name: string; z: number; zPos?: number; zNeg?: number }[] = [
-    { name: 'Alun-Alun Utara', z: -120 },
+    { name: 'Alun-Alun Utara', z: -120, zPos: -136, zNeg: -104 },
     { name: 'Persatuan', z: 0, zPos: -16, zNeg: 16 },
-    { name: 'Stasiun Selatan', z: 120 },
+    { name: 'Stasiun Selatan', z: 120, zPos: 104, zNeg: 136 },
   ];
   for (const st of mid) {
     specs.push({ name: st.name, x: 3.2, z: st.zPos ?? st.z, dir: 1, toward: 'Selatan Permai', sRange: [0, LF], canopy: true });
     specs.push({ name: st.name, x: -3.2, z: st.zNeg ?? st.z, dir: -1, toward: 'Stasiun Utara', sRange: [LF, LF * 2], canopy: true });
   }
-  specs.push({ name: 'Selatan Permai', x: 3.2, z: 360, dir: 0, toward: 'Selatan Permai', sFixed: LF, canopy: true });
+  specs.push({ name: 'Selatan Permai', x: 3.2, z: 342, dir: 0, toward: 'Selatan Permai', sFixed: 702, canopy: true });
   return buildLine({
     id: 'mrt',
     code: 'M1',

@@ -32,10 +32,12 @@ import { buildAmbient, type Ambient } from './ambient';
 import {
   buildCharacter,
   buildVehicle,
+  isRailCanopyStop,
   isRailMode,
   playerVehicleSeat,
   railStationLayout,
   stationColliders,
+  stationHouseAnchor,
   stopFrame,
   worldToStopLocal,
   RIDE_FLOOR_Y,
@@ -276,7 +278,15 @@ export class GameEngine {
     });
 
     const avoid: AvoidPoint[] = [];
-    for (const line of LINES) for (const st of line.stops) avoid.push({ x: st.x, z: st.z, r: line.mode === 'train' ? 14 : 4.5 });
+    for (const line of LINES) {
+      for (const st of line.stops) {
+        avoid.push({ x: st.x, z: st.z, r: line.mode === 'train' ? 14 : 4.5 });
+        if (isRailCanopyStop(st)) {
+          const house = stationHouseAnchor(st);
+          avoid.push({ x: house.x, z: house.z, r: 9.5 });
+        }
+      }
+    }
     for (const d of DOCK_DEFS) avoid.push({ x: d.x, z: d.z, r: 5 });
     for (const w of WARUNG_DEFS) avoid.push({ x: w.x, z: w.z, r: 4.5 });
     for (const f of FOUNTAIN_DEFS) avoid.push({ x: f.x, z: f.z, r: f.r + 2 });

@@ -993,6 +993,23 @@ function stopDz(stop: StopInfo): number {
   return stop.canopy ? -4.2 : -2.4;
 }
 
+/** Street-level concourse of metro/LRT stops sits on the sidewalk, this far outward from the track-side stop slot. */
+export const STREET_HOUSE_OUT = 5.3;
+
+export function isRailCanopyStop(stop: StopInfo): boolean {
+  return stop.canopy && isRailMode(stop.mode) && stop.mode !== 'train';
+}
+
+/** Stop-local x offset of the ground concourse (0 when the station house stays on the track median). */
+export function streetHouseLx(stop: StopInfo): number {
+  return isRailCanopyStop(stop) ? -stopFrame(stop).sideSign * STREET_HOUSE_OUT : 0;
+}
+
+/** World-space anchor (floor centre) of the street-level station house. */
+export function stationHouseAnchor(stop: StopInfo): { x: number; z: number } {
+  return stopLocal(stop, streetHouseLx(stop), stopDz(stop));
+}
+
 export interface GateFlapSpec {
   x: number;
   y: number;
@@ -1068,8 +1085,9 @@ export function railStationLayout(stop: StopInfo, groundY: number): RailStationL
   const ticketLz = isTrain ? TRAIN_HALL.ticketZ : 8.15;
   const gateU = isTrain ? TRAIN_HALL.gatePedU[1] : 0.05;
   const ticketU = isTrain ? TRAIN_HALL.ticketU : -0.88;
-  const gatePos = stopLocal(stop, s * gateU, dz + gateLz);
-  const ticketPos = stopLocal(stop, s * ticketU, dz + ticketLz);
+  const shiftLx = streetHouseLx(stop);
+  const gatePos = stopLocal(stop, shiftLx + s * gateU, dz + gateLz);
+  const ticketPos = stopLocal(stop, shiftLx + s * ticketU, dz + ticketLz);
   const signalPos = stopLocal(stop, -s * 1.95, dz - 17.4);
 
   const pedU = isTrain ? TRAIN_HALL.gatePedU : ([-1.24, -0.36, 0.98] as const);
@@ -1079,11 +1097,13 @@ export function railStationLayout(stop: StopInfo, groundY: number): RailStationL
   const hingeOff = isTrain ? TRAIN_HALL.gatePedHalfW + 0.01 : 0.11;
   const flapY = groundY + 0.62;
   const hinge = (lx: number, side: number, w: number): GateFlapSpec => {
-    const p = stopLocal(stop, lx, dz + gateLz);
+    const p = stopLocal(stop, shiftLx + lx, dz + gateLz);
     return { x: p.x, y: flapY, z: p.z, yaw, side, w };
   };
   const barrierMinU = isTrain ? TRAIN_HALL.backU + TRAIN_HALL.wallThick / 2 : -1.35;
   const barrierMaxU = isTrain ? TRAIN_HALL.trackU - TRAIN_HALL.wallThick / 2 : 1.1;
+  const barrierA = shiftLx + s * barrierMinU;
+  const barrierB = shiftLx + s * barrierMaxU;
 
   return {
     gateX: gatePos.x,
@@ -1093,8 +1113,8 @@ export function railStationLayout(stop: StopInfo, groundY: number): RailStationL
     signalX: signalPos.x,
     signalZ: signalPos.z,
     barrierLz: dz + gateLz,
-    barrierMinLx: Math.min(s * barrierMinU, s * barrierMaxU),
-    barrierMaxLx: Math.max(s * barrierMinU, s * barrierMaxU),
+    barrierMinLx: Math.min(barrierA, barrierB),
+    barrierMaxLx: Math.max(barrierA, barrierB),
     flaps: [
       hinge(s * (u0 + hingeOff), s, flapW[0]),
       hinge(s * (u1 - hingeOff), -s, flapW[1]),
@@ -1108,7 +1128,7 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
   const parts = emptyParts();
   const lc = cssHex(stop.lineColor);
   const { yaw, sideSign: s } = stopFrame(stop);
-  const base = trs(stop.x, groundY, stop.z, yaw).multiply(trs(0, 0, stopDz(stop)));
+  const base = trs(stop.x, groundY, stop.z, yaw).multiply(trs(streetHouseLx(stop), 0, stopDz(stop)));
   const L = (x: number, y: number, z: number, ry = 0, rx = 0, rz = 0) =>
     new Mat4().copy(base).multiply(trs(x, y, z, ry, 1, rx, rz));
   const W = (x: number, y: number, z: number): [number, number, number] => {
@@ -1614,7 +1634,8 @@ export function stationColliders(stops: readonly StopInfo[]): { boxes: ColliderD
   for (const stop of stops) {
     const { yaw, sideSign: s } = stopFrame(stop);
     const dz = stopDz(stop);
-    const at = (lx: number, lz: number) => stopLocal(stop, lx, dz + lz);
+    const shiftLx = streetHouseLx(stop);
+    const at = (lx: number, lz: number) => stopLocal(stop, shiftLx + lx, dz + lz);
     const addBox = (lx: number, lz: number, hw: number, hd: number) => {
       const p = at(lx, lz);
       boxes.push({ x: p.x, z: p.z, hw, hd, rot: yaw });

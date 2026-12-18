@@ -19,7 +19,9 @@ import {
   SpriteAtlas,
   StopArtAtlas,
   dockPropParts,
+  isRailCanopyStop,
   railStationLayout,
+  stationHouseAnchor,
   stopFrame,
   stopLocal,
   stopPropParts,
@@ -79,12 +81,12 @@ export interface CityVisuals {
 }
 
 const MRT_GALLERY_SEGMENTS: [number, number][] = [
-  [-340, -256],
-  [-224, -142],
-  [-98, -28],
-  [28, 98],
-  [142, 224],
-  [256, 340],
+  [-332, -256],
+  [-224, -152],
+  [-88, -28],
+  [28, 88],
+  [152, 224],
+  [256, 324],
 ];
 const LRT_GALLERY_SEGMENTS: [number, number][] = [
   [-282, -256],
@@ -705,6 +707,9 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
   let mrtUndergroundMesh: Mesh;
   let lrtUndergroundMesh: Mesh;
   let m2UndergroundMesh: Mesh;
+  let mrtAtGradeMesh: Mesh;
+  let lrtAtGradeMesh: Mesh;
+  let m2AtGradeMesh: Mesh;
   const elevatedStations: ElevatedStationAccess[] = [];
   const ringWallColliders: { cx: number; cz: number; hw: number; hd: number; cos: number; sin: number }[] = [];
   {
@@ -1013,6 +1018,28 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
       return m;
     };
 
+    // At-grade rail stops keep their street pavilion on the sidewalk, so the boarding platform sits
+    // track-side at the stop slot (same base frame as stopPropParts used before the pavilion moved).
+    const buildAtGradeStations = (stops: readonly StopInfo[], accentHex: number) => {
+      const gb = new GeoBuilder();
+      for (const stop of stops) {
+        const { yaw, sideSign: s } = stopFrame(stop);
+        const c = stopLocal(stop, 0, ELEV_STATION.centerLz);
+        const gy = getGroundY(world, stop.x, stop.z);
+        const base = trs(c.x, gy, c.z, yaw);
+        const L = (lx: number, y: number, lz: number) => new Mat4().copy(base).multiply(trs(lx, y, lz));
+        const padLx = -s * 0.65;
+        gb.add(boxGeo(4.42, 0.06, 12.92), L(padLx, 0.03, 0), 0x9aa3ad);
+        gb.add(boxGeo(4.3, 0.12, 12.8), L(padLx, 0.06, 0), 0xc7cdd5);
+        gb.add(boxGeo(0.34, 0.05, 12.6), L(padLx + s * 1.89, 0.135, 0), accentHex);
+        gb.add(boxGeo(0.12, 0.03, 11.9), L(padLx + s * 1.47, 0.135, 0), 0xf8fafc);
+      }
+      const m = solid(gfx, gb.build(), 0xffffff, { castShadow: false });
+      m.visible = false;
+      scene.addChild(m);
+      return m;
+    };
+
     mrtElevatedMesh = buildViaduct(
       'z',
       ELEVATED_DECK_Y.mrt,
@@ -1042,6 +1069,10 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
       m2ElevatedMesh = emptyRingMesh();
       m2UndergroundMesh = emptyRingMesh();
     }
+    const railCanopyStops = (id: string) => (lines.find((l) => l.id === id)?.stops ?? []).filter(isRailCanopyStop);
+    mrtAtGradeMesh = buildAtGradeStations(railCanopyStops('mrt'), 0x2563eb);
+    lrtAtGradeMesh = buildAtGradeStations(railCanopyStops('lrt'), 0x0d9488);
+    m2AtGradeMesh = ringLine ? buildAtGradeStations(railCanopyStops('m2'), 0x7c3aed) : emptyRingMesh();
 
     const railYByLine = { mrt: ELEVATED_RAIL_Y.mrt, lrt: ELEVATED_RAIL_Y.lrt, m2: ELEVATED_RAIL_Y.m2 } as const;
     for (const lineId of ['mrt', 'lrt', 'm2'] as const) {
@@ -1679,8 +1710,9 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
     const route: string[] = [];
     for (const stop of line.stops) if (!route.includes(stop.name)) route.push(stop.name);
     for (const stop of line.stops) {
-      const gy = getGroundY(world, stop.x, stop.z);
-      mergeProps(stop.x, stop.z, stopPropParts(stop, gy, line.name, route));
+      const house = stationHouseAnchor(stop);
+      const gy = getGroundY(world, house.x, house.z);
+      mergeProps(house.x, house.z, stopPropParts(stop, gy, line.name, route));
       const layout = railStationLayout(stop, gy);
       if (layout) {
         flapGroups.push({
@@ -1696,18 +1728,19 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
           // trackside block signal (Sinyal Blok) at the departure end of every K1 station
           const sx = layout.signalX;
           const sz = layout.signalZ;
+          const signalGy = getGroundY(world, stop.x, stop.z);
           const rot = Math.atan2(stop.tangentX, stop.tangentZ);
           const c = chunkAt(sx, sz);
-          c.detail.add(cylGeo(0.08, 0.1, 4.3, 8), trs(sx, gy + 2.15, sz), 0x475569);
-          c.detail.add(boxGeo(0.36, 0.78, 0.24), trs(sx, gy + 4.15, sz, rot), 0x0f172a);
+          c.detail.add(cylGeo(0.08, 0.1, 4.3, 8), trs(sx, signalGy + 2.15, sz), 0x475569);
+          c.detail.add(boxGeo(0.36, 0.78, 0.24), trs(sx, signalGy + 4.15, sz, rot), 0x0f172a);
 
           const red = solid(gfx, sphereGeo(0.11, 8, 6), 0xff2626, { emissive: 2.3 });
-          red.position.set(sx, gy + 4.32, sz);
+          red.position.set(sx, signalGy + 4.32, sz);
           red.visible = false;
           scene.addChild(red);
 
           const green = solid(gfx, sphereGeo(0.11, 8, 6), 0x22c55e, { emissive: 2.2 });
-          green.position.set(sx, gy + 3.98, sz);
+          green.position.set(sx, signalGy + 3.98, sz);
           green.visible = true;
           scene.addChild(green);
 
@@ -2107,6 +2140,9 @@ export function buildCity(gfx: Gfx, scene: Transform, world: WorldData, lines: L
       mrtUndergroundMesh.visible = mrtGrade === 'underground';
       lrtUndergroundMesh.visible = lrtGrade === 'underground';
       m2UndergroundMesh.visible = m2Grade === 'underground';
+      mrtAtGradeMesh.visible = mrtGrade === 'at-grade';
+      lrtAtGradeMesh.visible = lrtGrade === 'at-grade';
+      m2AtGradeMesh.visible = m2Grade === 'at-grade';
       mrtRailsMesh.visible = mrtGrade !== 'elevated';
       lrtRailsMesh.visible = lrtGrade !== 'elevated';
       m2RailsMesh.visible = m2Grade !== 'elevated';
