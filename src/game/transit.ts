@@ -496,7 +496,7 @@ function buildB2(): LineDef {
       { name: 'Selatan Timur', x: 351.5, z: 200, dir: 0, toward: 'Loop Selatan' },
       { name: 'Bundaran Selatan', x: 150, z: 351.5, dir: 0, toward: 'Loop Selatan' },
       { name: 'Selatan Permai', x: -20, z: 351.5, dir: 0, toward: 'Loop Selatan' },
-      { name: 'Taman Selatan', x: -300, z: 351.5, dir: 0, toward: 'Loop Selatan', sFixed: 1429.5 },
+      { name: 'Taman Selatan', x: -248.5, z: 330, dir: 0, toward: 'Loop Selatan' },
       { name: 'Pasar Lama', x: -231.5, z: 180, dir: 0, toward: 'Loop Selatan' },
     ],
     speed: 15.5,
