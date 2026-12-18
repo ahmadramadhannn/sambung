@@ -177,12 +177,11 @@ kbd {
   color: #04121f;
   background: linear-gradient(180deg, #7dd3fc, #38bdf8 55%, #0ea5e9);
   box-shadow: 0 12px 34px rgba(56, 189, 248, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.5);
-  transition: transform 0.15s ease, box-shadow 0.15s ease;
+  transition: transform 0.15s ease;
 }
 
 .start-btn:hover {
   transform: translateY(-2px);
-  box-shadow: 0 16px 44px rgba(56, 189, 248, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.5);
 }
 
 .start-btn:active {
@@ -201,6 +200,15 @@ kbd {
 }
 
 /* ---------- loading screen ---------- */
+
+.loading-screen {
+  background: #0a1324;
+}
+
+.loading-screen .start-card {
+  background: #0e1a30;
+  box-shadow: none;
+}
 
 .loading-card {
   width: min(420px, 100%);
