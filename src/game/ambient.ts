@@ -6,9 +6,10 @@ import { lineInfraGrade, type InfraConfig, type PolicyState } from './simulation
 import { instancedMesh, makeInstanced, setLitMaterial, type Gfx, type InstancedData, type RawGeo } from './render';
 import { buildCyclistParts, buildPedArm, buildPedHead, buildPedLeg, buildPedTorso, NPC_CYC_RIG } from './npc';
 import { solve2Bone, solveArmTarget } from './rig';
+import { SIGNAL_INTERSECTIONS, getSignalPhase } from './signals';
 
 export interface Ambient {
-  update(dt: number, camX: number, camZ: number, infra?: InfraConfig, policies?: PolicyState): void;
+  update(dt: number, camX: number, camZ: number, infra?: InfraConfig, policies?: PolicyState, signalTime?: number): void;
   resolveCollisions(x: number, z: number, r: number): [number, number];
   nearbyPeople(x: number, z: number, maxDist?: number): { commuters: number; peds: number; intensity: number };
 }
@@ -24,7 +25,7 @@ const PED_INSET = 1.7;
 const TRUNK_INSET = 4.4;
 const OUTER_PEDS = 3;
 const INNER_PEDS = 1;
-const CYCLISTS = 14;
+const CYCLISTS = 18;
 const BIKE_END = 446;
 // walkers and riders beyond this range collapse to a point: invisible, and skipped by the CPU loop
 const RANGE = 230;
@@ -124,6 +125,28 @@ interface StopCrowd {
   exitZ: number;
 }
 
+interface CrosswalkPed {
+  ix: number;
+  iz: number;
+  axis: 'ew' | 'ns';
+  ax: number;
+  az: number;
+  bx: number;
+  bz: number;
+  span: number;
+  t: number;
+  dir: 1 | -1;
+  crossing: boolean;
+  dwell: number;
+  speed: number;
+  phase: number;
+  x: number;
+  z: number;
+  yaw: number;
+  y: number;
+  hidden: boolean;
+}
+
 export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims: VehicleSim[] = []): Ambient {
   const gl = gfx.gl;
   const rng = mulberry32(20261216);
@@ -178,20 +201,107 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
       spawn(makeLoop(cx - 4.5, cz - 4.5, cx + 4.5, cz + 4.5), WORLD.innerH, INNER_PEDS);
     }
   }
+  // park & plaza strollers walking inner park paths
+  for (const b of world.blocks) {
+    if (b.kind === 'park' || b.kind === 'alun') {
+      const cx = (b.ix0 + b.ix1) / 2;
+      const cz = (b.iz0 + b.iz1) / 2;
+      spawn(makeLoop(cx - 12, cz - 12, cx + 12, cz + 12), WORLD.innerH, 3);
+    }
+  }
   // village pedestrians strolling along village lanes
   const villageWalks: [number, number, number, number, number][] = [
-    [-65, -635, 65, -550, 4],
+    [-65, -635, 65, -550, 5],
     [195, -640, 320, -555, 3],
     [-625, -455, -495, -378, 3],
-    [-630, -130, -500, 130, 4],
-    [-115, 625, 110, 710, 4],
-    [680, -145, 765, 145, 3],
-    [455, 632, 520, 702, 2],
+    [-630, -130, -500, 130, 5],
+    [-115, 625, 110, 710, 5],
+    [680, -145, 765, 145, 4],
+    [455, 632, 520, 702, 3],
   ];
   for (const [x0, z0, x1, z1, count] of villageWalks) {
     spawn(makeLoop(x0, z0, x1, z1), 0, count);
   }
   const NP = peds.length;
+
+  // ---------- signal-synced crosswalk pedestrians ----------
+  const crossWalkers: CrosswalkPed[] = [];
+  for (let si = 0; si < SIGNAL_INTERSECTIONS.length; si++) {
+    const sig = SIGNAL_INTERSECTIONS[si];
+    const isVillageHub =
+      sig.kind === 'urban' ||
+      (Math.abs(sig.x) === 600 && Math.abs(sig.z) <= 600) ||
+      (sig.x === 0 && Math.abs(sig.z) === 600) ||
+      (sig.x === 660 && (sig.z === 0 || Math.abs(sig.z) === 600));
+    if (!isVillageHub) continue;
+    const crossOff = sig.kind === 'urban' ? 8.3 : 7.05;
+    const spanHalf = sig.roadHalf + 1.5;
+    const baseY = sig.kind === 'urban' ? WORLD.slabH : 0;
+
+    if (sig.crossEw) {
+      const side = (si % 2 === 0 ? 1 : -1) as -1 | 1;
+      const cx = sig.x + side * crossOff;
+      const az = sig.z - spanHalf;
+      const bz = sig.z + spanHalf;
+      const startAtB = rng() < 0.5;
+      const dir: 1 | -1 = startAtB ? -1 : 1;
+      const t = startAtB ? 1 : 0;
+      const z = az + (bz - az) * t;
+      crossWalkers.push({
+        ix: sig.x,
+        iz: sig.z,
+        axis: 'ew',
+        ax: cx,
+        az,
+        bx: cx,
+        bz,
+        span: bz - az,
+        t,
+        dir,
+        crossing: false,
+        dwell: rng() * 2.5,
+        speed: 1.55 + rng() * 0.45,
+        phase: rng() * Math.PI * 2,
+        x: cx,
+        z,
+        yaw: dir > 0 ? 0 : Math.PI,
+        y: baseY,
+        hidden: false,
+      });
+    }
+    if (sig.crossNs) {
+      const side = (si % 2 === 0 ? -1 : 1) as -1 | 1;
+      const cz = sig.z + side * crossOff;
+      const ax = sig.x - spanHalf;
+      const bx = sig.x + spanHalf;
+      const startAtB = rng() < 0.5;
+      const dir: 1 | -1 = startAtB ? -1 : 1;
+      const t = startAtB ? 1 : 0;
+      const x = ax + (bx - ax) * t;
+      crossWalkers.push({
+        ix: sig.x,
+        iz: sig.z,
+        axis: 'ns',
+        ax,
+        az: cz,
+        bx,
+        bz: cz,
+        span: bx - ax,
+        t,
+        dir,
+        crossing: false,
+        dwell: rng() * 2.5,
+        speed: 1.55 + rng() * 0.45,
+        phase: rng() * Math.PI * 2,
+        x,
+        z: cz,
+        yaw: dir > 0 ? Math.PI / 2 : -Math.PI / 2,
+        y: baseY,
+        hidden: false,
+      });
+    }
+  }
+  const NW = crossWalkers.length;
 
   // ---------- commuters waiting on platforms and stepping on / off vehicles ----------
   const commuters: Commuter[] = [];
@@ -258,7 +368,7 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
     }
   }
   const NC = commuters.length;
-  const TOTAL = NP + NC;
+  const TOTAL = NP + NC + NW;
 
   // Pedestrians: every body region is one merged geometry per part. Tinted vertices take the
   // per-person instance colour (jacket / trousers / sleeve / hair) while baked vertices keep
@@ -410,7 +520,8 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
       while (d < -Math.PI) d += Math.PI * 2;
       p.yaw += d * (1 - Math.exp(-7 * dt));
       p.phase += dt * p.speed * 4.1;
-      pos.set(pt.x, p.y, pt.z);
+      const py = p.y === 0 ? getGroundY(world, pt.x, pt.z) : p.y;
+      pos.set(pt.x, py, pt.z);
       quat.fromAxisAngle(up, p.yaw);
       root.compose(quat, pos, one);
       const bob = Math.abs(Math.sin(p.phase)) * 0.018;
@@ -755,16 +866,107 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
     for (const d of headDs) d.flush();
   };
 
+  const updateCrossWalkers = (dt: number, camX: number, camZ: number, signalTime: number) => {
+    for (let k = 0; k < NW; k++) {
+      const idx = NP + NC + k;
+      const w = crossWalkers[k];
+      if (dt > 0) {
+        if (w.crossing) {
+          w.t += (w.dir * w.speed * dt) / w.span;
+          w.phase += dt * w.speed * 4.2;
+          if ((w.dir > 0 && w.t >= 1) || (w.dir < 0 && w.t <= 0)) {
+            w.t = w.dir > 0 ? 1 : 0;
+            w.crossing = false;
+            w.dir = (w.dir === 1 ? -1 : 1) as 1 | -1;
+            w.dwell = 2.0 + rng() * 3.2;
+          }
+        } else {
+          if (w.dwell > 0) w.dwell -= dt;
+          const phase = getSignalPhase(signalTime, w.ix, w.iz);
+          const green = w.axis === 'ew' ? phase.pedWalkAcrossEw : phase.pedWalkAcrossNs;
+          if (w.dwell <= 0 && green && phase.remaining > 2.2) {
+            w.crossing = true;
+          }
+        }
+        w.x = w.ax + (w.bx - w.ax) * w.t;
+        w.z = w.az + (w.bz - w.az) * w.t;
+        const targetYaw =
+          w.axis === 'ew'
+            ? w.dir > 0
+              ? 0
+              : Math.PI
+            : w.dir > 0
+              ? Math.PI / 2
+              : -Math.PI / 2;
+        let d = targetYaw - w.yaw;
+        while (d > Math.PI) d -= Math.PI * 2;
+        while (d < -Math.PI) d += Math.PI * 2;
+        w.yaw += d * (1 - Math.exp(-8 * dt));
+      }
+
+      if (Math.abs(w.x - camX) > RANGE || Math.abs(w.z - camZ) > RANGE) {
+        if (!w.hidden) {
+          w.hidden = true;
+          for (const d of pedBodyData) d.setMatrix(idx, zero);
+          headDs[pedHead[idx]].setMatrix(pedHeadSlot[idx], zero);
+        }
+        continue;
+      }
+      w.hidden = false;
+
+      const py = w.y === 0 || w.crossing ? getGroundY(world, w.x, w.z) : w.y;
+      pos.set(w.x, py, w.z);
+      quat.fromAxisAngle(up, w.yaw);
+      root.compose(quat, pos, one);
+
+      let swing = 0;
+      let armSwing = 0;
+      let bob = 0;
+      let headYaw = 0;
+      if (w.crossing) {
+        swing = Math.sin(w.phase) * 0.64;
+        armSwing = swing * 0.72;
+        bob = Math.abs(Math.sin(w.phase)) * 0.018;
+      } else {
+        const idleT = clock + w.phase;
+        bob = Math.sin(idleT * 1.4) * 0.005;
+        armSwing = Math.sin(idleT * 0.8) * 0.04;
+        headYaw = Math.sin(idleT * 0.85) * 0.38;
+      }
+
+      qLocal.identity();
+      posL.set(0, 0.76 + bob, 0);
+      torsoLocal.compose(qLocal, posL, one);
+      torsoLocal.multiply(root, torsoLocal);
+      torsoD.setMatrix(idx, torsoLocal);
+
+      qLocal.fromAxisAngle(up, headYaw);
+      posL.set(0, bob, 0);
+      headLocal.compose(qLocal, posL, one);
+      headLocal.multiply(root, headLocal);
+      headDs[pedHead[idx]].setMatrix(pedHeadSlot[idx], headLocal);
+
+      setSwing(legLD, idx, -0.105, 0.78, 0, swing);
+      setSwing(legRD, idx, 0.105, 0.78, 0, -swing);
+      setSwing(armLD, idx, -0.265, 1.38 + bob, 0, -armSwing);
+      setSwing(armRD, idx, 0.265, 1.38 + bob, 0, armSwing);
+    }
+    for (const d of pedBodyData) d.flush();
+    for (const d of headDs) d.flush();
+  };
+
   updatePeds(0, 0, 0);
   updateCommuters(0, 0, 0);
+  updateCrossWalkers(0, 0, 0, 0);
   updateCyclists(0, 0, 0);
 
   return {
-    update(dt, camX, camZ, infra, policies) {
+    update(dt, camX, camZ, infra, policies, signalTime = clock) {
       if (dt <= 0) return;
       clock += dt;
       updatePeds(dt, camX, camZ);
       updateCommuters(dt, camX, camZ, infra, policies);
+      updateCrossWalkers(dt, camX, camZ, signalTime);
       updateCyclists(dt, camX, camZ);
     },
     resolveCollisions(px, pz, r) {
@@ -782,6 +984,12 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
           if (c.zeroed || c.state === 'inside' || c.state === 'gone') continue;
           if (Math.abs(x - c.x) > 1.5 || Math.abs(z - c.z) > 1.5) continue;
           [x, z] = resolveCirclePoint(x, z, r, c.x, c.z, 0.26);
+        }
+        for (let k = 0; k < NW; k++) {
+          const w = crossWalkers[k];
+          if (w.hidden) continue;
+          if (Math.abs(x - w.x) > 1.5 || Math.abs(z - w.z) > 1.5) continue;
+          [x, z] = resolveCirclePoint(x, z, r, w.x, w.z, 0.28);
         }
         for (let i = 0; i < CYCLISTS; i++) {
           const c = cyclists[i];
@@ -812,6 +1020,16 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
         if (p.hidden) continue;
         const dx = p.x - px;
         const dz = p.z - pz;
+        const d2 = dx * dx + dz * dz;
+        if (d2 >= maxD2) continue;
+        pedCount++;
+        weight += (1 - Math.sqrt(d2) / maxDist) * 0.24;
+      }
+      for (let k = 0; k < NW; k++) {
+        const w = crossWalkers[k];
+        if (w.hidden) continue;
+        const dx = w.x - px;
+        const dz = w.z - pz;
         const d2 = dx * dx + dz * dz;
         if (d2 >= maxD2) continue;
         pedCount++;

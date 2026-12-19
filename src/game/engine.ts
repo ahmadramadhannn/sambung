@@ -99,6 +99,7 @@ import {
 import type { MapSource } from './minimap';
 import {
   disposeAmbientAudio,
+  playArrivalChime,
   playCrossingBell,
   playTapBeep,
   playTicketChime,
@@ -152,6 +153,7 @@ interface GateView {
   stop: StopInfo;
   ring: Mesh;
   role: 'in' | 'out';
+  elevatedOnly?: boolean;
 }
 
 interface RingView {
@@ -233,9 +235,15 @@ export class GameEngine {
 
   private player = { x: SPAWN.x, z: SPAWN.z, yaw: SPAWN.yaw, footY: 0, yOff: 0, vy: 0, air: false };
   private camYaw = SPAWN.yaw;
+  private camYawTarget = SPAWN.yaw;
   private camPitch = 0.24;
+  private camPitchTarget = 0.24;
   private camDist = CAM.dist;
   private camDistTarget = CAM.dist;
+  private readonly camPosSmooth = new Vec3(SPAWN.x, 4, SPAWN.z + 6);
+  private readonly camLookSmooth = new Vec3(SPAWN.x, 1.5, SPAWN.z);
+  private camSmoothInit = false;
+  private rideLookYaw = 0;
 
   private riding: { vehicleIdx: number } | null = null;
   private activeJourney: { plan: JourneyPlan; legIndex: number } | null = null;
@@ -243,6 +251,8 @@ export class GameEngine {
   private journeyNormalMin = 0;
   private journeyPaidRp = 0;
   private rideAlign = false;
+  private announcedApproachStopKey = '';
+  private announcedArriveStopKey = '';
   private waitingStop: StopInfo | null = null;
   private fastWait = false;
   private crowdingSkippedOnce = false;
@@ -421,6 +431,7 @@ export class GameEngine {
       this.player.z = savedPlayer.z;
       this.player.yaw = savedPlayer.yaw;
       this.camYaw = savedPlayer.yaw;
+      this.camYawTarget = savedPlayer.yaw;
       this.lastSafe = { ...savedPlayer };
     }
 
@@ -477,6 +488,16 @@ export class GameEngine {
             role: 'out',
             ring: makeRing(layout.gateOutX, layout.gateOutZ, 0x0ea5e9, true, 0.14),
           });
+          if ((stop.lineId === 'mrt' || stop.lineId === 'lrt') && isFourTrackStation(stop)) {
+            const endDir = stop.lineId === 'mrt' && stop.z < -300 ? 1 : -1;
+            const endPos = stopLocal(stop, 0, -4.2 + endDir * (12.8 * 0.5 + 12.8));
+            this.gateViews.push({
+              stop,
+              role: 'in',
+              elevatedOnly: true,
+              ring: makeRing(endPos.x, endPos.z, 0x10b981, true, 0.14),
+            });
+          }
           this.ticketViews.push({ stop, ring: makeRing(layout.ticketX, layout.ticketZ, 0x0ea5e9, true, 0.14) });
         }
       }
@@ -866,9 +887,11 @@ export class GameEngine {
     ) {
       return;
     }
-    this.camYaw -= e.movementX * CAM.sens;
-    this.camPitch += e.movementY * CAM.sens;
-    this.camPitch = Math.max(CAM.minPitch, Math.min(CAM.maxPitch, this.camPitch));
+    this.camYawTarget -= e.movementX * CAM.sens;
+    this.camPitchTarget = Math.max(CAM.minPitch, Math.min(CAM.maxPitch, this.camPitchTarget + e.movementY * CAM.sens));
+    if (this.riding) {
+      this.rideLookYaw = Math.max(-1.65, Math.min(1.65, this.rideLookYaw - e.movementX * CAM.sens * 0.9));
+    }
     if (e.movementX !== 0 || e.movementY !== 0) this.rideAlign = false;
   };
 
@@ -995,6 +1018,9 @@ export class GameEngine {
     if (isRailMode(stop.mode)) playTrainBell();
     this.riding = { vehicleIdx: vi };
     this.rideAlign = true;
+    this.rideLookYaw = 0;
+    this.announcedApproachStopKey = '';
+    this.announcedArriveStopKey = '';
     this.waitingStop = null;
     this.fastWait = false;
     this.crowdingSkippedOnce = false;
@@ -1041,6 +1067,10 @@ export class GameEngine {
     );
     this.player.yaw = Math.atan2(dropX - lookX, dropZ - lookZ);
     this.camYaw = this.player.yaw;
+    this.camYawTarget = this.player.yaw;
+    this.rideLookYaw = 0;
+    this.announcedApproachStopKey = '';
+    this.announcedArriveStopKey = '';
     this.lastSafe = { x: this.player.x, z: this.player.z, yaw: this.player.yaw };
     this.promptNow = null;
     this.targetNow = null;
@@ -1372,6 +1402,8 @@ export class GameEngine {
     this.player.air = false;
     this.player.yaw = faceYaw;
     this.camYaw = faceYaw;
+    this.camYawTarget = faceYaw;
+    this.camSmoothInit = false;
 
     if (this.onBike) {
       this.onBike = false;
@@ -1648,7 +1680,14 @@ export class GameEngine {
       }
     }
 
-    this.ambient.update(dt, this.camera.position.x, this.camera.position.z, latestSt.infra, latestSt.policies);
+    this.ambient.update(
+      dt,
+      this.camera.position.x,
+      this.camera.position.z,
+      latestSt.infra,
+      latestSt.policies,
+      this.visuals.getAnimTime(),
+    );
 
     if (playing && !uiBlocked) {
       this.updatePlayer(dt);
@@ -2069,11 +2108,14 @@ export class GameEngine {
       const gateRes = this.resolveFareGates(prevX, prevZ, nx, nz, r, !!st.tappedIn);
       nx = gateRes.x;
       nz = gateRes.z;
-      if (gateRes.blocked && this.time - this.lastGateBumpAt > 2.5) {
+      const infraGate = this.visuals.resolveInfraFareBarriers(prevX, prevZ, nx, nz, r, !!st.tappedIn, st.infra, prevElev);
+      nx = infraGate.x;
+      nz = infraGate.z;
+      if ((gateRes.blocked || infraGate.blocked) && this.time - this.lastGateBumpAt > 2.5) {
         this.lastGateBumpAt = this.time;
         st.pushToast('Gerbang terkunci — Tap-In Kartu Sambung di Pintu Masuk (E).', 'warn');
       }
-      if (gateRes.exited) st.tapOut();
+      if (gateRes.exited || infraGate.exited) st.tapOut();
     }
     // Elevated platforms/stairs are walkable, but block stepping through their floor/edges:
     // only the stair steps (≈0.29 m rise each) bridge ground and platform height.
@@ -2187,6 +2229,9 @@ export class GameEngine {
       const legStopId = this.activeJourney?.plan.legs[this.activeJourney.legIndex]?.fromStop.id;
       let bestGateD = Number.POSITIVE_INFINITY;
       for (const gv of this.gateViews) {
+        if (gv.elevatedOnly && lineInfraGrade({ id: gv.stop.lineId, mode: gv.stop.mode }, st.infra, st.policies) !== 'elevated') {
+          continue;
+        }
         const d = Math.hypot(px - gv.ring.position.x, pz - gv.ring.position.z);
         const allowTapOut = st.tappedIn && (gv.role === 'out' || legStopId !== gv.stop.id || d < 1.5);
         const allowUnpaid = !st.tappedIn;
@@ -2240,6 +2285,10 @@ export class GameEngine {
       }
     }
     for (const gv of this.gateViews) {
+      if (gv.elevatedOnly && lineInfraGrade({ id: gv.stop.lineId, mode: gv.stop.mode }, st.infra, st.policies) !== 'elevated') {
+        gv.ring.visible = false;
+        continue;
+      }
       const near = Math.hypot(px - gv.ring.position.x, pz - gv.ring.position.z) < 8;
       gv.ring.visible = near;
       if (near) setRing(gv.ring, gv.ring === targetRing ? pulse * 1.08 : pulse);
@@ -2720,16 +2769,20 @@ export class GameEngine {
     const first = st.perspective === 'first' && playing;
 
     if (!playing && st.phase === 'title') {
-      this.camYaw += dt * 0.07;
-      if (this.camPitch < 0.34) this.camPitch = damp(this.camPitch, 0.34, 1.5, dt);
+      this.camYawTarget += dt * 0.07;
+      if (this.camPitchTarget < 0.34) this.camPitchTarget = damp(this.camPitchTarget, 0.34, 1.5, dt);
     }
 
     if (this.riding && this.rideAlign) {
-      this.camYaw = dampAngle(this.camYaw, this.player.yaw, 5, dt);
-      if (Math.abs(Math.atan2(Math.sin(this.player.yaw - this.camYaw), Math.cos(this.player.yaw - this.camYaw))) < 0.03) {
+      this.camYawTarget = dampAngle(this.camYawTarget, this.player.yaw, 5, dt);
+      this.rideLookYaw = damp(this.rideLookYaw, 0, 5, dt);
+      if (Math.abs(Math.atan2(Math.sin(this.player.yaw - this.camYawTarget), Math.cos(this.player.yaw - this.camYawTarget))) < 0.03) {
         this.rideAlign = false;
       }
     }
+
+    this.camYaw = dampAngle(this.camYaw, this.camYawTarget, 26, dt);
+    this.camPitch = damp(this.camPitch, this.camPitchTarget, 26, dt);
 
     const lookX = Math.sin(this.camYaw) * Math.cos(this.camPitch);
     const lookY = -Math.sin(this.camPitch);
@@ -2740,12 +2793,14 @@ export class GameEngine {
       const ey = py + (this.riding ? 1.3 : CAM.eye);
       this.camera.position.set(px, ey, pz);
       this.camera.lookAt(this.lookVec.set(px + lookX, ey + lookY, pz + lookZ));
+      this.camPosSmooth.set(px, ey, pz);
+      this.camLookSmooth.set(px + lookX, ey + lookY, pz + lookZ);
+      this.camSmoothInit = true;
       return;
     }
 
     if (this.riding) {
-      // interior chase camera: behind the seat, pulled slightly into the aisle so the seated
-      // pose stays readable instead of being clipped by the window wall
+      // interior chase camera: allows subtle window look-around with mouse while keeping cabin centered
       const sim = this.vehicles[this.riding.vehicleIdx].sim;
       const line = sim.line;
       const fx = Math.sin(this.player.yaw);
@@ -2755,21 +2810,82 @@ export class GameEngine {
       const seat = playerVehicleSeat(line.mode, line.carLen, line.carW);
       const aisle = -seat.x * 0.55;
       const eyeOff = Math.min(1.55, line.carH - 0.6 - RIDE_FLOOR_Y);
-      this.camera.position.set(px + cx * aisle - fx * 3.55, py + eyeOff, pz + cz * aisle - fz * 3.55);
-      this.camera.lookAt(this.lookVec.set(px + cx * (aisle * 0.35) + fx * 7, py + 1.2, pz + cz * (aisle * 0.35) + fz * 7));
+      const viewYaw = this.player.yaw + this.rideLookYaw;
+      const vx = Math.sin(viewYaw);
+      const vz = Math.cos(viewYaw);
+      const targetPosX = px + cx * aisle - fx * 3.55;
+      const targetPosY = py + eyeOff + Math.max(-0.25, Math.min(0.32, (this.camPitch - 0.18) * 0.6));
+      const targetPosZ = pz + cz * aisle - fz * 3.55;
+      const targetLookX = px + cx * (aisle * 0.35) + vx * 7;
+      const targetLookY = py + 1.2 - Math.sin(this.camPitch - 0.18) * 2.2;
+      const targetLookZ = pz + cz * (aisle * 0.35) + vz * 7;
+
+      if (!this.camSmoothInit) {
+        this.camPosSmooth.set(targetPosX, targetPosY, targetPosZ);
+        this.camLookSmooth.set(targetLookX, targetLookY, targetLookZ);
+        this.camSmoothInit = true;
+      } else {
+        this.camPosSmooth.x = damp(this.camPosSmooth.x, targetPosX, 20, dt);
+        this.camPosSmooth.y = damp(this.camPosSmooth.y, targetPosY, 20, dt);
+        this.camPosSmooth.z = damp(this.camPosSmooth.z, targetPosZ, 20, dt);
+        this.camLookSmooth.x = damp(this.camLookSmooth.x, targetLookX, 22, dt);
+        this.camLookSmooth.y = damp(this.camLookSmooth.y, targetLookY, 22, dt);
+        this.camLookSmooth.z = damp(this.camLookSmooth.z, targetLookZ, 22, dt);
+      }
+      this.camera.position.copy(this.camPosSmooth);
+      this.camera.lookAt(this.camLookSmooth);
       return;
     }
 
     this.camDist = damp(this.camDist, this.camDistTarget, 10, dt);
-    // a little dip in the camera as the knees absorb the landing
     const kick = this.landKick;
     const tx = px;
-    const ty = py + CAM.thirdH - (this.riding ? 0 : kick * 0.07);
+    const ty = py + CAM.thirdH - kick * 0.07;
     const tz = pz;
-    this.camera.position.set(tx - lookX * this.camDist, ty - lookY * this.camDist, tz - lookZ * this.camDist);
-    const minY = getGroundY(this.world, this.camera.position.x, this.camera.position.z) + 0.4;
-    if (this.camera.position.y < minY) this.camera.position.y = minY;
-    this.camera.lookAt(this.lookVec.set(tx, ty, tz));
+
+    // Collision-aware camera pullback: avoid clipping inside city buildings or underground terrain
+    let safeDist = this.camDist;
+    const raySamples = 6;
+    for (let s = 1; s <= raySamples; s++) {
+      const f = s / raySamples;
+      const dCheck = this.camDist * f;
+      const sx = tx - lookX * dCheck;
+      const sy = ty - lookY * dCheck;
+      const sz = tz - lookZ * dCheck;
+      let hit = false;
+      for (const b of this.world.buildings) {
+        if (sy <= WORLD.innerH + b.h + 0.35 && Math.abs(sx - b.x) < b.hw + 0.45 && Math.abs(sz - b.z) < b.hd + 0.45) {
+          hit = true;
+          break;
+        }
+      }
+      if (hit) {
+        safeDist = Math.max(1.35, dCheck - 0.5);
+        break;
+      }
+    }
+
+    let targetCamX = tx - lookX * safeDist;
+    let targetCamY = ty - lookY * safeDist;
+    let targetCamZ = tz - lookZ * safeDist;
+    const minY = getGroundY(this.world, targetCamX, targetCamZ) + 0.45;
+    if (targetCamY < minY) targetCamY = minY;
+
+    if (!this.camSmoothInit) {
+      this.camPosSmooth.set(targetCamX, targetCamY, targetCamZ);
+      this.camLookSmooth.set(tx, ty, tz);
+      this.camSmoothInit = true;
+    } else {
+      this.camPosSmooth.x = damp(this.camPosSmooth.x, targetCamX, 24, dt);
+      this.camPosSmooth.y = damp(this.camPosSmooth.y, targetCamY, 20, dt);
+      this.camPosSmooth.z = damp(this.camPosSmooth.z, targetCamZ, 24, dt);
+      this.camLookSmooth.x = damp(this.camLookSmooth.x, tx, 28, dt);
+      this.camLookSmooth.y = damp(this.camLookSmooth.y, ty, 24, dt);
+      this.camLookSmooth.z = damp(this.camLookSmooth.z, tz, 28, dt);
+    }
+
+    this.camera.position.copy(this.camPosSmooth);
+    this.camera.lookAt(this.camLookSmooth);
   }
 
   private checkMissionProgress() {
@@ -2979,10 +3095,68 @@ export class GameEngine {
     let ride: RideState | null = null;
     const journey = this.activeJourney;
     const journeyLeg = journey?.plan.legs[journey.legIndex];
+    const stNow = useGame.getState();
     if (this.riding) {
       const sim = this.vehicles[this.riding.vehicleIdx].sim;
-      const stops = sim.line.stops;
-      const next = sim.atStop ? stops[(sim.nextIdx + 1) % stops.length] : stops[sim.nextIdx];
+      const stops = sim.altTrack ? sim.altTrack.stops.map((item) => item.stop) : sim.line.stops;
+      const stopS = sim.altTrack ? sim.altTrack.stops.map((item) => item.s) : sim.line.stops.map((s) => s.s);
+      const trackLen = sim.altTrack ? sim.altTrack.path.length : sim.line.length;
+      const nextIdx = sim.atStop ? (sim.nextIdx + 1) % stops.length : sim.nextIdx;
+      const next = stops[nextIdx];
+      const nextS = stopS[nextIdx];
+      const spd = effectiveLineSpeed(sim.line, stNow.policies, stNow.disruptions, stNow.infra, stNow.weather);
+      const distToNext = sim.atStop ? 0 : (((nextS - sim.s) % trackLen) + trackLen) % trackLen;
+      const etaSec = sim.atStop ? Math.max(0, Math.ceil(sim.dwell)) : Math.max(1, Math.round(distToNext / Math.max(1, spd)));
+
+      const isFinalLeg = journey ? journey.legIndex === journey.plan.legs.length - 1 : true;
+      const targetStopId = journeyLeg?.toStop.id;
+      const focusStopId = sim.atStop ? sim.atStop.id : next.id;
+      const isTarget = !!targetStopId && focusStopId === targetStopId;
+      const isTransferStop = isTarget && !isFinalLeg;
+      const atDestination = !!sim.atStop && isTarget && isFinalLeg;
+      const transferToCode = isTransferStop && journey ? journey.plan.legs[journey.legIndex + 1]?.code : undefined;
+      const approaching = !sim.atStop && etaSec <= 7;
+
+      const upcomingStops = [];
+      for (let k = 0; k < Math.min(3, stops.length); k++) {
+        const sObj = stops[(nextIdx + k) % stops.length];
+        upcomingStops.push({
+          id: sObj.id,
+          name: sObj.name,
+          isDestination: !!targetStopId && sObj.id === targetStopId && isFinalLeg,
+          isTransfer: !!targetStopId && sObj.id === targetStopId && !isFinalLeg,
+        });
+      }
+
+      if (stNow.phase === 'playing') {
+        if (approaching && isTarget) {
+          const appKey = `${journey?.legIndex ?? 0}|${next.id}`;
+          if (appKey !== this.announcedApproachStopKey) {
+            this.announcedApproachStopKey = appKey;
+            if (!stNow.ambientMuted) playArrivalChime(isTransferStop ? 'transfer' : 'approach');
+            stNow.pushToast(
+              isTransferStop
+                ? `Segera tiba di ${next.name} — siapkan pindah ke ${transferToCode}`
+                : `Segera tiba di tujuan ${next.name} — bersiap turun`,
+              'info',
+            );
+          }
+        }
+        if (sim.atStop && isTarget) {
+          const arrKey = `${journey?.legIndex ?? 0}|${sim.atStop.id}`;
+          if (arrKey !== this.announcedArriveStopKey) {
+            this.announcedArriveStopKey = arrKey;
+            if (!stNow.ambientMuted) playArrivalChime(isTransferStop ? 'transfer' : 'arrive');
+            stNow.pushToast(
+              isTransferStop
+                ? `Tiba di ${sim.atStop.name} · Tekan E untuk turun & transit ke ${transferToCode}`
+                : `Tiba di tujuan ${sim.atStop.name} · Tekan E untuk turun`,
+              'success',
+            );
+          }
+        }
+      }
+
       ride = {
         code: sim.line.code,
         name: sim.line.name,
@@ -2990,12 +3164,20 @@ export class GameEngine {
         modeLabel: MODE_LABEL[sim.line.mode],
         nextStop: next.name,
         atStop: sim.atStop ? sim.atStop.name : null,
-        destinationName: journey?.plan.destinationName ?? sim.line.stops[sim.nextIdx].name,
+        etaSec,
+        approaching,
+        atDestination,
+        isTransferStop,
+        transferToCode,
+        upcomingStops,
+        destinationName: journey?.plan.destinationName ?? next.name,
         legIndex: journey?.legIndex ?? 0,
         legCount: journey?.plan.legs.length ?? 1,
       };
     }
-    const rKey = ride ? `${ride.code}|${ride.nextStop}|${ride.atStop ?? ''}|${ride.destinationName}|${ride.legIndex}` : '';
+    const rKey = ride
+      ? `${ride.code}|${ride.nextStop}|${ride.atStop ?? ''}|${ride.etaSec}|${ride.approaching ? 1 : 0}|${ride.atDestination ? 1 : 0}|${ride.destinationName}|${ride.legIndex}`
+      : '';
     if (rKey !== this.lastRideKey) {
       this.lastRideKey = rKey;
       useGame.setState({ riding: ride });

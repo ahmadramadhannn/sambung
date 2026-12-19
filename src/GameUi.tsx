@@ -31,27 +31,65 @@ function rankFor(points: number): string {
   return 'Warga Sambung';
 }
 
-// These isolated subscriptions keep the per-frame clock tick from re-rendering the whole HUD.
-function ClockChip() {
+// Isolated clock+comfort+wallet telemetry subscription so 1s clock ticks don't re-render the whole HUD.
+function TelemetryPanel({
+  city,
+  area,
+  wallet,
+  personaLabel,
+  messyMode,
+  alertText,
+  onBike,
+  tappedIn,
+  dayPassActive,
+  ridingCode,
+}: {
+  city: string;
+  area: string;
+  wallet: number;
+  personaLabel: string | null;
+  messyMode: boolean;
+  alertText: string | null;
+  onBike: boolean;
+  tappedIn: string | null;
+  dayPassActive: boolean;
+  ridingCode: string | null;
+}) {
   const minute = useGame((s) => Math.floor(s.clockMinutes));
   const weather = useGame((s) => s.weather);
   const ruralNightService = useGame((s) => s.policies.ruralNightService);
+  const comfort = useGame((s) => s.comfort);
+
   const mDay = ((minute % 1440) + 1440) % 1440;
   const ruralClosed = mDay >= 19 * 60 && !ruralNightService;
-  return (
-    <div className={`clock-chip ${weather === 'rain' ? 'clock-rain' : ''}`}>
-      <b>{formatClock(minute)}</b>
-      <span>{weather === 'rain' ? 'Hujan' : mDay >= 17 * 60 + 30 && mDay < 19 * 60 ? 'Senja' : mDay >= 19 * 60 || mDay < 5 * 60 + 30 ? 'Malam' : 'Cerah'}</span>
-      {ruralClosed && <em className="clock-warn">Angkot tutup</em>}
-    </div>
-  );
-}
+  const skyLabel =
+    weather === 'rain'
+      ? 'Hujan'
+      : mDay >= 17 * 60 + 30 && mDay < 19 * 60
+        ? 'Senja'
+        : mDay >= 19 * 60 || mDay < 5 * 60 + 30
+          ? 'Malam'
+          : 'Cerah';
 
-function ComfortChip() {
-  const comfort = useGame((s) => s.comfort);
+  const hasTags = !!(personaLabel || messyMode || alertText || onBike || tappedIn || dayPassActive || ridingCode || ruralClosed);
+
   return (
-    <div className={`comfort-chip tone-${comfort.tone} ${comfort.fatigued ? 'is-fatigued' : ''}`}>
-      <div className="comfort-row">
+    <div className={`hud-card comfort-tone-${comfort.tone} ${comfort.fatigued ? 'is-fatigued' : ''}`}>
+      <div className="hud-card-top">
+        <div className="hud-loc">
+          <span className="loc-dot" />
+          <div>
+            <div className="loc-city">{city}</div>
+            <div className="loc-area">{area}</div>
+          </div>
+        </div>
+        <div className={`hud-clock ${weather === 'rain' ? 'is-rain' : ''}`}>
+          <b>{formatClock(minute)}</b>
+          <span>{skyLabel}</span>
+        </div>
+      </div>
+
+      <div className="hud-comfort-line">
         <b>{comfort.feelsLikeC}°C</b>
         <span className="comfort-meta">
           {comfort.surfaceLabel} · {comfort.coverLabel}
@@ -61,6 +99,24 @@ function ComfortChip() {
       <div className="comfort-track">
         <div className="comfort-fill" style={{ width: `${Math.max(0, Math.min(100, comfort.level))}%` }} />
       </div>
+
+      <div className="hud-wallet-row">
+        <span className="hud-wallet-label">Saldo</span>
+        <b className="hud-wallet-val">{formatRupiah(wallet)}</b>
+        {dayPassActive && <span className="hud-tag tag-pass">Terusan Aktif</span>}
+        {tappedIn && <span className="hud-tag tag-tapin">Tap-In · {tappedIn}</span>}
+      </div>
+
+      {hasTags && (personaLabel || messyMode || alertText || onBike || ridingCode || ruralClosed) && (
+        <div className="hud-tag-row">
+          {ridingCode && <span className="hud-tag tag-ride">Armada {ridingCode}</span>}
+          {onBike && <span className="hud-tag tag-bike">Sepeda</span>}
+          {personaLabel && <span className="hud-tag tag-persona">{personaLabel}</span>}
+          {messyMode && <span className="hud-tag tag-messy">Dunia Nyata</span>}
+          {ruralClosed && <span className="hud-tag tag-alert">Angkot tutup</span>}
+          {alertText && <span className="hud-tag tag-alert">{alertText}</span>}
+        </div>
+      )}
     </div>
   );
 }
@@ -162,43 +218,31 @@ export function GameHud({ engine }: { engine: GameEngine }) {
   const anyModal = showMap || showHelp || showMissions || showScorecard || !!journeyPicker;
 
   const personaDef = getPersona(persona);
-  const anyDisruption = disruptions.floodCisambung || disruptions.lrtSignalFault || disruptions.rushHourGridlock;
+  const alertText = disruptions.floodCisambung
+    ? 'Banjir Cisambung · D2 Putus'
+    : disruptions.lrtSignalFault
+      ? 'Gangguan Sinyal LRT L1'
+      : disruptions.rushHourGridlock
+        ? 'Macet Jam Sibuk'
+        : null;
 
   return (
     <>
       {playing && (
         <div className="hud">
           <div className="hud-top-left">
-            <div className="loc-chip">
-              <span className="loc-dot" />
-              <div>
-                <div className="loc-city">{city}</div>
-                <div className="loc-area">{area}</div>
-              </div>
-            </div>
-
-            <ClockChip />
-            <ComfortChip />
-
-            {persona !== 'umum' && <div className="mode-chip mode-persona">Profil · {personaDef.badge}</div>}
-            {messyMode && <div className="mode-chip mode-messy">Mode Dunia Nyata</div>}
-            {anyDisruption && (
-              <div className="mode-chip mode-alert">
-                {disruptions.floodCisambung
-                  ? 'Banjir Cisambung · D2 Putus'
-                  : disruptions.lrtSignalFault
-                    ? 'Gangguan Sinyal LRT L1'
-                    : 'Macet Jam Sibuk'}
-              </div>
-            )}
-            {onBike && <div className="mode-chip mode-bike">Sepeda bersama</div>}
-            {tappedIn && <div className="mode-chip mode-tapin">Kartu Tap-In · {tappedIn}</div>}
-            {dayPassActive && <div className="mode-chip mode-pass">Tiket Terusan Aktif</div>}
-            {riding && (
-              <div className="mode-chip mode-ride" style={{ borderColor: riding.color }}>
-                Dalam {riding.modeLabel} {riding.code}
-              </div>
-            )}
+            <TelemetryPanel
+              city={city}
+              area={area}
+              wallet={wallet}
+              personaLabel={persona !== 'umum' ? personaDef.badge : null}
+              messyMode={messyMode}
+              alertText={alertText}
+              onBike={onBike}
+              tappedIn={tappedIn}
+              dayPassActive={dayPassActive}
+              ridingCode={riding ? `${riding.modeLabel} ${riding.code}` : null}
+            />
 
             {activeMission && <MissionChip activeMission={activeMission} onCancel={() => cancelMission()} />}
 
@@ -218,11 +262,6 @@ export function GameHud({ engine }: { engine: GameEngine }) {
                 </button>
               </div>
             )}
-
-            <div className="wallet-chip">
-              <span>Saldo</span>
-              <b>{formatRupiah(wallet)}</b>
-            </div>
           </div>
 
           <div className="hud-top-right">
@@ -411,6 +450,7 @@ export function GameHud({ engine }: { engine: GameEngine }) {
           )}
 
           <div className="hud-bottom-center">
+            {!locked && !anyModal && <div className="lock-hint">Klik di layar untuk mengunci kursor &amp; melanjutkan</div>}
             {waiting && (
               <div className="waiting-pill">
                 <span className="spinner" />
@@ -418,17 +458,44 @@ export function GameHud({ engine }: { engine: GameEngine }) {
               </div>
             )}
             {riding && (
-              <div className="ride-bar">
+              <div className={`ride-bar ${riding.atDestination ? 'is-dest' : riding.approaching ? 'is-approaching' : ''}`}>
                 <span className="ride-badge" style={{ background: riding.color }}>
                   {riding.code}
                 </span>
                 <div className="ride-info">
-                  <div className="ride-name">{riding.name}</div>
-                  <div className="ride-next">
-                    {riding.atStop ? `Berhenti di ${riding.atStop}` : `Stasiun berikutnya: ${riding.nextStop}`}
+                  <div className="ride-head-row">
+                    <span className="ride-name">{riding.name}</span>
+                    <span className={`ride-eta ${riding.atStop ? 'is-here' : riding.approaching ? 'is-near' : ''}`}>
+                      {riding.atStop ? 'Tiba' : `${riding.etaSec} dtk`}
+                    </span>
                   </div>
+                  <div className="ride-next">
+                    {riding.atStop
+                      ? riding.atDestination
+                        ? `Tiba di tujuan: ${riding.atStop}`
+                        : riding.isTransferStop
+                          ? `Tiba di ${riding.atStop} · Transit ke ${riding.transferToCode}`
+                          : `Berhenti di ${riding.atStop}`
+                      : riding.approaching
+                        ? `Segera tiba: ${riding.nextStop}`
+                        : `Berikutnya: ${riding.nextStop}`}
+                  </div>
+                  {riding.upcomingStops.length > 0 && (
+                    <div className="ride-strip">
+                      {riding.upcomingStops.map((stItem, idx) => (
+                        <span
+                          key={`${stItem.id}-${idx}`}
+                          className={`ride-stop-node ${idx === 0 ? 'is-next' : ''} ${stItem.isDestination ? 'is-goal' : ''} ${stItem.isTransfer ? 'is-xfer' : ''}`}
+                        >
+                          <i className="ride-stop-dot" />
+                          <span>{stItem.name}</span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
                   <div className="ride-destination">
-                    Tujuan {riding.destinationName} · leg {riding.legIndex + 1}/{riding.legCount}
+                    Tujuan {riding.destinationName}
+                    {riding.legCount > 1 ? ` · Etape ${riding.legIndex + 1}/${riding.legCount}` : ''}
                   </div>
                 </div>
               </div>
@@ -489,8 +556,6 @@ export function GameHud({ engine }: { engine: GameEngine }) {
               <kbd>N</kbd> {ambientMuted ? 'suara mati' : 'suara'}
             </div>
           </div>
-
-          {!locked && !anyModal && <div className="lock-hint">Klik di layar untuk mengunci kursor &amp; melanjutkan</div>}
         </div>
       )}
 

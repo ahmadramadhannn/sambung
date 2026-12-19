@@ -1009,7 +1009,7 @@ export function stopPeopleSpots(stop: StopInfo): StopPeopleSpots {
   const door = stopLocal(stop, sideSign * lateral, frontDoorS(stop.mode, dim.len));
   const exit = stopLocal(
     stop,
-    streetHouseLx(stop) + sideSign * (stop.mode === 'train' ? 1.7 : stop.canopy ? 0.8 : 0.05),
+    streetHouseLx(stop) + sideSign * (stop.mode === 'train' ? TRAIN_HALL.exitCenterU : stop.canopy ? 0.8 : 0.05),
     dz + (stop.mode === 'train' ? 7.45 : stop.canopy ? 6.15 : 2.75),
   );
   return { wait, door, exit };
@@ -1106,15 +1106,15 @@ export const TRAIN_HALL = {
   inInnerU: -2.1,
   doorCenterU: -4.85,
   doorHalf: 1.4,
-  // Exit (Keluar) Wing: u = 0.1 .. 3.3 (physically separated by a 2.2 m courtyard breezeway -2.1 .. +0.1)
+  // Exit (Keluar) Wing: u = 0.1 .. 2.7 (physically separated by a 2.2 m courtyard breezeway -2.1 .. +0.1, clears Track 1 trains)
   outInnerU: 0.1,
-  trackU: 3.3,
-  exitCenterU: 1.7,
-  exitDoorHalf: 1.05,
+  trackU: 2.7,
+  exitCenterU: 1.4,
+  exitDoorHalf: 0.95,
   wallThick: 0.24,
   // Dedicated Entrance vs Exit gate pedestal lines
   inGatePedU: [-6.95, -5.05, -3.15] as const,
-  outGatePedU: [0.45, 1.7, 2.95] as const,
+  outGatePedU: [0.42, 1.4, 2.38] as const,
   gatePedHalfW: 0.11,
   gatePedHalfD: 0.62,
   ticketU: -7.1,
@@ -1168,7 +1168,7 @@ export function railStationLayout(stop: StopInfo, groundY: number): RailStationL
   const outPeds = isTrain ? TRAIN_HALL.outGatePedU : METRO_CONCOURSE.outGatePedU;
   const hingeOff = isTrain ? TRAIN_HALL.gatePedHalfW + 0.01 : 0.11;
   const flapWIn = isTrain ? 0.8 : 0.56;
-  const flapWOut = isTrain ? 0.48 : 0.48;
+  const flapWOut = isTrain ? 0.36 : 0.48;
   const flapY = groundY + 0.62;
   const hinge = (lx: number, side: number, w: number, role: 'in' | 'out'): GateFlapSpec => {
     const p = stopLocal(stop, shiftLx + lx, dz + gateLz);
@@ -1319,18 +1319,30 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
     badge(pylonLx, pylonH + 0.44, pylonZ, isMrtStop || isTrainStop ? 0.82 : 0.62);
 
     if (isMrtStop) {
-      // half-height metro platform screen doors along the track edge (leaving door gaps clear)
+      // half-height metro platform screen doors along the track edge (plus glazed door panels so track edge stays enclosed)
       const edgeX = s * (pw / 2 - 0.14);
       for (const [z0, z1] of [
-        [-6.1, -3.9],
+        [-6.32, -3.9],
         [-2.2, 2.2],
-        [4.0, 6.1],
+        [4.0, 6.32],
       ]) {
         const lenS = z1 - z0;
         const midZ = (z0 + z1) / 2;
         add(boxGeo(0.12, 0.42, lenS), L(edgeX, 0.33, midZ), steel);
         parts.glass.add(boxGeo(0.05, 0.72, lenS - 0.12), L(edgeX, 0.9, midZ));
         add(boxGeo(0.09, 0.06, lenS), L(edgeX, 1.28, midZ), lc);
+      }
+      if (isFourTrackStation(stop)) {
+        for (const [z0, z1] of [
+          [-3.9, -2.2],
+          [2.2, 4.0],
+        ]) {
+          const lenS = z1 - z0;
+          const midZ = (z0 + z1) / 2;
+          add(boxGeo(0.1, 0.36, lenS), L(edgeX, 0.3, midZ), steel);
+          parts.glass.add(boxGeo(0.05, 0.74, lenS - 0.06), L(edgeX, 0.86, midZ));
+          add(boxGeo(0.08, 0.06, lenS), L(edgeX, 1.24, midZ), lc);
+        }
       }
     }
 
@@ -1399,17 +1411,7 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
       }
 
       if (isTrainStop) {
-        // perimeter platform safety railings along back and north/south ends of K1 station
-        const railBackX = -s * (pw / 2 - 0.14);
-        add(boxGeo(0.08, 0.08, 21.8), L(railBackX, 0.98, -5.5), alu);
-        add(boxGeo(0.08, 0.06, 21.8), L(railBackX, 0.55, -5.5), steelMid);
-        for (let rz = -16.2; rz <= 5.2; rz += 2.65) {
-          add(boxGeo(0.1, 0.92, 0.1), L(railBackX, 0.56, rz), steel);
-        }
-        add(boxGeo(pw - 0.3, 0.08, 0.08), L(0, 0.98, -16.35), alu);
-        add(boxGeo(pw - 0.3, 0.06, 0.08), L(0, 0.55, -16.35), steelMid);
-
-        // ================= K1 station complex: SEPARATE ENTRANCE WING & EXIT PAVILION =================
+        // ================= K1 station complex: ENCLOSED PERIMETER + SEPARATE ENTRANCE WING & EXIT PAVILION =================
         const H = TRAIN_HALL;
         const Y = H.floorTop;
         const wallC = H.wallThick;
@@ -1421,6 +1423,33 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
         const exitWall = 0xe2e8f0;
         const lowerWall = 0x475569;
 
+        const addSafetyFence = (u0: number, z0: number, u1: number, z1: number, accent = lc, topY = 1.28) => {
+          const du = u1 - u0;
+          const dzSpan = z1 - z0;
+          const alongU = Math.abs(du) >= Math.abs(dzSpan);
+          const lenF = alongU ? Math.abs(du) : Math.abs(dzSpan);
+          if (lenF < 0.08) return;
+          const mu = (u0 + u1) * 0.5;
+          const mz = (z0 + z1) * 0.5;
+          const sx = alongU ? lenF : 0.1;
+          const sz = alongU ? 0.1 : lenF;
+          add(boxGeo(sx, 0.38, sz), Lu(mu, 0.31, mz), steel);
+          parts.glass.add(boxGeo(alongU ? Math.max(0.05, sx - 0.08) : 0.05, topY - 0.56, alongU ? 0.05 : Math.max(0.05, sz - 0.08)), Lu(mu, 0.5 + (topY - 0.56) * 0.5, mz));
+          add(boxGeo(sx + 0.02, 0.07, sz + 0.02), Lu(mu, topY - 0.035, mz), accent);
+          const posts = Math.max(2, Math.round(lenF / 2.6) + 1);
+          for (let i = 0; i < posts; i++) {
+            const t = posts === 1 ? 0.5 : i / (posts - 1);
+            add(boxGeo(0.1, topY - 0.12, 0.1), Lu(u0 + du * t, 0.12 + (topY - 0.12) * 0.5, z0 + dzSpan * t), steel);
+          }
+        };
+
+        // Perimeter safety barriers on Peron 1: back fence, north end fence, & full track-facing PSD safety screen
+        const backRailU = -(pw / 2 - 0.14);
+        const frontPsdU = pw / 2 - 0.09;
+        addSafetyFence(backRailU, -16.4, backRailU, 5.8, lc, 1.28);
+        addSafetyFence(backRailU, -16.35, frontPsdU, -16.35, lc, 1.28);
+        addSafetyFence(frontPsdU, -16.35, frontPsdU, 7.4, lc, 1.22);
+
         // 1. Wide shared paid walking concourse linking Peron 1 + JPO to BOTH separate wing buildings
         const concMidU = (H.backU + H.trackU) * 0.5;
         const concW = H.trackU - H.backU + 0.6;
@@ -1428,12 +1457,15 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
         const concLen = H.wallZ0 - H.concourseZ0 + 0.4;
         add(boxGeo(concW + 0.3, 0.08, concLen), Lu(concMidU, 0.04, concMidZ), 0x94a3b8);
         add(boxGeo(concW, 0.12, concLen - 0.16), Lu(concMidU, 0.075, concMidZ), 0xd9e1ea);
+        // Paved courtyard landing connecting Paid Concourse to JPO Stair 1 (u = -7.6 .. -1.61, z = 2.4 .. 4.8)
+        const jpoCourtW = Math.abs(-1.61 - H.backU);
+        add(boxGeo(jpoCourtW + 0.2, 0.12, 2.6), Lu((H.backU - 1.61) * 0.5, 0.06, 3.6), 0xd9e1ea);
         // Wayfinding floor strips inside paid concourse: green from MASUK gate, blue toward KELUAR gate, amber to Peron 1 / JPO
         add(boxGeo(1.6, 0.022, concLen - 0.4), Lu(H.doorCenterU, 0.141, concMidZ), 0x16a34a);
-        add(boxGeo(1.4, 0.022, concLen - 0.4), Lu(H.exitCenterU, 0.141, concMidZ), 0x2563eb);
-        add(boxGeo(7.6, 0.022, 0.24), Lu(-1.8, 0.142, H.concourseZ0 + 1.3), 0xfbbf24);
+        add(boxGeo(1.3, 0.022, concLen - 0.4), Lu(H.exitCenterU, 0.141, concMidZ), 0x2563eb);
+        add(boxGeo(7.0, 0.022, 0.24), Lu(-2.1, 0.142, H.concourseZ0 + 1.3), 0xfbbf24);
         add(boxGeo(0.24, 0.022, 2.2), Lu(0.0, 0.142, H.concourseZ0 + 0.3), 0xfbbf24);
-        add(boxGeo(0.24, 0.022, 2.2), Lu(-6.0, 0.142, H.concourseZ0 + 0.3), 0x38bdf8);
+        add(boxGeo(0.24, 0.022, 2.2), Lu(-6.15, 0.142, H.concourseZ0 + 0.3), 0x38bdf8);
         // Covered concourse canopy bridging both wings cleanly
         add(boxGeo(concW + 0.4, 0.2, concLen + 0.4), Lu(concMidU, 3.82, concMidZ), 0xf1f5f9);
         add(boxGeo(concW + 0.44, 0.08, concLen + 0.4), Lu(concMidU, 3.94, concMidZ), lc);
@@ -1446,8 +1478,15 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
         parts.signs.push({ text: 'PERON 1  ·  JPO KE PERON 2', bg: '#0f172a', fg: '#fde68a', w: 3.1, h: 0.46, x: wx, y: wy, z: wz, rotY: yaw });
         const [w2x, w2y, w2z] = W(s * H.exitCenterU, 3.3, concMidZ - 0.3);
         parts.signs.push({ text: '→ PINTU KELUAR', bg: '#1d4ed8', w: 2.3, h: 0.44, x: w2x, y: w2y, z: w2z, rotY: yaw + Math.PI });
-        add(boxGeo(0.08, 0.08, concLen - 2.0), Lu(H.backU, 0.96, concMidZ + 1.0), alu);
-        add(boxGeo(0.08, 0.06, concLen - 2.0), Lu(H.backU, 0.54, concMidZ + 1.0), steelMid);
+        // Seal Paid Concourse & JPO Stair 1 outer perimeter so access is strictly through Entrance/Exit gates
+        addSafetyFence(H.backU, 2.4, H.backU, H.wallZ0, lc, 1.42);
+        addSafetyFence(H.trackU, H.concourseZ0, H.trackU, H.wallZ0, lc, 1.42);
+        addSafetyFence(frontPsdU, H.concourseZ0, H.trackU, H.concourseZ0, lc, 1.32);
+        addSafetyFence(H.backU, 2.4, -7.1, 2.4, lc, 1.35);
+        addSafetyFence(-5.2, 2.4, backRailU, 2.4, lc, 1.35);
+        addSafetyFence(-7.12, 0.2, -7.12, 2.4, steelMid, 1.15);
+        addSafetyFence(-5.18, 0.2, -5.18, 2.4, steelMid, 1.15);
+        addSafetyFence(-7.12, 0.2, -5.18, 0.2, steelMid, 0.96);
 
         // Shared glazed wall helper
         const buildHallSideWall = (u: number, z0: number, z1: number, wallCol: number) => {
@@ -1695,22 +1734,44 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
         const [goX, goY, goZ] = W(s * H.exitCenterU, 2.98, gateZ + 0.05);
         parts.signs.push({ text: '✕ KHUSUS KELUAR', bg: '#b91c1c', fg: '#ffffff', w: 2.35, h: 0.46, x: goX, y: goY, z: goZ, rotY: yaw });
         // Blue floor lanes & directional exit chevrons
-        add(boxGeo(2.3, 0.022, 5.4), Lu(H.exitCenterU, Y + 0.011, 14.1), 0x2563eb);
+        add(boxGeo(2.05, 0.022, 5.4), Lu(H.exitCenterU, Y + 0.011, 14.1), 0x2563eb);
         for (const az of [12.3, 14.1, 15.9]) {
-          for (const laneU of [1.075, 2.325]) {
-            add(boxGeo(0.38, 0.028, 0.14), L(s * laneU - 0.13, Y + 0.014, az, -0.55), 0xf8fafc);
-            add(boxGeo(0.38, 0.028, 0.14), L(s * laneU + 0.13, Y + 0.014, az, 0.55), 0xf8fafc);
+          for (const laneU of [0.88, 1.92]) {
+            add(boxGeo(0.36, 0.028, 0.14), L(s * laneU - 0.13, Y + 0.014, az, -0.55), 0xf8fafc);
+            add(boxGeo(0.36, 0.028, 0.14), L(s * laneU + 0.13, Y + 0.014, az, 0.55), 0xf8fafc);
           }
         }
-        bench(s * 2.8, 14.2, 2.4, s);
+        bench(s * 2.25, 14.2, 2.4, s);
       } else {
-        // ---- MRT / LRT ground station: SEPARATE PINTU MASUK & PINTU KELUAR PAVILIONS + BREEZEWAY COURTYARD ----
+        // ---- MRT / LRT ground station: ENCLOSED CONCOURSE + SEPARATE PINTU MASUK & PINTU KELUAR PAVILIONS ----
         const M = METRO_CONCOURSE;
         const gateZ = M.gateZ;
         const concourseU0 = M.inU0;
-        const concourseU1 = stop.lineId === 'm2' ? 2.9 : M.outU1;
+        const concourseU1 = stop.lineId === 'm2' ? 4.0 : M.outU1;
         const concourseW = concourseU1 - concourseU0;
         const concourseCx = s * (concourseU0 + concourseU1) * 0.5;
+        const is4 = isFourTrackStation(stop);
+
+        // Helper for glazed safety fence enclosing paid concourse & street-level pad edges
+        const addConcourseFence = (u0: number, z0: number, u1: number, z1: number, topY = 1.28) => {
+          const du = u1 - u0;
+          const dzSpan = z1 - z0;
+          const alongU = Math.abs(du) >= Math.abs(dzSpan);
+          const lenF = alongU ? Math.abs(du) : Math.abs(dzSpan);
+          if (lenF < 0.08) return;
+          const mu = (u0 + u1) * 0.5;
+          const mz = (z0 + z1) * 0.5;
+          const sx = alongU ? lenF : 0.1;
+          const sz = alongU ? 0.1 : lenF;
+          add(boxGeo(sx, 0.38, sz), L(s * mu, 0.31, mz), steel);
+          parts.glass.add(boxGeo(alongU ? Math.max(0.05, sx - 0.08) : 0.05, topY - 0.56, alongU ? 0.05 : Math.max(0.05, sz - 0.08)), L(s * mu, 0.5 + (topY - 0.56) * 0.5, mz));
+          add(boxGeo(sx + 0.02, 0.07, sz + 0.02), L(s * mu, topY - 0.035, mz), lc);
+          const posts = Math.max(2, Math.round(lenF / 2.4) + 1);
+          for (let i = 0; i < posts; i++) {
+            const t = posts === 1 ? 0.5 : i / (posts - 1);
+            add(boxGeo(0.09, topY - 0.12, 0.09), L(s * (u0 + du * t), 0.12 + (topY - 0.12) * 0.5, z0 + dzSpan * t), steel);
+          }
+        };
 
         // 1. Wide covered Paid Concourse Plaza linking Platform 1 + Stairs + JPO/Tunnel to BOTH Entrance & Exit Pavilions
         add(boxGeo(concourseW + 0.24, 0.06, 4.1), L(concourseCx, 0.03, 6.25), 0x9aa3ad);
@@ -1737,6 +1798,31 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
           add(boxGeo(0.08, 0.98, 0.1), L(s * (u0 + 0.04), 0.6, gateZ), steel);
           add(boxGeo(0.08, 0.98, 0.1), L(s * (u1 - 0.04), 0.6, gateZ), steel);
         };
+        if (concourseU1 > M.outU1) addMetroBarrier(M.outU1, concourseU1);
+
+        // Seal Paid Concourse perimeter sides & back edge + ground shelter pad ends
+        addConcourseFence(M.inU0, 4.3, M.inU0, gateZ, 1.35);
+        const eastWallZ0 = is4 && stop.lineId !== 'm2' ? 4.3 : 6.32;
+        addConcourseFence(concourseU1, eastWallZ0, concourseU1, gateZ, 1.35);
+        const backEndU = is4 && stop.lineId !== 'm2' ? concourseU1 : stop.lineId === 'm2' ? 3.2 : stop.lineId === 'mrt' ? 1.4 : 1.5;
+        addConcourseFence(M.inU0, 4.3, -3.08, 4.3, 1.32);
+        addConcourseFence(-1.52, 4.3, backEndU, 4.3, 1.32);
+        addConcourseFence(-1.42, -6.32, 1.42, -6.32, 1.24);
+        addConcourseFence(-1.32, -6.32, -1.32, -5.75, 1.24);
+        if ((is4 && stop.lineId !== 'm2') || (!isMrtStop && stop.lineId === 'm2')) {
+          addConcourseFence(1.36, -6.32, 1.36, stop.lineId === 'm2' ? 4.3 : 6.32, 1.22);
+        } else if (isMrtStop && stop.lineId === 'm2') {
+          for (const [z0, z1] of [
+            [-3.9, -2.2],
+            [2.2, 4.0],
+          ]) {
+            const lenS = z1 - z0;
+            const midZ = (z0 + z1) * 0.5;
+            add(boxGeo(0.1, 0.36, lenS), L(s * 1.36, 0.3, midZ), steel);
+            parts.glass.add(boxGeo(0.05, 0.74, lenS - 0.06), L(s * 1.36, 0.86, midZ));
+            add(boxGeo(0.08, 0.06, lenS), L(s * 1.36, 1.24, midZ), lc);
+          }
+        }
 
         // 2. PAVILION A — PINTU MASUK (Dedicated Entrance & Ticket Pavilion: u = -6.2 .. -2.5)
         const inW = M.inU1 - M.inU0;
@@ -1954,11 +2040,19 @@ export function stationColliders(stops: readonly StopInfo[]): { boxes: ColliderD
       if (isMrt) {
         const edgeX = s * (pw / 2 - 0.14);
         for (const [z0, z1] of [
-          [-6.1, -3.9],
+          [-6.32, -3.9],
           [-2.2, 2.2],
-          [4.0, 6.1],
+          [4.0, 6.32],
         ]) {
           addBox(edgeX, (z0 + z1) / 2, 0.08, (z1 - z0) / 2);
+        }
+        if (isFourTrackStation(stop) || stop.lineId === 'm2') {
+          for (const [z0, z1] of [
+            [-3.9, -2.2],
+            [2.2, 4.0],
+          ]) {
+            addBox(edgeX, (z0 + z1) / 2, 0.08, (z1 - z0) / 2);
+          }
         }
       }
 
@@ -1983,7 +2077,7 @@ export function stationColliders(stops: readonly StopInfo[]): { boxes: ColliderD
         addBox(s * ((inDoorR + H.inInnerU) / 2), frontCz, (H.inInnerU - inDoorR) / 2, wallC / 2);
         for (const cu of [H.backU + 0.5, H.inInnerU - 0.5]) addCircle(s * cu, H.frontZ + 1.0, 0.13);
 
-        // Exit Pavilion walls (u = +0.1 .. +3.3)
+        // Exit Pavilion walls (u = +0.1 .. +2.7)
         addBox(s * H.outInnerU, outSideMid, wallC / 2, outSideHalf);
         addBox(s * H.trackU, outSideMid, wallC / 2, outSideHalf);
         addBox(s * ((H.outInnerU + outDoorL) / 2), outFrontCz, (outDoorL - H.outInnerU) / 2, wallC / 2);
@@ -2016,14 +2110,26 @@ export function stationColliders(stops: readonly StopInfo[]): { boxes: ColliderD
         addBox(s * H.ticketU, H.ticketZ, 0.32, 0.42);
         addBox(s * H.loketU, H.loketZ, 0.6, 1.16);
         addBox(s * -2.65, 14.8, 0.26, 1.4);
-        addBox(s * 2.8, 14.2, 0.26, 1.2);
+        addBox(s * 2.25, 14.2, 0.26, 1.2);
 
-        // K1 perimeter safety railings
-        addBox(-s * (pw / 2 - 0.14), -5.5, 0.08, 10.9);
-        addBox(0, -16.35, (pw - 0.3) / 2, 0.08);
+        // K1 perimeter safety railings, track-side PSD, concourse side walls, & JPO Stair 1 court enclosure
+        const backRailU = -(pw / 2 - 0.14);
+        const frontPsdU = pw / 2 - 0.09;
+        addBox(s * backRailU, -5.3, 0.09, 11.1);
+        addBox(0, -16.35, (frontPsdU - backRailU) / 2, 0.09);
+        addBox(s * frontPsdU, -4.475, 0.09, 11.875);
+        addBox(s * H.backU, (2.4 + H.wallZ0) * 0.5, 0.09, (H.wallZ0 - 2.4) * 0.5);
+        addBox(s * H.trackU, (H.concourseZ0 + H.wallZ0) * 0.5, 0.09, (H.wallZ0 - H.concourseZ0) * 0.5);
+        addBox(s * ((frontPsdU + H.trackU) * 0.5), H.concourseZ0, (H.trackU - frontPsdU) * 0.5, 0.09);
+        addBox(s * ((H.backU - 7.1) * 0.5), 2.4, (-7.1 - H.backU) * 0.5, 0.09);
+        addBox(s * ((-5.2 + backRailU) * 0.5), 2.4, (backRailU + 5.2) * 0.5, 0.09);
+        addBox(s * -7.12, 1.3, 0.09, 1.1);
+        addBox(s * -5.18, 1.3, 0.09, 1.1);
       } else if (isRailMode(stop.mode)) {
         const M = METRO_CONCOURSE;
         const gz = M.gateZ;
+        const concU1 = stop.lineId === 'm2' ? 4.0 : M.outU1;
+        const is4 = isFourTrackStation(stop);
         // Entry Pavilion gate pedestals + partitions + side walls
         for (const u of M.inGatePedU) addBox(s * u, gz, 0.11, 0.5);
         addBox(s * ((M.inU0 + M.inGatePedU[0] - 0.11) * 0.5), gz, Math.max(0.05, (M.inGatePedU[0] - 0.11 - M.inU0) * 0.5), 0.06);
@@ -2041,6 +2147,21 @@ export function stationColliders(stops: readonly StopInfo[]): { boxes: ColliderD
         addBox(s * ((M.outGatePedU[2] + 0.11 + M.outU1) * 0.5), gz, Math.max(0.05, (M.outU1 - (M.outGatePedU[2] + 0.11)) * 0.5), 0.06);
         addBox(s * M.outU0, (gz + M.outFrontZ) * 0.5, 0.08, (M.outFrontZ - gz) * 0.5);
         addBox(s * M.outU1, (gz + M.outFrontZ) * 0.5, 0.08, (M.outFrontZ - gz) * 0.5);
+        if (concU1 > M.outU1) addBox(s * ((M.outU1 + concU1) * 0.5), gz, (concU1 - M.outU1) * 0.5, 0.06);
+
+        // Paid Concourse perimeter side walls & back fences + shelter pad ends
+        addBox(s * M.inU0, (4.3 + gz) * 0.5, 0.08, (gz - 4.3) * 0.5);
+        const eastWallZ0 = is4 && stop.lineId !== 'm2' ? 4.3 : 6.32;
+        addBox(s * concU1, (eastWallZ0 + gz) * 0.5, 0.08, (gz - eastWallZ0) * 0.5);
+        const backEndU = is4 && stop.lineId !== 'm2' ? concU1 : stop.lineId === 'm2' ? 3.2 : stop.lineId === 'mrt' ? 1.4 : 1.5;
+        addBox(s * ((M.inU0 - 3.08) * 0.5), 4.3, (-3.08 - M.inU0) * 0.5, 0.08);
+        addBox(s * ((-1.52 + backEndU) * 0.5), 4.3, (backEndU + 1.52) * 0.5, 0.08);
+        addBox(0, -6.32, 1.42, 0.08);
+        addBox(-s * 1.32, -6.035, 0.08, 0.285);
+        if ((is4 && stop.lineId !== 'm2') || (!isMrt && stop.lineId === 'm2')) {
+          const zEnd = stop.lineId === 'm2' ? 4.3 : 6.32;
+          addBox(s * 1.36, (-6.32 + zEnd) * 0.5, 0.08, (zEnd + 6.32) * 0.5);
+        }
 
         // Concourse posts
         for (const postU of [M.inU0, M.inU1, M.outU0, M.outU1]) addCircle(s * postU, 6.1, 0.08);

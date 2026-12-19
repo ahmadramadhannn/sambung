@@ -13,6 +13,8 @@ export type ComfortSurface =
   | 'station'
   | 'park'
   | 'sidewalk'
+  | 'rural-sidewalk'
+  | 'rural-trail'
   | 'plaza'
   | 'road'
   | 'rural-paved'
@@ -47,6 +49,8 @@ export const SURFACE_LABELS: Record<ComfortSurface, string> = {
   station: 'Peron',
   park: 'Taman',
   sidewalk: 'Trotoar',
+  'rural-sidewalk': 'Trotoar Desa',
+  'rural-trail': 'Setapak Desa',
   plaza: 'Plaza',
   road: 'Aspal',
   'rural-paved': 'Jl. Desa',
@@ -256,7 +260,7 @@ export function createComfortSampler(world: WorldData, lines: readonly LineDef[]
       } else if (isRailCanopyStop(stop)) {
         const M = METRO_CONCOURSE;
         const shiftLx = streetHouseLx(stop);
-        const concU1 = stop.lineId === 'm2' ? 2.9 : M.outU1;
+        const concU1 = stop.lineId === 'm2' ? 4.0 : M.outU1;
         const concCenter = stopLocal(stop, shiftLx + sideSign * ((M.inU0 + concU1) * 0.5), dz + 7.15);
         pushCover({
           x: concCenter.x,
@@ -297,22 +301,24 @@ export function createComfortSampler(world: WorldData, lines: readonly LineDef[]
     }
   }
 
-  // Register walk-through pedestrian shade canopies & street benches along every urban sidewalk
+  // Register walk-through pedestrian shade canopies, village shelters & benches
   const benchGrid = new Map<string, { x: number; z: number }[]>();
   for (const sp of world.streetProps) {
-    if (sp.kind === 'canopy') {
+    if (sp.kind === 'canopy' || sp.kind === 'village-shelter') {
+      const overhangW =
+        sp.kind === 'village-shelter' ? (sp.style === 'trail' || sp.w <= 2.95 ? 3.85 : 4.75) : sp.w;
       pushCover({
         x: sp.x,
         z: sp.z,
         cos: Math.cos(sp.rot),
         sin: Math.sin(sp.rot),
-        hw: sp.len * 0.5 + 0.2,
-        hd: sp.w * 0.5 + 0.2,
+        hw: sp.len * 0.5 + 0.25,
+        hd: overhangW * 0.5 + 0.25,
         lineId: '',
         mode: 'sidewalk',
         isTrainHall: false,
       });
-    } else if (sp.kind === 'bench') {
+    } else if (sp.kind === 'bench' || sp.kind === 'village-bench') {
       const key = cellKey(Math.floor(sp.x / CELL), Math.floor(sp.z / CELL));
       let bucket = benchGrid.get(key);
       if (!bucket) {
@@ -379,8 +385,15 @@ export function createComfortSampler(world: WorldData, lines: readonly LineDef[]
       }
     }
     for (const br of world.bridges) {
-      if (Math.abs(z - br.z) <= br.halfW + 0.6 && Math.abs(x - br.x) <= br.span / 2 + 8) {
-        return 'road';
+      if (Math.abs(x - br.x) <= br.span / 2 + 8) {
+        const dz = Math.abs(z - br.z);
+        if (dz >= 4.45 && dz <= br.halfW - 0.15) return 'rural-sidewalk';
+        if (dz <= br.halfW + 0.6) return 'road';
+      }
+    }
+    for (const sw of world.ruralSidewalks) {
+      if (x >= sw.x0 && x <= sw.x1 && z >= sw.z0 && z <= sw.z1) {
+        return sw.kind === 'village-stone' ? 'rural-sidewalk' : 'rural-trail';
       }
     }
     if (Math.abs(x) <= 366 && Math.abs(z) <= 366) {
@@ -424,7 +437,7 @@ export function createComfortSampler(world: WorldData, lines: readonly LineDef[]
         const lx = dx * zone.cos - dz * zone.sin;
         const lz = dx * zone.sin + dz * zone.cos;
         if (Math.abs(lx) <= zone.hw && Math.abs(lz) <= zone.hd) {
-          onStationPad = true;
+          if (zone.mode !== 'sidewalk') onStationPad = true;
           return { cover: 'canopy', shade: zone.isTrainHall ? 1.0 : 0.92, onStationPad };
         }
       }
@@ -517,6 +530,8 @@ export function createComfortSampler(world: WorldData, lines: readonly LineDef[]
     if (surface === 'road') surfaceHeat = 1.2 + solar * 2.1;
     else if (surface === 'plaza') surfaceHeat = 0.6 + solar * 1.5;
     else if (surface === 'sidewalk') surfaceHeat = 0.5 + solar * 1.2;
+    else if (surface === 'rural-sidewalk') surfaceHeat = 0.32 + solar * 0.85;
+    else if (surface === 'rural-trail') surfaceHeat = 0.1 + solar * 0.55;
     else if (surface === 'rural-paved') surfaceHeat = 0.7 + solar * 1.4;
     else if (surface === 'park') surfaceHeat = -1.5 - solar * 0.4;
     else if (surface === 'grass') surfaceHeat = -1.1;

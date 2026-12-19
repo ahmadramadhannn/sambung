@@ -60,6 +60,13 @@ export interface FastTravelOffer {
   estMinutes: number;
 }
 
+export interface UpcomingStopItem {
+  id: string;
+  name: string;
+  isDestination: boolean;
+  isTransfer: boolean;
+}
+
 export interface RideState {
   code: string;
   name: string;
@@ -67,6 +74,12 @@ export interface RideState {
   modeLabel: string;
   nextStop: string;
   atStop: string | null;
+  etaSec: number;
+  approaching: boolean;
+  atDestination: boolean;
+  isTransferStop: boolean;
+  transferToCode?: string;
+  upcomingStops: UpcomingStopItem[];
   destinationName: string;
   legIndex: number;
   legCount: number;

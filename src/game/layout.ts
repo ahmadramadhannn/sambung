@@ -43,6 +43,17 @@ export interface RuralRoadDef {
   kind: 'paved' | 'dirt';
 }
 
+export interface RuralSidewalkDef {
+  x0: number;
+  x1: number;
+  z0: number;
+  z1: number;
+  kind: 'village-stone' | 'trail-plank';
+  followsHills: boolean;
+  axis: 'x' | 'z';
+  side: -1 | 1;
+}
+
 export interface BridgeDef {
   x: number;
   z: number;
@@ -230,7 +241,17 @@ export interface AvoidPoint {
   r: number;
 }
 
-export type StreetPropKind = 'canopy' | 'bench' | 'planter' | 'tree-ring' | 'bin' | 'lamp';
+export type StreetPropKind =
+  | 'canopy'
+  | 'bench'
+  | 'planter'
+  | 'tree-ring'
+  | 'bin'
+  | 'lamp'
+  | 'village-shelter'
+  | 'village-bench'
+  | 'village-planter'
+  | 'village-lamp';
 
 export interface StreetPropDef {
   kind: StreetPropKind;
@@ -244,7 +265,7 @@ export interface StreetPropDef {
   /** optional surface elevation override (defaults to WORLD.slabH) */
   y?: number;
   /** architectural finish for covered walkways */
-  style?: 'civic' | 'industrial';
+  style?: 'civic' | 'industrial' | 'village' | 'trail';
 }
 
 /** Shared bay column offsets along local X for continuous covered walkways (exact match between visuals and collision). */
@@ -262,6 +283,7 @@ export function canopyBayOffsets(len: number): number[] {
 export interface WorldData {
   blocks: BlockDef[];
   ruralRoads: RuralRoadDef[];
+  ruralSidewalks: RuralSidewalkDef[];
   river: [number, number, number][];
   lake: LakeDef;
   bridges: BridgeDef[];
@@ -565,7 +587,7 @@ function nearRuralRoad(x: number, z: number, pad = 2.5, pavedOnly = false): bool
   return false;
 }
 
-function hillHeightAt(hills: HillMoundDef[], x: number, z: number): number {
+export function hillHeightAt(hills: HillMoundDef[], x: number, z: number): number {
   let y = 0;
   for (const m of hills) {
     const dx = (x - m.x) / m.rx;
@@ -634,7 +656,7 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
   const isRuralBlocked = (x: number, z: number, hw: number, hd: number, allowWater = false) => {
     if (Math.abs(x) < 372 && Math.abs(z) < 372) return true;
     if (isBlocked(x, z, hw, hd)) return true;
-    if (nearRuralRoad(x, z, Math.max(hw, hd) + 2)) return true;
+    if (nearRuralRoad(x, z, Math.max(hw, hd) + 4.5)) return true;
     if (nearRailCorridor(x, z, Math.max(hw, hd) + 3)) return true;
     if (!allowWater && (riverClearance(x, z) < Math.max(hw, hd) + 5 || isInWater(x, z))) return true;
     for (const vs of villageStructures) {
@@ -643,10 +665,18 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
     return false;
   };
 
+  const ruralSidewalks: RuralSidewalkDef[] = [];
+  const isOnRuralSidewalk = (x: number, z: number, pad = 0): boolean => {
+    for (const sw of ruralSidewalks) {
+      if (x >= sw.x0 - pad && x <= sw.x1 + pad && z >= sw.z0 - pad && z <= sw.z1 + pad) return true;
+    }
+    return false;
+  };
+
   const addTree = (x: number, z: number, rng: () => number, s?: number, pine = false) => {
     if (Math.abs(x) > WORLD.playHalf - 4 || Math.abs(z) > WORLD.playHalf - 4) return;
     if (isInWater(x, z) || riverClearance(x, z) < 3.5) return;
-    if (nearRuralRoad(x, z, 2.2)) return;
+    if (nearRuralRoad(x, z, 2.2) || isOnRuralSidewalk(x, z, 1.15)) return;
     if (nearRailCorridor(x, z, 3.2)) return;
     for (const a of avoid) {
       if (Math.abs(x - a.x) < a.r + 1.5 && Math.abs(z - a.z) < a.r + 1.5) return;
@@ -1024,9 +1054,136 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
     }
   }
 
+  // ---------- village & remote sidewalks (adapted to paved village roads & hillside trails) ----------
+  const onRoadAsphaltOrDirt = (x: number, z: number): boolean => {
+    if (Math.abs(x) <= 366 && Math.abs(z) <= 366) {
+      for (const r of ROADS) {
+        if (Math.abs(x - r) < 5.95 || Math.abs(z - r) < 5.95) return true;
+      }
+    }
+    for (const rd of RURAL_ROADS) {
+      if (x >= rd.x0 + 0.05 && x <= rd.x1 - 0.05 && z >= rd.z0 + 0.05 && z <= rd.z1 - 0.05) return true;
+    }
+    return false;
+  };
+  const onBridgeZone = (x: number, z: number): boolean => {
+    for (const br of BRIDGE_DEFS) {
+      if (Math.abs(x - br.x) <= br.span * 0.5 + 8.5 && Math.abs(z - br.z) <= br.halfW + 2.8) return true;
+    }
+    return false;
+  };
+  const canPlaceRuralSidewalkCell = (px: number, pz: number, halfSpan: number): boolean => {
+    if (Math.abs(px) >= WORLD.playHalf - 3 || Math.abs(pz) >= WORLD.playHalf - 3) return false;
+    if (Math.abs(px) < 365.8 && Math.abs(pz) < 365.8) return false;
+    if (onRoadAsphaltOrDirt(px, pz) || onBridgeZone(px, pz)) return false;
+    if (isInWater(px, pz) || riverClearance(px, pz) < 3.0) return false;
+    if (nearRailCorridor(px, pz, 2.6)) return false;
+    for (const a of avoid) {
+      if (a.r >= 7.0 && Math.abs(px - a.x) < a.r + halfSpan && Math.abs(pz - a.z) < a.r + halfSpan) return false;
+    }
+    for (const vs of villageStructures) {
+      if (Math.abs(px - vs.x) < vs.w * 0.5 + halfSpan + 0.4 && Math.abs(pz - vs.z) < vs.d * 0.5 + halfSpan + 0.4) return false;
+    }
+    for (const p of paddies) {
+      if (Math.abs(px - p.x) < p.w * 0.5 + halfSpan + 0.3 && Math.abs(pz - p.z) < p.d * 0.5 + halfSpan + 0.3) return false;
+    }
+    for (const t of teaRows) {
+      if (Math.abs(px - t.x) < t.len * 0.5 + halfSpan + 0.3 && Math.abs(pz - t.z) < 1.2 + halfSpan) return false;
+    }
+    return true;
+  };
+  const marchSidewalkStrip = (
+    axis: 'x' | 'z',
+    u0: number,
+    u1: number,
+    w0: number,
+    w1: number,
+    side: -1 | 1,
+    kind: 'village-stone' | 'trail-plank',
+    followsHills: boolean,
+  ) => {
+    const step = 2.0;
+    const wMid = (w0 + w1) * 0.5;
+    const wHalf = Math.abs(w1 - w0) * 0.5;
+    let runStart: number | null = null;
+    const flush = (a: number, bEnd: number) => {
+      if (bEnd - a < 3.5) return;
+      if (axis === 'x') {
+        ruralSidewalks.push({ x0: a, x1: bEnd, z0: Math.min(w0, w1), z1: Math.max(w0, w1), kind, followsHills, axis, side });
+      } else {
+        ruralSidewalks.push({ x0: Math.min(w0, w1), x1: Math.max(w0, w1), z0: a, z1: bEnd, kind, followsHills, axis, side });
+      }
+    };
+    for (let u = u0; u <= u1 - step * 0.5; u += step) {
+      const uMid = Math.min(u1, u + step * 0.5);
+      const px = axis === 'x' ? uMid : wMid;
+      const pz = axis === 'x' ? wMid : uMid;
+      const ok = canPlaceRuralSidewalkCell(px, pz, wHalf);
+      if (ok && runStart === null) runStart = u;
+      else if (!ok && runStart !== null) {
+        flush(runStart, u);
+        runStart = null;
+      }
+    }
+    if (runStart !== null) flush(runStart, u1);
+  };
+
+  // Paved rural roads: spacious 4.0 m warm village sandstone sidewalks hugging both curbs
+  for (const rd of RURAL_ROADS) {
+    if (rd.kind !== 'paved') continue;
+    const w = rd.x1 - rd.x0;
+    const d = rd.z1 - rd.z0;
+    if (w >= d) {
+      const cz = (rd.z0 + rd.z1) * 0.5;
+      for (const side of [-1, 1] as const) {
+        marchSidewalkStrip('x', rd.x0, rd.x1, cz + side * 5.0, cz + side * 9.0, side, 'village-stone', false);
+      }
+    } else {
+      const cx = (rd.x0 + rd.x1) * 0.5;
+      for (const side of [-1, 1] as const) {
+        marchSidewalkStrip('z', rd.z0, rd.z1, cx + side * 5.0, cx + side * 9.0, side, 'village-stone', false);
+      }
+    }
+  }
+  // Outer ring perimeter walkway along ±360 urban edges (4.0 m wide connecting city stops straight to village roads)
+  for (const side of [-1, 1] as const) {
+    marchSidewalkStrip('x', -366, 366, side * 366.0, side * 370.0, side, 'village-stone', false);
+    marchSidewalkStrip('z', -366, 366, side * 366.0, side * 370.0, side, 'village-stone', false);
+  }
+  // Dirt remote trails: generous 2.8 m terrain-following compacted stone & timber footpath along one scenic shoulder
+  const trailSides: (-1 | 1)[] = [-1, 1, -1, 1, 1, -1, -1];
+  let dirtIdx = 0;
+  for (const rd of RURAL_ROADS) {
+    if (rd.kind !== 'dirt') continue;
+    const side = trailSides[dirtIdx % trailSides.length];
+    dirtIdx++;
+    const w = rd.x1 - rd.x0;
+    const d = rd.z1 - rd.z0;
+    if (w >= d) {
+      const cz = (rd.z0 + rd.z1) * 0.5;
+      marchSidewalkStrip('x', rd.x0, rd.x1, cz + side * 3.0, cz + side * 5.8, side, 'trail-plank', true);
+    } else {
+      const cx = (rd.x0 + rd.x1) * 0.5;
+      marchSidewalkStrip('z', rd.z0, rd.z1, cx + side * 3.0, cx + side * 5.8, side, 'trail-plank', true);
+    }
+  }
+
   // ---------- trees ----------
   const streetRng = mulberry32(4242);
   const nearUrbanRoad = (v: number, tol: number) => ROADS.some((rd) => Math.abs(v - rd) < tol);
+
+  // leafy village shade trees planted neatly behind the 4.0 m village sidewalk & planters (never inside the footpath)
+  for (const sw of ruralSidewalks) {
+    if (sw.kind !== 'village-stone') continue;
+    const span = sw.axis === 'x' ? sw.x1 - sw.x0 : sw.z1 - sw.z0;
+    if (span < 22) continue;
+    for (let t = 11; t <= span - 11; t += 24) {
+      const px = sw.axis === 'x' ? sw.x0 + t : (sw.x0 + sw.x1) * 0.5 + sw.side * 3.95;
+      const pz = sw.axis === 'x' ? (sw.z0 + sw.z1) * 0.5 + sw.side * 3.95 : sw.z0 + t;
+      if (Math.abs(px) <= 370 && Math.abs(pz) <= 370) continue;
+      addTree(px, pz, streetRng, 0.92 + streetRng() * 0.25, false);
+    }
+  }
 
   // boulevard street trees (only along rural gateway approaches; urban blocks have covered walkways + setback trees)
   for (let x = -430; x <= 430; x += 18) {
@@ -1293,14 +1450,215 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
     }
   }
 
+  // ---------- village & remote sidewalk canopies & furniture: tall multi-bay timber canopies, benches, planters & lamps ----------
+  const placedRuralProps: { x: number; z: number; r: number }[] = [];
+  const placedVillageCanopies: { x: number; z: number; rot: number; len: number; w: number }[] = [];
+  const isUnderVillageCanopy = (x: number, z: number, pad = 0.6): boolean => {
+    for (const cp of placedVillageCanopies) {
+      const cs = Math.cos(cp.rot);
+      const sn = Math.sin(cp.rot);
+      const dx = x - cp.x;
+      const dz = z - cp.z;
+      const lx = dx * cs - dz * sn;
+      const lz = dx * sn + dz * cs;
+      if (Math.abs(lx) <= cp.len * 0.5 + pad && Math.abs(lz) <= cp.w * 0.5 + pad) return true;
+    }
+    return false;
+  };
+  const canPlaceRuralProp = (px: number, pz: number, r: number, allowStopZone = false): boolean => {
+    if (!isPointClearOfAvoid(px, pz, allowStopZone ? 0.5 : 1.4)) return false;
+    if (isInWater(px, pz) || riverClearance(px, pz) < 3.2) return false;
+    if (onRoadAsphaltOrDirt(px, pz) || onBridgeZone(px, pz)) return false;
+    for (const vs of villageStructures) {
+      if (Math.abs(px - vs.x) < vs.w * 0.5 + r + 1.1 && Math.abs(pz - vs.z) < vs.d * 0.5 + r + 1.1) return false;
+    }
+    for (const a of avoid) {
+      if (!allowStopZone && Math.hypot(px - a.x, pz - a.z) < a.r + r + 0.8) return false;
+      if (allowStopZone && a.r >= 7.0 && Math.hypot(px - a.x, pz - a.z) < a.r + r) return false;
+    }
+    for (const pr of placedRuralProps) {
+      if (Math.hypot(px - pr.x, pz - pr.z) < pr.r + r) return false;
+    }
+    return true;
+  };
+  const canPlaceVillageCanopyCell = (px: number, pz: number, isTrail: boolean): boolean => {
+    if (Math.abs(px) < 365.5 && Math.abs(pz) < 365.5) return false;
+    if (Math.abs(px) >= WORLD.playHalf - 5 || Math.abs(pz) >= WORLD.playHalf - 5) return false;
+    if (isInWater(px, pz) || riverClearance(px, pz) < 3.4) return false;
+    if (onRoadAsphaltOrDirt(px, pz) || onBridgeZone(px, pz)) return false;
+    if (nearRailCorridor(px, pz, 4.5)) return false;
+    for (const a of avoid) {
+      if (Math.hypot(px - a.x, pz - a.z) < a.r + (isTrail ? 1.5 : 2.1)) return false;
+    }
+    for (const vs of villageStructures) {
+      if (Math.abs(px - vs.x) < vs.w * 0.5 + 2.2 && Math.abs(pz - vs.z) < vs.d * 0.5 + 2.2) return false;
+    }
+    for (const p of paddies) {
+      if (Math.abs(px - p.x) < p.w * 0.5 + 1.1 && Math.abs(pz - p.z) < p.d * 0.5 + 1.1) return false;
+    }
+    return true;
+  };
+  const zoneKindAt = (x: number, z: number): ZoneKind | null => {
+    for (const zn of ZONE_DEFS) {
+      if (x >= zn.x0 && x <= zn.x1 && z >= zn.z0 && z <= zn.z1) return zn.kind;
+    }
+    return null;
+  };
+
+  for (const sw of ruralSidewalks) {
+    const isTrail = sw.kind === 'trail-plank';
+    const span = sw.axis === 'x' ? sw.x1 - sw.x0 : sw.z1 - sw.z0;
+    const midAcross = sw.axis === 'x' ? (sw.z0 + sw.z1) * 0.5 : (sw.x0 + sw.x1) * 0.5;
+    const canopyAcross = midAcross;
+    const canopyColW = isTrail ? 2.9 : 4.06;
+    const canopyRoofW = isTrail ? 3.85 : 4.75;
+    const propRot = sw.axis === 'x' ? 0 : Math.PI / 2;
+    const faceRoadRot =
+      sw.axis === 'x' ? (sw.side > 0 ? 0 : Math.PI) : sw.side > 0 ? Math.PI / 2 : -Math.PI / 2;
+
+    if (span < 9) continue;
+
+    // 1. Long continuous multi-bay Nusantara timber-and-terracotta village & trail canopies
+    if (span >= 14) {
+      const uStartBase = sw.axis === 'x' ? sw.x0 : sw.z0;
+      const step = 2.0;
+      let runStart: number | null = null;
+
+      const emitCanopySpan = (segA: number, segB: number) => {
+        const segLen = segB - segA;
+        if (segLen < 10.5) return;
+        const uMid = (segA + segB) * 0.5;
+        const sx = sw.axis === 'x' ? uMid : canopyAcross;
+        const sz = sw.axis === 'x' ? canopyAcross : uMid;
+        const zKind = zoneKindAt(sx, sz);
+        const sy = isTrail ? hillHeightAt(HILL_MOUNDS, sx, sz) + WORLD.trailLift : WORLD.ruralSlabH;
+        const sAccent =
+          zKind === 'lake' ? 0x0f766e : zKind === 'plantation' ? 0x4d7c0f : zKind === 'pasture' ? 0x9a3412 : 0xa8442e;
+        streetProps.push({
+          kind: 'village-shelter',
+          x: sx,
+          z: sz,
+          rot: propRot,
+          len: segLen,
+          w: canopyColW,
+          y: sy,
+          accent: sAccent,
+          style: isTrail ? 'trail' : 'village',
+        });
+        placedVillageCanopies.push({ x: sx, z: sz, rot: propRot, len: segLen, w: canopyRoofW });
+
+        // Integrated wooden benches tucked neatly near the outer edge so >3.1m remains open for walking
+        const benchCount = Math.max(1, Math.floor((segLen - 4) / 16) + 1);
+        for (let bi = 0; bi < benchCount; bi++) {
+          const frac = benchCount === 1 ? 0.5 : (bi + 0.5) / benchCount;
+          const bu = segA + 3.0 + (segLen - 6.0) * frac;
+          const bx = sw.axis === 'x' ? bu : midAcross + sw.side * (isTrail ? 0.98 : 1.48);
+          const bz = sw.axis === 'x' ? midAcross + sw.side * (isTrail ? 0.98 : 1.48) : bu;
+          const by = isTrail ? hillHeightAt(HILL_MOUNDS, bx, bz) + WORLD.trailLift : WORLD.ruralSlabH;
+          streetProps.push({ kind: 'village-bench', x: bx, z: bz, rot: faceRoadRot, len: 2.35, w: 0.5, y: by });
+          placedRuralProps.push({ x: bx, z: bz, r: 1.4 });
+        }
+
+        // Companion ground-level village planters framing outside the 4.0 m sidewalk edge
+        if (!isTrail) {
+          const pStep = 14.0;
+          const pCount = Math.max(1, Math.floor((segLen - 2.0) / pStep));
+          for (let pi = 0; pi < pCount; pi++) {
+            const frac = pCount === 1 ? 0.5 : (pi + 0.5) / pCount;
+            const pu = segA + 3.2 + (segLen - 6.4) * frac;
+            const px = sw.axis === 'x' ? pu : midAcross + sw.side * 2.95;
+            const pz = sw.axis === 'x' ? midAcross + sw.side * 2.95 : pu;
+            if (canPlaceRuralProp(px, pz, 1.3)) {
+              streetProps.push({
+                kind: 'village-planter',
+                x: px,
+                z: pz,
+                rot: propRot,
+                len: Math.min(4.4, Math.max(2.6, segLen - 3.0)),
+                w: 0.85,
+                y: 0,
+              });
+              placedRuralProps.push({ x: px, z: pz, r: 1.4 });
+            }
+          }
+        }
+      };
+
+      const flushClearRun = (a: number, bEnd: number) => {
+        const clearLen = bEnd - a;
+        if (clearLen < 11.0) return;
+        const uMid = (a + bEnd) * 0.5;
+        const mx = sw.axis === 'x' ? uMid : canopyAcross;
+        const mz = sw.axis === 'x' ? canopyAcross : uMid;
+        const zKind = zoneKindAt(mx, mz);
+        const isSettlement = zKind === 'village' || zKind === 'pasture' || zKind === 'lake' || zKind === 'plantation';
+        const maxSpan = isTrail ? 22 : isSettlement ? 42 : 28;
+        const gap = isTrail ? 14 : isSettlement ? 8 : 12;
+
+        let cursor = a + 3.0;
+        const limit = bEnd - 3.0;
+        while (limit - cursor >= 11.0) {
+          const remaining = limit - cursor;
+          const spanHere = remaining <= maxSpan + gap * 0.7 ? remaining : maxSpan;
+          emitCanopySpan(cursor, cursor + spanHere);
+          cursor += spanHere + gap;
+        }
+      };
+
+      for (let u = 0; u <= span; u += step) {
+        const absU = uStartBase + Math.min(u, span);
+        const px = sw.axis === 'x' ? absU : canopyAcross;
+        const pz = sw.axis === 'x' ? canopyAcross : absU;
+        const ok = canPlaceVillageCanopyCell(px, pz, isTrail);
+        if (ok && runStart === null) runStart = uStartBase + u;
+        else if (!ok && runStart !== null) {
+          flushClearRun(runStart, uStartBase + Math.max(0, u - step));
+          runStart = null;
+        }
+      }
+      if (runStart !== null) {
+        flushClearRun(runStart, uStartBase + span);
+      }
+    }
+
+    // 2. Standalone wooden benches & warm village lanterns strictly along uncovered sidewalk stretches
+    const stepItem = isTrail ? 38 : 26;
+    let slot = 0;
+    for (let u = 8; u <= span - 8; u += stepItem) {
+      const ix = sw.axis === 'x' ? sw.x0 + u : midAcross + sw.side * (isTrail ? 0.98 : 1.48);
+      const iz = sw.axis === 'x' ? midAcross + sw.side * (isTrail ? 0.98 : 1.48) : sw.z0 + u;
+      if (Math.abs(ix) <= 372 && Math.abs(iz) <= 372) {
+        slot++;
+        continue;
+      }
+      if (isUnderVillageCanopy(ix, iz, 0.9)) {
+        slot++;
+        continue;
+      }
+      const baseY = isTrail ? hillHeightAt(HILL_MOUNDS, ix, iz) + WORLD.trailLift : WORLD.ruralSlabH;
+      if (slot % 2 === 0 && canPlaceRuralProp(ix, iz, 2.0)) {
+        streetProps.push({ kind: 'village-bench', x: ix, z: iz, rot: faceRoadRot, len: 2.0, w: 0.48, y: baseY });
+        placedRuralProps.push({ x: ix, z: iz, r: 1.8 });
+      } else if (!isTrail) {
+        const lx = sw.axis === 'x' ? sw.x0 + u : midAcross + sw.side * 1.58;
+        const lz = sw.axis === 'x' ? midAcross + sw.side * 1.58 : sw.z0 + u;
+        if (canPlaceRuralProp(lx, lz, 1.8, true)) {
+          streetProps.push({ kind: 'village-lamp', x: lx, z: lz, rot: faceRoadRot, len: 0.3, w: 0.3, y: WORLD.ruralSlabH });
+          placedRuralProps.push({ x: lx, z: lz, r: 1.6 });
+        }
+      }
+      slot++;
+    }
+  }
+
   // Remove any boulevard street lamp poles that would sit inside a covered pedestrian walkway roof
   for (let i = lamps.length - 1; i >= 0; i--) {
-    if (isUnderCanopy(lamps[i].x, lamps[i].z, 0.85)) {
+    if (isUnderCanopy(lamps[i].x, lamps[i].z, 0.85) || isUnderVillageCanopy(lamps[i].x, lamps[i].z, 0.85)) {
       lamps.splice(i, 1);
     }
   }
 
-  // Global sweep: ensure zero trees anywhere stand on raised urban sidewalks or clip through covered walkways
+  // Global sweep: ensure zero trees anywhere stand on raised urban/rural sidewalks or clip through covered walkways
   const isOnUrbanSidewalk = (x: number, z: number): boolean => {
     for (const b of blocks) {
       if (x >= b.x0 - 0.5 && x <= b.x1 + 0.5 && z >= b.z0 - 0.5 && z <= b.z1 + 0.5) {
@@ -1312,7 +1670,12 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
   };
   for (let i = trees.length - 1; i >= 0; i--) {
     const t = trees[i];
-    if (isUnderCanopy(t.x, t.z, 1.15) || isOnUrbanSidewalk(t.x, t.z)) {
+    if (
+      isUnderCanopy(t.x, t.z, 1.15) ||
+      isUnderVillageCanopy(t.x, t.z, 0.9) ||
+      isOnUrbanSidewalk(t.x, t.z) ||
+      isOnRuralSidewalk(t.x, t.z, 0.9)
+    ) {
       trees.splice(i, 1);
     }
   }
@@ -1401,13 +1764,22 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
           circles.push({ x: sp.x + lx * cs + lz * sn, z: sp.z - lx * sn + lz * cs, r: 0.12 });
         }
       }
-    } else if (sp.kind === 'bench') {
+    } else if (sp.kind === 'village-shelter') {
+      // Multi-bay timber posts along outer sidewalk edges so pedestrians & cyclists walk freely underneath
+      const isTrail = sp.style === 'trail' || sp.w <= 2.95;
+      const hz = sp.w * 0.5 - (isTrail ? 0.08 : 0.12);
+      for (const lx of canopyBayOffsets(sp.len)) {
+        for (const lz of [-hz, hz]) {
+          circles.push({ x: sp.x + lx * cs + lz * sn, z: sp.z - lx * sn + lz * cs, r: 0.12 });
+        }
+      }
+    } else if (sp.kind === 'bench' || sp.kind === 'village-bench') {
       colliders.push({ x: sp.x, z: sp.z, hw: sp.len * 0.48, hd: sp.w * 0.46, rot: sp.rot });
-    } else if (sp.kind === 'planter') {
+    } else if (sp.kind === 'planter' || sp.kind === 'village-planter') {
       colliders.push({ x: sp.x, z: sp.z, hw: sp.len * 0.48, hd: sp.w * 0.46, rot: sp.rot });
     } else if (sp.kind === 'bin') {
       circles.push({ x: sp.x, z: sp.z, r: 0.24 });
-    } else if (sp.kind === 'lamp') {
+    } else if (sp.kind === 'lamp' || sp.kind === 'village-lamp') {
       circles.push({ x: sp.x, z: sp.z, r: 0.1 });
     }
   }
@@ -1453,6 +1825,7 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
   return {
     blocks,
     ruralRoads: RURAL_ROADS,
+    ruralSidewalks,
     river: RIVER_PTS,
     lake: LAKE_DEF,
     bridges: BRIDGE_DEFS,
@@ -1505,6 +1878,13 @@ export function getGroundY(world: WorldData, x: number, z: number): number {
     const lx = dx * c - dz * s;
     const lz = dx * s + dz * c;
     if (Math.abs(lx) <= p.w / 2 && lz >= -1 && lz <= p.len) return 0.45;
+  }
+  for (const sw of world.ruralSidewalks) {
+    if (x >= sw.x0 && x <= sw.x1 && z >= sw.z0 && z <= sw.z1) {
+      return sw.followsHills
+        ? hillHeightAt(world.hills, x, z) + WORLD.trailLift
+        : WORLD.ruralSlabH;
+    }
   }
   const hill = hillHeightAt(world.hills, x, z);
   if (hill > 0.01 && !nearRuralRoad(x, z, 1, true)) return hill;

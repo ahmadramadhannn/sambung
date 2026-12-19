@@ -87,6 +87,23 @@ export function playTrainBell() {
   tone(783.99, 0.36, 0.36, 'triangle', 0.08);
 }
 
+export function playArrivalChime(kind: 'approach' | 'arrive' | 'transfer') {
+  if (kind === 'approach') {
+    tone(659.25, 0, 0.22, 'sine', 0.06);
+    tone(830.61, 0.18, 0.36, 'sine', 0.065);
+    return;
+  }
+  if (kind === 'transfer') {
+    tone(698.46, 0, 0.18, 'sine', 0.065);
+    tone(880.0, 0.15, 0.18, 'sine', 0.065);
+    tone(1046.5, 0.31, 0.36, 'triangle', 0.07);
+    return;
+  }
+  tone(783.99, 0, 0.18, 'sine', 0.07);
+  tone(987.77, 0.15, 0.2, 'sine', 0.07);
+  tone(1174.66, 0.31, 0.38, 'sine', 0.075);
+}
+
 export function playCrossingBell(volume = 0.05) {
   tone(1396.91, 0, 0.14, 'sine', volume);
   tone(2093, 0, 0.08, 'sine', volume * 0.45);

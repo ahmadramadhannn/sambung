@@ -2,6 +2,7 @@ import { Mat4, Mesh, Transform, Vec3, type Camera } from 'ogl';
 import {
   WORLD,
   getGroundY,
+  hillHeightAt,
   riverClearance,
   resolveCircleObb,
   TOWER_CENTER,
@@ -30,6 +31,7 @@ import {
 import { createSlicer } from './schedule';
 import {
   LABEL_ASPECT,
+  METRO_CONCOURSE,
   RIDE_FLOOR_Y,
   SpriteAtlas,
   StopArtAtlas,
@@ -40,7 +42,9 @@ import {
   stopFrame,
   stopLocal,
   stopPropParts,
+  streetHouseLx,
   warungPropParts,
+  worldToStopLocal,
   type ArtSpec,
   type SignSpec,
 } from './models';
@@ -63,6 +67,7 @@ import {
   type Gfx,
   type RawGeo,
 } from './render';
+import { SIGNAL_INTERSECTIONS, RURAL_CROSSWALK_DEFS, getSignalPhase } from './signals';
 
 const ROADS = WORLD.roads as readonly number[];
 
@@ -90,9 +95,20 @@ export interface CityVisuals {
     playerTappedIn?: boolean,
     envState?: EnvVisualState,
   ): CrossingStatus;
+  getAnimTime(): number;
   resolveCarCollisions(x: number, z: number, r: number): [number, number];
   resolveInfraCollisions(x: number, z: number, r: number, infra?: Record<string, string>, playerY?: number): [number, number];
   resolveInfraGround(x: number, z: number, groundY: number, infra?: Record<string, string>, curY?: number): number;
+  resolveInfraFareBarriers(
+    prevX: number,
+    prevZ: number,
+    nx: number,
+    nz: number,
+    r: number,
+    tappedIn: boolean,
+    infra?: Record<string, string>,
+    playerY?: number,
+  ): { x: number; z: number; blocked: boolean; exited: boolean };
 }
 
 const MRT_GALLERY_SEGMENTS: [number, number][] = [
@@ -161,9 +177,10 @@ interface SkybridgeAccess {
   /** Signed u-axis (physical lx = sideSign * u) span of the overhead bridge deck */
   uMin: number;
   uMax: number;
-  /** Two stair flights descending from the bridge deck down to ground/platform level */
+  /** Two or three stair flights descending from the bridge deck down to ground/platform level */
   stairU1: number;
   stairU2: number;
+  stairU3?: number;
   stairW: number;
   zTop: number;
   zBottom: number;
@@ -690,6 +707,63 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
     }
   }
 
+  // ---------- village sidewalks & rustic hillside trails (chunked for clean LOD) ----------
+  for (const sw of world.ruralSidewalks) {
+    if (co.due()) await co.wait();
+    const isTrail = sw.kind === 'trail-plank';
+    const len = sw.axis === 'x' ? sw.x1 - sw.x0 : sw.z1 - sw.z0;
+    const thickW = sw.axis === 'x' ? sw.z1 - sw.z0 : sw.x1 - sw.x0;
+    const wMid = sw.axis === 'x' ? (sw.z0 + sw.z1) * 0.5 : (sw.x0 + sw.x1) * 0.5;
+    const stepLen = isTrail ? 2.5 : 22;
+    const nSegs = Math.max(1, Math.ceil(len / stepLen));
+    const segLen = len / nSegs;
+
+    for (let si = 0; si < nSegs; si++) {
+      const uA = (sw.axis === 'x' ? sw.x0 : sw.z0) + si * segLen;
+      const uMid = uA + segLen * 0.5;
+      const cx = sw.axis === 'x' ? uMid : wMid;
+      const cz = sw.axis === 'x' ? wMid : uMid;
+      const c = chunkAt(cx, cz);
+
+      if (isTrail) {
+        const hy = sw.followsHills ? hillHeightAt(world.hills, cx, cz) : 0;
+        const deckW = sw.axis === 'x' ? segLen + 0.04 : thickW;
+        const deckD = sw.axis === 'x' ? thickW : segLen + 0.04;
+        const kerbW = sw.axis === 'x' ? segLen + 0.06 : 0.13;
+        const kerbD = sw.axis === 'x' ? 0.13 : segLen + 0.06;
+        // Compacted stone-gravel footpath + rustic timber sleepers lining both sides
+        c.detail.add(boxGeo(deckW, WORLD.trailLift, deckD), trs(cx, hy + WORLD.trailLift * 0.5, cz), 0xcab898);
+        for (const ks of [-1, 1]) {
+          const kx = sw.axis === 'x' ? cx : cx + ks * (thickW * 0.5 - 0.05);
+          const kz = sw.axis === 'x' ? cz + ks * (thickW * 0.5 - 0.05) : cz;
+          c.detail.add(
+            boxGeo(kerbW, WORLD.trailLift + 0.025, kerbD),
+            trs(kx, hy + (WORLD.trailLift + 0.025) * 0.5, kz),
+            0x785434,
+          );
+        }
+      } else {
+        const slabW = sw.axis === 'x' ? segLen : thickW;
+        const slabD = sw.axis === 'x' ? thickW : segLen;
+        const curbOffset = -sw.side * (thickW * 0.5 - 0.14);
+        const kx = sw.axis === 'x' ? cx : cx + curbOffset;
+        const kz = sw.axis === 'x' ? cz + curbOffset : cz;
+        // Warm rustic sandstone/conblock sidewalk with low stone verge & curb
+        c.detail.add(
+          boxGeo(slabW + (sw.axis === 'z' ? 0.16 : 0), 0.05, slabD + (sw.axis === 'x' ? 0.16 : 0)),
+          trs(cx, 0.025, cz),
+          0xa69882,
+        );
+        c.detail.add(boxGeo(slabW, WORLD.ruralSlabH, slabD), trs(cx, WORLD.ruralSlabH * 0.5, cz), 0xd8ccb8);
+        c.detail.add(
+          boxGeo(sw.axis === 'x' ? segLen : 0.24, 0.015, sw.axis === 'x' ? 0.24 : segLen),
+          trs(kx, WORLD.ruralSlabH + 0.005, kz),
+          0xbcae97,
+        );
+      }
+    }
+  }
+
   // Dedicated crimson bus & tram priority lanes (independently visible per BRT/priority line)
   const buildBusLane = (segs: [number, number, number, number, number, number][]) => {
     const gb = new GeoBuilder();
@@ -767,6 +841,31 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
     cos: number;
     sin: number;
     minY: number;
+  }[] = [];
+  type FenceLineId = 'k1' | 'mrt' | 'lrt' | 'm2';
+  type FenceActiveWhen = 'all' | 'at-grade' | 'non-at-grade' | 'elevated';
+  const stationFences: {
+    lineId: FenceLineId;
+    activeWhen: FenceActiveWhen;
+    cx: number;
+    cz: number;
+    hw: number;
+    hd: number;
+    cos: number;
+    sin: number;
+    maxY?: number;
+  }[] = [];
+  const infraFareBarriers: {
+    lineId: 'mrt' | 'lrt' | 'm2';
+    activeWhen: 'at-grade' | 'elevated';
+    stop: StopInfo;
+    lz: number;
+    minLx: number;
+    maxLx: number;
+    outDir: number;
+    cos: number;
+    sin: number;
+    maxY?: number;
   }[] = [];
   let k1SkybridgeMesh: Mesh;
   let mrtSkybridgeMesh: Mesh;
@@ -1007,22 +1106,114 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       }
     };
 
+    const pushFenceBox = (
+      lineId: FenceLineId,
+      activeWhen: FenceActiveWhen,
+      stop: StopInfo,
+      uMid: number,
+      zMid: number,
+      hw: number,
+      hd: number,
+      maxY?: number,
+      baseLz = ELEV_STATION.centerLz,
+    ) => {
+      if (hw < 0.02 || hd < 0.02) return;
+      const { yaw, sideSign: s } = stopFrame(stop);
+      const p = stopLocal(stop, s * uMid, baseLz + zMid);
+      const gy = getGroundY(world, stop.x, stop.z);
+      stationFences.push({
+        lineId,
+        activeWhen,
+        cx: p.x,
+        cz: p.z,
+        hw,
+        hd,
+        cos: Math.cos(yaw),
+        sin: Math.sin(yaw),
+        maxY: maxY ?? gy + 1.45,
+      });
+    };
+    const pushFenceSeg = (
+      lineId: FenceLineId,
+      activeWhen: FenceActiveWhen,
+      stop: StopInfo,
+      u0: number,
+      z0: number,
+      u1: number,
+      z1: number,
+      maxY?: number,
+    ) => {
+      const du = Math.abs(u1 - u0);
+      const dzSpan = Math.abs(z1 - z0);
+      const alongU = du >= dzSpan;
+      const lenF = alongU ? du : dzSpan;
+      if (lenF < 0.06) return;
+      pushFenceBox(
+        lineId,
+        activeWhen,
+        stop,
+        (u0 + u1) * 0.5,
+        (z0 + z1) * 0.5,
+        alongU ? lenF * 0.5 : 0.08,
+        alongU ? 0.08 : lenF * 0.5,
+        maxY,
+      );
+    };
+    const addSolidSafetyFence = (
+      gb: GeoBuilder,
+      Lu: (lx: number, y: number, lz: number) => Mat4,
+      s: number,
+      u0: number,
+      z0: number,
+      u1: number,
+      z1: number,
+      accentHex: number,
+      topY = 1.24,
+    ) => {
+      const du = u1 - u0;
+      const dzSpan = z1 - z0;
+      const alongU = Math.abs(du) >= Math.abs(dzSpan);
+      const lenF = alongU ? Math.abs(du) : Math.abs(dzSpan);
+      if (lenF < 0.06) return;
+      const mu = (u0 + u1) * 0.5;
+      const mz = (z0 + z1) * 0.5;
+      const sx = alongU ? lenF : 0.1;
+      const sz = alongU ? 0.1 : lenF;
+      gb.add(boxGeo(sx, 0.36, sz), Lu(s * mu, 0.3, mz), 0x334155);
+      gb.add(
+        boxGeo(alongU ? Math.max(0.05, sx - 0.08) : 0.05, topY - 0.58, alongU ? 0.05 : Math.max(0.05, sz - 0.08)),
+        Lu(s * mu, 0.48 + (topY - 0.58) * 0.5, mz),
+        0x94a3b8,
+      );
+      gb.add(boxGeo(sx + 0.02, 0.07, sz + 0.02), Lu(s * mu, topY - 0.035, mz), accentHex);
+      const posts = Math.max(2, Math.round(lenF / 2.5) + 1);
+      for (let i = 0; i < posts; i++) {
+        const t = posts === 1 ? 0.5 : i / (posts - 1);
+        gb.add(boxGeo(0.09, topY - 0.12, 0.09), Lu(s * (u0 + du * t), 0.12 + (topY - 0.12) * 0.5, z0 + dzSpan * t), 0x334155);
+      }
+    };
+
     // Helper: Full K1 Peron 2 (opposite side platform) for ALL K1 stations (both 2-track and 4-track hubs)
     const addK1SecondaryPlatform = (gb: GeoBuilder, stop: StopInfo) => {
       const { yaw, sideSign: s } = stopFrame(stop);
       const gy = getGroundY(world, stop.x, stop.z);
       const is4 = isFourTrackStation(stop);
       const pOff = 4.5 + (is4 ? spK1 * 3 : spK1) + 3.1; // right beside Track 2 (2-track) or Track 4 (4-track)
+      const sc = stopLocal(stop, 0, ELEV_STATION.centerLz);
+      const sBase = trs(sc.x, gy, sc.z, yaw);
+      const Lu = (lx: number, y: number, lz: number) => new Mat4().copy(sBase).multiply(trs(lx, y, lz));
       const c = stopLocal(stop, s * pOff, ELEV_STATION.centerLz);
       const base = trs(c.x, gy, c.z, yaw);
       const L = (lx: number, y: number, lz: number) => new Mat4().copy(base).multiply(trs(lx, y, lz));
       const pw = 3.1;
       const pl = 24.0;
       const steel = 0x334155;
-      const alu = 0x94a3b8;
       // raised concrete slab & kerb
       gb.add(boxGeo(pw + 0.14, 0.06, pl + 0.14), L(0, 0.03, 0), 0x9aa3ad);
       gb.add(boxGeo(pw, 0.12, pl), L(0, 0.06, 0), 0xc7cdd5);
+      // paved JPO Stair 2 landing courtyard connecting Peron 2 (pOff + 1.45) to outer Stair 2 wall (pOff + 4.10)
+      gb.add(boxGeo(2.75, 0.06, 2.85), Lu(s * (pOff + 2.75), 0.03, 7.55), 0x9aa3ad);
+      gb.add(boxGeo(2.65, 0.12, 2.7), Lu(s * (pOff + 2.75), 0.06, 7.55), 0xd4dae2);
       // tactile pink stripe & white safety edge facing back toward the track (-s)
       gb.add(boxGeo(0.34, 0.05, pl - 0.2), L(-s * (pw / 2 - 0.26), 0.135, 0), 0xdb2777);
       gb.add(boxGeo(0.12, 0.03, pl - 0.9), L(-s * (pw / 2 - 0.68), 0.135, 0), 0xf8fafc);
@@ -1036,12 +1227,27 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       gb.add(boxGeo(2.2, 0.34, 20.2), L(0, 4.02, 0), 0x1e293b);
       gb.add(boxGeo(3.5, 0.07, 19.8), L(0, 4.21, 0), 0xdb2777);
       gb.add(boxGeo(0.32, 0.045, 18.0), L(0, 3.59, 0), 0xfff4cf, 0.85);
-      // back safety railing (leaving opening at JPO landing lz = +4.5..+7.5)
-      gb.add(boxGeo(0.08, 0.08, 12.2), L(s * (pw / 2 - 0.14), 0.98, -5.8), alu);
-      gb.add(boxGeo(0.08, 0.06, 12.2), L(s * (pw / 2 - 0.14), 0.55, -5.8), 0x64748b);
-      gb.add(boxGeo(0.08, 0.08, 4.0), L(s * (pw / 2 - 0.14), 0.98, 9.8), alu);
-      gb.add(boxGeo(0.08, 0.06, 4.0), L(s * (pw / 2 - 0.14), 0.55, 9.8), 0x64748b);
-      gb.add(boxGeo(pw - 0.3, 0.08, 0.08), L(0, 0.98, -11.9), alu);
+      // FULL Peron 2 + JPO Stair 2 perimeter safety enclosure (visual + collision) so outside access is strictly blocked
+      const peron2Edges: [number, number, number, number, number, number, number | undefined][] = [
+        [pOff - 1.45, -11.9, pOff - 1.45, 11.9, 0xdb2777, 1.22, undefined], // track-facing PSD
+        [pOff - 1.45, -11.9, pOff + 1.45, -11.9, 0xdb2777, 1.26, undefined], // north end
+        [pOff - 1.45, 11.9, pOff + 1.45, 11.9, 0xdb2777, 1.26, undefined], // south end
+        [pOff + 1.45, -11.9, pOff + 1.45, 6.4, 0xdb2777, 1.26, undefined], // back north
+        [pOff + 1.45, 8.8, pOff + 1.45, 11.9, 0xdb2777, 1.26, undefined], // back south
+        [pOff + 1.45, 8.8, pOff + 4.05, 8.8, 0xdb2777, 1.32, undefined], // court south
+        [pOff + 4.05, 2.4, pOff + 4.05, 8.8, 0xdb2777, 1.32, undefined], // court outer
+        [pOff + 1.45, 2.4, pOff + 2.02, 2.4, 0xdb2777, 1.32, undefined], // court north L
+        [pOff + 3.98, 2.4, pOff + 4.05, 2.4, 0xdb2777, 1.32, undefined], // court north R
+        [pOff + 2.02, 0.2, pOff + 2.02, 2.4, 0x64748b, 1.15, undefined], // stair 2 side L
+        [pOff + 3.98, 0.2, pOff + 3.98, 2.4, 0x64748b, 1.15, undefined], // stair 2 side R
+        [pOff + 2.02, 0.2, pOff + 3.98, 0.2, 0x64748b, 0.96, gy + 1.1], // under-stair 2 blocker
+      ];
+      for (const [u0, z0, u1, z1, col, topY, maxY] of peron2Edges) {
+        addSolidSafetyFence(gb, Lu, s, u0, z0, u1, z1, col, topY);
+        pushFenceSeg('k1', 'all', stop, u0, z0, u1, z1, maxY);
+      }
+      // under-stair 1 ground blocker (visual already added in models.ts)
+      pushFenceSeg('k1', 'all', stop, -7.05, 0.2, -5.25, 0.2, gy + 1.1);
       // overhead departure bar on Peron 2
       gb.add(boxGeo(1.65, 0.44, 0.12), L(0, 3.24, 3.8), 0x0f172a);
       gb.add(boxGeo(1.36, 0.05, 0.14), L(0, 3.31, 3.8), 0xfbbf24, 1.2);
@@ -1086,6 +1292,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       stairW: number,
       steps: number,
       label: string,
+      stairU3?: number,
     ) => {
       const { yaw, sideSign: s } = stopFrame(stop);
       const gy = getGroundY(world, stop.x, stop.z);
@@ -1113,11 +1320,12 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       gb.add(boxGeo(span + 0.65, 0.24, deckW + 0.3), Lu(uMid, deckY + 2.94, deckLz), roof);
       gb.add(boxGeo(span + 0.55, 0.08, deckW + 0.1), Lu(uMid, deckY + 3.09, deckLz), accentHex);
       gb.add(boxGeo(span - 0.8, 0.045, 0.36), Lu(uMid, deckY + 2.8, deckLz), 0xfff4cf, 0.95);
-      // structural support columns at both outer bridge landings (never blocking tracks)
+      // structural support columns at both outer bridge landings (never blocking tracks or island Peron 1)
       for (const su of [stairU1, stairU2]) {
         gb.add(boxGeo(0.45, deckY - gy - 0.2, 0.45), Lu(su, gy + (deckY - gy - 0.2) * 0.5, deckLz), 0x64748b);
       }
-      // two covered stair flights descending toward zBottom (facing the station concourse)
+      // stair flights descending toward zBottom (facing the station concourse / Peron 1)
+      const stairs = stairU3 !== undefined ? [stairU1, stairU2, stairU3] : [stairU1, stairU2];
       const rise = deckY - gy;
       const stepThick = Math.max(0.24, (rise / steps) * 1.35);
       const flightLen = zBottom - zTop;
@@ -1128,7 +1336,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       const canopyLen = Math.hypot(flightLen, dy) + 0.25;
       const canopyZ = (zBottom + zTop) * 0.5;
       const canopyY = (yBottomC + yTopC) * 0.5;
-      for (const su of [stairU1, stairU2]) {
+      for (const su of stairs) {
         for (let i = 0; i < steps; i++) {
           const t0 = i / steps;
           const t1 = (i + 1) / steps;
@@ -1151,7 +1359,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
           lineId,
           kind: 'sb',
           spec: {
-            text: label,
+            text: su === stairU3 ? '↑ JPO · PERON 1' : label,
             bg: lineId === 'k1' ? '#db2777' : lineId === 'lrt' ? '#0d9488' : lineId === 'm2' ? '#7c3aed' : '#2563eb',
             w: 2.05,
             h: 0.42,
@@ -1180,13 +1388,14 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         uMax: Math.max(uMin, uMax),
         stairU1,
         stairU2,
+        stairU3,
         stairW,
         zTop,
         zBottom,
         steps,
       });
       // lightweight side guardrails while walking across the elevated bridge deck;
-      // leave open entry gaps on the stair side (sd = +1) where both stair flights land.
+      // leave open entry gaps on the stair side (sd = +1) where stair flights land.
       const minU = Math.min(uMin, uMax);
       const maxU = Math.max(uMin, uMax);
       const pushRail = (a: number, b: number, sd: number) => {
@@ -1205,10 +1414,13 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       };
       pushRail(minU, maxU, -1);
       const openHalf = stairW * 0.5 + 0.12;
-      const [sLo, sHi] = stairU1 < stairU2 ? [stairU1, stairU2] : [stairU2, stairU1];
-      pushRail(minU, sLo - openHalf, 1);
-      pushRail(sLo + openHalf, sHi - openHalf, 1);
-      pushRail(sHi + openHalf, maxU, 1);
+      const sortedStairs = [...stairs].sort((a, b) => a - b);
+      let cursor = minU;
+      for (const su of sortedStairs) {
+        pushRail(cursor, su - openHalf, 1);
+        cursor = su + openHalf;
+      }
+      pushRail(cursor, maxU, 1);
     };
 
     const mrtRails = new GeoBuilder();
@@ -1395,6 +1607,32 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         const canopyY = (yBottomC + yTopC) / 2;
         gb.add(boxGeo(1.75, 0.16, canopyLen), L(0, canopyY, canopyZ, rx), 0xf1f5f9);
         gb.add(boxGeo(0.22, 0.07, canopyLen), L(0, canopyY + 0.1, canopyZ, rx), accentHex);
+        // Illuminated Tap-In / Tap-Out turnstile portal at endStair base so 4-track elevated island platforms stay strictly fare-gated
+        for (const sx of [-0.66, 0.66]) {
+          gb.add(boxGeo(0.2, 0.94, 0.72), L(sx, gy + 0.47, zBottom), 0xcbd5e1);
+          gb.add(boxGeo(0.14, 0.04, 0.2), L(sx, gy + 0.97, zBottom + endDir * 0.18), 0x22c55e, 1.25);
+          gb.add(boxGeo(0.14, 0.04, 0.2), L(sx, gy + 0.97, zBottom - endDir * 0.18), 0x38bdf8, 1.25);
+          gb.add(boxGeo(0.08, 2.35, 0.08), L(sx * 1.26, gy + 1.18, zBottom), 0x334155);
+        }
+        gb.add(boxGeo(1.9, 0.16, 0.18), L(0, gy + 2.42, zBottom), 0x15803d);
+        const railMidZ = zBottom - endDir * 1.1;
+        for (const sx of [-0.85, 0.85]) {
+          gb.add(boxGeo(0.08, 1.1, 2.2), L(sx, gy + 0.55, railMidZ), 0x475569);
+          gb.add(boxGeo(0.1, 0.07, 2.22), L(sx, gy + 1.12, railMidZ), accentHex);
+          pushFenceBox(stop.lineId as FenceLineId, 'elevated', stop, s * sx, railMidZ, 0.08, 1.1, gy + 1.35);
+        }
+        infraFareBarriers.push({
+          lineId: stop.lineId as 'mrt' | 'lrt' | 'm2',
+          activeWhen: 'elevated',
+          stop,
+          lz: ELEV_STATION.centerLz + zBottom,
+          minLx: -0.95,
+          maxLx: 0.95,
+          outDir: endDir,
+          cos: Math.cos(yaw),
+          sin: Math.sin(yaw),
+          maxY: gy + 1.35,
+        });
         return;
       }
 
@@ -1664,6 +1902,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
 
     const buildAtGradeStations = (stops: readonly StopInfo[], accentHex: number) => {
       const gb = new GeoBuilder();
+      const M = METRO_CONCOURSE;
       for (const stop of stops) {
         const { yaw, sideSign: s } = stopFrame(stop);
         const c = stopLocal(stop, 0, ELEV_STATION.centerLz);
@@ -1671,13 +1910,33 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         const base = trs(c.x, gy, c.z, yaw);
         const L = (lx: number, y: number, lz: number) => new Mat4().copy(base).multiply(trs(lx, y, lz));
         const padLx = -s * 0.65;
+        const is4 = isFourTrackStation(stop);
         gb.add(boxGeo(3.2, 0.06, 12.92), L(padLx, 0.03, 0), 0x9aa3ad);
         gb.add(boxGeo(3.05, 0.12, 12.8), L(padLx, 0.06, 0), 0xc7cdd5);
         gb.add(boxGeo(0.34, 0.05, 12.6), L(padLx + s * 1.25, 0.135, 0), accentHex);
         gb.add(boxGeo(0.12, 0.03, 11.9), L(padLx + s * 0.85, 0.135, 0), 0xf8fafc);
-        if (isFourTrackStation(stop)) {
+        if (is4) {
           gb.add(boxGeo(0.34, 0.05, 12.6), L(padLx - s * 1.25, 0.135, 0), accentHex);
           gb.add(boxGeo(0.12, 0.03, 11.9), L(padLx - s * 0.85, 0.135, 0), 0xf8fafc);
+        }
+        // Full trackside PSD & perimeter enclosure on Peron 1 so neither trackside nor ends can be entered without Tap-In
+        const lineId = stop.lineId as FenceLineId;
+        const uLeft = -2.1;
+        const uRight = 0.8;
+        const edges: [number, number, number, number, number][] = [
+          [uRight, -6.32, uRight, 6.32, 1.22], // Track 1 PSD
+          [uLeft, -6.32, uRight, -6.32, 1.26], // north end
+        ];
+        if (is4 && lineId !== 'm2') {
+          edges.push([uLeft, -6.32, uLeft, 6.32, 1.22], [uLeft, 6.32, uRight, 6.32, 1.26]);
+        } else {
+          const outHouse = Math.abs(streetHouseLx(stop));
+          const concEastWorldU = -outHouse + (lineId === 'm2' ? 4.0 : M.outU1);
+          edges.push([uLeft, -6.32, uLeft, 4.3, 1.26], [concEastWorldU, 6.32, uRight, 6.32, 1.26]);
+        }
+        for (const [u0, z0, u1, z1, topY] of edges) {
+          addSolidSafetyFence(gb, L, s, u0, z0, u1, z1, accentHex, topY);
+          pushFenceSeg(lineId, 'at-grade', stop, u0, z0, u1, z1);
         }
       }
       const m = solid(gfx, gb.build(), 0xffffff, { castShadow: false });
@@ -1733,6 +1992,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       const sbGb = new GeoBuilder();
       const trGb = new GeoBuilder();
       const upGb = new GeoBuilder();
+      const M = METRO_CONCOURSE;
       const seen = new Set<string>();
       for (const stop of stops) {
         const key = `${stop.name}|${lineId === 'm2' ? 'loop' : stop.dir >= 0 ? 'p' : 'm'}`;
@@ -1749,7 +2009,15 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
               ? 3.2 + (lineId === 'mrt' ? outMrt : outLrt) + 5.8
               : 3.2 + (lineId === 'mrt' ? spMrt * 2 : spLrt * 2) + 3.2;
 
-        // 1) At-grade opposite Peron 2 pad + full walkable JPO Skybridge over all tracks
+        const trBase = trs(stopLocal(stop, 0, ELEV_STATION.centerLz).x, gy, stopLocal(stop, 0, ELEV_STATION.centerLz).z, yaw);
+        const TL = (u: number, y: number, lz: number) => new Mat4().copy(trBase).multiply(trs(s * u, y, lz));
+        const SL = (lx: number, y: number, lz: number) => new Mat4().copy(trBase).multiply(trs(lx, y, lz));
+
+        const stairU1 = -outHouse - 2.3;
+        const stairU2 = p2U + 1.8;
+        const stairU3 = (lineId === 'mrt' || lineId === 'lrt') && is4 ? -0.65 : undefined;
+
+        // 1) At-grade opposite Peron 2 pad (M2) + full walkable JPO Skybridge over all tracks + stair enclosures
         if (lineId === 'm2') {
           const p2Pos = stopLocal(stop, s * p2U, ELEV_STATION.centerLz);
           const pBase = trs(p2Pos.x, gy, p2Pos.z, yaw);
@@ -1759,6 +2027,20 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
           sbGb.add(boxGeo(3.2, 0.22, 13.0), PL(0, 3.22, 0), 0xf1f5f9);
           sbGb.add(boxGeo(2.8, 0.07, 12.6), PL(0, 3.36, 0), accentHex);
           for (const pz of [-5.2, 0, 5.2]) sbGb.add(boxGeo(0.16, 3.1, 0.16), PL(s * 1.0, 1.66, pz), 0x334155);
+          // Paved connecting courtyard & full perimeter fences sealing M2 Peron 2 + JPO Stair 2
+          sbGb.add(boxGeo(1.55, 0.12, 1.85), TL(p2U + 2.02, 0.06, 5.45), 0xd4dae2);
+          const m2Peron2Edges: [number, number, number, number, number, number, number | undefined][] = [
+            [p2U - 1.32, -6.32, p2U - 1.32, 6.32, accentHex, 1.22, undefined],
+            [p2U - 1.32, -6.32, p2U + 1.32, -6.32, accentHex, 1.26, undefined],
+            [p2U - 1.32, 6.32, p2U + 2.75, 6.32, accentHex, 1.26, undefined],
+            [p2U + 2.75, 2.4, p2U + 2.75, 6.32, accentHex, 1.3, undefined],
+            [p2U + 1.32, 2.4, p2U + 2.75, 2.4, 0x64748b, 0.96, gy + 1.1],
+            [p2U + 1.32, -6.32, p2U + 1.32, 2.4, accentHex, 1.26, undefined],
+          ];
+          for (const [u0, z0, u1, z1, col, topY, maxY] of m2Peron2Edges) {
+            addSolidSafetyFence(sbGb, SL, s, u0, z0, u1, z1, col, topY);
+            pushFenceSeg('m2', 'at-grade', stop, u0, z0, u1, z1, maxY);
+          }
           // Peron 2 sign for M2
           extraSigns.push({
             lineId: 'm2',
@@ -1774,9 +2056,47 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
               rotY: yaw + Math.PI,
             },
           });
+        } else {
+          // M1 / L1 opposite street stairU2: Exit-Only one-way gate + side/under-stair enclosure preventing opposite-street entry
+          addSolidSafetyFence(sbGb, SL, s, stairU2 - 0.86, 2.4, stairU2 - 0.86, 5.2, 0x64748b, 1.15);
+          addSolidSafetyFence(sbGb, SL, s, stairU2 + 0.86, 2.4, stairU2 + 0.86, 5.2, 0x64748b, 1.15);
+          addSolidSafetyFence(sbGb, SL, s, stairU2 - 0.86, 2.4, stairU2 + 0.86, 2.4, 0x64748b, 0.96);
+          pushFenceSeg(lineId, 'at-grade', stop, stairU2 - 0.86, 2.4, stairU2 - 0.86, 5.2, gy + 1.1);
+          pushFenceSeg(lineId, 'at-grade', stop, stairU2 + 0.86, 2.4, stairU2 + 0.86, 5.2, gy + 1.1);
+          pushFenceSeg(lineId, 'at-grade', stop, stairU2 - 0.86, 2.4, stairU2 + 0.86, 2.4, gy + 1.1);
+          for (const sd of [-0.62, 0.62]) {
+            sbGb.add(boxGeo(0.2, 0.92, 0.7), TL(stairU2 + sd, gy + 0.46, 5.2), 0xcbd5e1);
+            sbGb.add(boxGeo(0.14, 0.04, 0.2), TL(stairU2 + sd, gy + 0.95, 5.02), 0x38bdf8, 1.25);
+            sbGb.add(boxGeo(0.14, 0.04, 0.2), TL(stairU2 + sd, gy + 0.95, 5.38), 0xef4444, 1.25);
+            sbGb.add(boxGeo(0.08, 2.35, 0.08), TL(stairU2 + sd * 1.2, gy + 1.18, 5.2), 0x334155);
+          }
+          sbGb.add(boxGeo(1.72, 0.16, 0.16), TL(stairU2, gy + 2.42, 5.2), 0x1d4ed8);
+          infraFareBarriers.push({
+            lineId,
+            activeWhen: 'at-grade',
+            stop,
+            lz: ELEV_STATION.centerLz + 5.2,
+            minLx: Math.min(s * (stairU2 - 0.85), s * (stairU2 + 0.85)),
+            maxLx: Math.max(s * (stairU2 - 0.85), s * (stairU2 + 0.85)),
+            outDir: 1,
+            cos: Math.cos(yaw),
+            sin: Math.sin(yaw),
+            maxY: gy + 1.35,
+          });
         }
-        const stairU1 = -outHouse - 2.3;
-        const stairU2 = p2U + 1.8;
+
+        // Concourse side Stair 1 under-stair & side enclosure (at-grade)
+        addSolidSafetyFence(sbGb, SL, s, stairU1 - 0.83, 2.4, stairU1 - 0.83, 4.3, 0x64748b, 1.15);
+        addSolidSafetyFence(sbGb, SL, s, stairU1 + 0.83, 2.4, stairU1 + 0.83, 4.3, 0x64748b, 1.15);
+        addSolidSafetyFence(sbGb, SL, s, stairU1 - 0.83, 2.4, stairU1 + 0.83, 2.4, 0x64748b, 0.96);
+        pushFenceSeg(lineId, 'at-grade', stop, stairU1 - 0.83, 2.4, stairU1 - 0.83, 4.3, gy + 1.1);
+        pushFenceSeg(lineId, 'at-grade', stop, stairU1 + 0.83, 2.4, stairU1 + 0.83, 4.3, gy + 1.1);
+        pushFenceSeg(lineId, 'at-grade', stop, stairU1 - 0.83, 2.4, stairU1 + 0.83, 2.4, gy + 1.1);
+        if (stairU3 !== undefined) {
+          addSolidSafetyFence(sbGb, SL, s, stairU3 - 0.78, 1.8, stairU3 + 0.78, 1.8, 0x64748b, 0.96);
+          pushFenceSeg(lineId, 'at-grade', stop, stairU3 - 0.78, 1.8, stairU3 + 0.78, 1.8, gy + 1.1);
+        }
+
         addSkybridge(
           sbGb,
           lineId,
@@ -1793,11 +2113,31 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
           1.45,
           24,
           'JPO · PERON 1 ↔ 2',
+          stairU3,
         );
 
+        // Seal concourse JPO opening & dynamic ground-shelter edges when NOT at-grade (elevated / underground)
+        const concU1 = lineId === 'm2' ? 4.0 : M.outU1;
+        const backEndHouseU = is4 && lineId !== 'm2' ? concU1 : lineId === 'm2' ? 3.2 : lineId === 'mrt' ? 1.4 : 1.5;
+        const nonAtGradeEdges: [number, number, number, number, number | undefined][] = [
+          [-outHouse - 3.08, 4.3, -outHouse - 1.52, 4.3, undefined], // close unused JPO stairU1 mouth
+        ];
+        if (!is4 || lineId === 'm2') {
+          nonAtGradeEdges.push(
+            [-outHouse + concU1, 4.3, -outHouse + concU1, M.gateZ, undefined],
+            [-outHouse + backEndHouseU, 4.3, -outHouse + concU1, 4.3, gy + 1.1],
+          );
+        }
+        if (!is4 && lineId !== 'm2') {
+          nonAtGradeEdges.push([-outHouse + 1.36, -6.32, -outHouse + 1.36, 4.3, gy + 1.1]);
+        }
+        for (const [u0, z0, u1, z1, maxY] of nonAtGradeEdges) {
+          addSolidSafetyFence(trGb, SL, s, u0, z0, u1, z1, accentHex, 1.28);
+          addSolidSafetyFence(upGb, SL, s, u0, z0, u1, z1, accentHex, 1.28);
+          pushFenceSeg(lineId, 'non-at-grade', stop, u0, z0, u1, z1, maxY);
+        }
+
         // 2) Elevated transfer walkway connecting both sides underneath the viaduct
-        const trBase = trs(stopLocal(stop, 0, ELEV_STATION.centerLz).x, gy, stopLocal(stop, 0, ELEV_STATION.centerLz).z, yaw);
-        const TL = (u: number, y: number, lz: number) => new Mat4().copy(trBase).multiply(trs(s * u, y, lz));
         const tSpan = Math.abs(p2U + 1.5 - (-outHouse - 1.5));
         const tMid = (p2U - outHouse) * 0.5;
         trGb.add(boxGeo(tSpan, 0.1, 2.8), TL(tMid, 0.05, 6.4), 0xdbe2ea);
@@ -2187,7 +2527,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
     }
   }
 
-  // zebra crossings in urban core
+  // zebra crossings & stop lines in urban core
   if (co.due()) await co.wait();
   for (const rx of ROADS) {
     for (const rz of ROADS) {
@@ -2197,6 +2537,11 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
           const x1 = rx + s * 9.5;
           for (let z = rz - 5.2; z < rz + 5.2 - 0.5; z += 1.25) mark(Math.min(x0, x1), Math.max(x0, x1), z, z + 0.6);
         }
+        // crisp stop-lines for Eastbound (+X, z>rz) and Westbound (-X, z<rz) lanes when rz has motor road
+        if (rz !== 0) {
+          mark(rx - 10.65, rx - 10.25, rz + 0.35, rz + 5.35);
+          mark(rx + 10.25, rx + 10.65, rz - 5.35, rz - 0.35);
+        }
       }
       if (rz !== 0) {
         for (const s of [-1, 1]) {
@@ -2204,6 +2549,110 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
           const z1 = rz + s * 9.5;
           for (let x = rx - 5.2; x < rx + 5.2 - 0.5; x += 1.25) mark(x, x + 0.6, Math.min(z0, z1), Math.max(z0, z1));
         }
+        // crisp stop-lines for Southbound (+Z, x<rx) and Northbound (-Z, x>rx) lanes when rx has motor road
+        if (rx !== 0) {
+          mark(rx - 5.35, rx - 0.35, rz - 10.65, rz - 10.25);
+          mark(rx + 0.35, rx + 5.35, rz + 10.25, rz + 10.65);
+        }
+      }
+    }
+  }
+
+  // zebra crossings & stop lines at paved rural & village intersections
+  for (const r of RURAL_CROSSWALK_DEFS) {
+    const ry = Y_ROAD + 0.028;
+    if (r.crossEw) {
+      for (const s of [-1, 1]) {
+        const x0 = r.x + s * 6.0;
+        const x1 = r.x + s * 8.1;
+        for (let z = r.z - 4.1; z < r.z + 4.1 - 0.45; z += 1.15) {
+          mark(Math.min(x0, x1), Math.max(x0, x1), z, z + 0.55, ry);
+        }
+      }
+      mark(r.x - 9.15, r.x - 8.8, r.z + 0.3, r.z + 4.3, ry);
+      mark(r.x + 8.8, r.x + 9.15, r.z - 4.3, r.z - 0.3, ry);
+    }
+    if (r.crossNs) {
+      for (const s of [-1, 1]) {
+        const z0 = r.z + s * 6.0;
+        const z1 = r.z + s * 8.1;
+        for (let x = r.x - 4.1; x < r.x + 4.1 - 0.45; x += 1.15) {
+          mark(x, x + 0.55, Math.min(z0, z1), Math.max(z0, z1), ry);
+        }
+      }
+      mark(r.x - 4.3, r.x - 0.3, r.z - 9.15, r.z - 8.8, ry);
+      mark(r.x + 0.3, r.x + 4.3, r.z + 8.8, r.z + 9.15, ry);
+    }
+  }
+
+  // 3D traffic signal gantries, posts & pedestrian signal heads (static hardware into chunk detail; glowing bulbs instanced below)
+  interface SignalLampSlot {
+    ix: number;
+    iz: number;
+    axis: 'ew' | 'ns';
+    x: number;
+    y: number;
+    z: number;
+    ped: boolean;
+  }
+  const signalLampSlots: SignalLampSlot[] = [];
+  for (const sig of SIGNAL_INTERSECTIONS) {
+    const corner = sig.roadHalf + 0.95;
+    const baseY = sig.kind === 'urban' ? WORLD.slabH : Math.max(0.05, getGroundY(world, sig.x, sig.z));
+    // Two diagonal poles per intersection keep corners uncluttered while providing clear near/far signal heads
+    const poles: { px: number; pz: number; ewDir: -1 | 1; nsDir: -1 | 1 }[] = [
+      { px: sig.x + corner, pz: sig.z + corner, ewDir: -1, nsDir: -1 },
+      { px: sig.x - corner, pz: sig.z - corner, ewDir: 1, nsDir: 1 },
+    ];
+    for (const pl of poles) {
+      const c = chunkAt(pl.px, pl.pz);
+      // base plinth & steel upright mast
+      c.detail.add(cylGeo(0.22, 0.28, 0.32, 8), trs(pl.px, baseY + 0.16, pl.pz), 0x475569);
+      c.detail.add(cylGeo(0.11, 0.13, 5.2, 8), trs(pl.px, baseY + 2.75, pl.pz), 0x334155);
+      // pedestrian crossing signal housing at eye-friendly height (y + 2.45)
+      const pedH = baseY + 2.48;
+      c.detail.add(boxGeo(0.24, 0.56, 0.24), trs(pl.px - pl.ewDir * 0.18, pedH, pl.pz - pl.nsDir * 0.18), 0x18181b);
+      if (sig.crossEw) {
+        signalLampSlots.push({
+          ix: sig.x,
+          iz: sig.z,
+          axis: 'ew',
+          x: pl.px - pl.ewDir * 0.18,
+          y: pedH,
+          z: pl.pz - pl.nsDir * 0.18,
+          ped: true,
+        });
+      }
+      if (sig.crossNs) {
+        signalLampSlots.push({
+          ix: sig.x,
+          iz: sig.z,
+          axis: 'ns',
+          x: pl.px - pl.ewDir * 0.18,
+          y: pedH + 0.01,
+          z: pl.pz - pl.nsDir * 0.18,
+          ped: true,
+        });
+      }
+
+      // Cantilever arms over approaching roadways with 3-aspect vehicle signal heads
+      if (sig.hasEw) {
+        const armZ = pl.pz + pl.nsDir * 1.95;
+        const headX = pl.px + pl.ewDir * 0.14;
+        const armLen = 3.8;
+        c.detail.add(boxGeo(0.12, 0.12, armLen), trs(pl.px, baseY + 5.18, pl.pz + pl.nsDir * (armLen * 0.5)), 0x334155);
+        c.detail.add(boxGeo(0.32, 0.96, 0.34), trs(headX, baseY + 4.92, armZ), 0x111827);
+        c.detail.add(boxGeo(0.36, 0.08, 0.38), trs(headX, baseY + 5.42, armZ), 0x1f2937);
+        signalLampSlots.push({ ix: sig.x, iz: sig.z, axis: 'ew', x: headX, y: baseY + 4.92, z: armZ, ped: false });
+      }
+      if (sig.hasNs) {
+        const armX = pl.px + pl.ewDir * 1.95;
+        const headZ = pl.pz + pl.nsDir * 0.14;
+        const armLen = 3.8;
+        c.detail.add(boxGeo(armLen, 0.12, 0.12), trs(pl.px + pl.ewDir * (armLen * 0.5), baseY + 5.18, pl.pz), 0x334155);
+        c.detail.add(boxGeo(0.34, 0.96, 0.32), trs(armX, baseY + 4.92, headZ), 0x111827);
+        c.detail.add(boxGeo(0.38, 0.08, 0.36), trs(armX, baseY + 5.42, headZ), 0x1f2937);
+        signalLampSlots.push({ ix: sig.x, iz: sig.z, axis: 'ns', x: armX, y: baseY + 4.92, z: headZ, ped: false });
       }
     }
   }
@@ -2416,6 +2865,30 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       undefined,
       0x58616e,
     );
+    // raised bridge pedestrian shoulders inside guardrails (1.16 m wide)
+    for (const sz of [-5.06, 5.06]) {
+      c.detail.add(boxGeo(w, 0.08, 1.16), trs(br.x, 0.74, br.z + sz), 0xd2cfc7);
+      c.detail.add(
+        quadGeo(
+          [br.x - w / 2 - 8, 0.09, br.z + sz - 0.56],
+          [br.x - w / 2 - 8, 0.09, br.z + sz + 0.56],
+          [br.x - w / 2, 0.76, br.z + sz + 0.56],
+          [br.x - w / 2, 0.76, br.z + sz - 0.56],
+        ),
+        undefined,
+        0xd2cfc7,
+      );
+      c.detail.add(
+        quadGeo(
+          [br.x + w / 2, 0.76, br.z + sz - 0.56],
+          [br.x + w / 2, 0.76, br.z + sz + 0.56],
+          [br.x + w / 2 + 8, 0.09, br.z + sz + 0.56],
+          [br.x + w / 2 + 8, 0.09, br.z + sz - 0.56],
+        ),
+        undefined,
+        0xd2cfc7,
+      );
+    }
     // guardrails & piers
     for (const sz of [-br.halfW + 0.2, br.halfW - 0.2]) {
       c.detail.add(boxGeo(w + 2, 0.9, 0.28), trs(br.x, 1.15, br.z + sz), 0xcbd5e1);
@@ -2708,6 +3181,115 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       c.detail.add(cylGeo(0.055, 0.08, 3.65, 6), L(0, 1.825, 0), 0x334155);
       c.detail.add(boxGeo(0.14, 0.08, 0.52), L(0, 3.68, -0.22), 0x334155);
       c.detail.add(boxGeo(0.32, 0.11, 0.42), L(0, 3.6, -0.4), 0xfff3c9, 0.78);
+    } else if (sp.kind === 'village-shelter') {
+      const len = sp.len;
+      const w = sp.w;
+      const isTrail = sp.style === 'trail' || w <= 2.95;
+      const roofW = isTrail ? 3.85 : 4.75;
+      const postH = isTrail ? 4.15 : 4.55;
+      const tileCol = sp.accent ?? 0xa8442e;
+      const woodPost = 0x6b4a2f;
+      const woodBeam = 0x8b5e3c;
+      const woodTrim = 0x5c3c24;
+      const hz = w * 0.5 - (isTrail ? 0.08 : 0.12);
+      const bayXs = canopyBayOffsets(len);
+      const cs = Math.cos(sp.rot);
+      const sn = Math.sin(sp.rot);
+      const relGroundY = (lx: number, lz: number) =>
+        isTrail ? hillHeightAt(world.hills, sp.x + lx * cs + lz * sn, sp.z - lx * sn + lz * cs) + WORLD.trailLift - y : 0;
+
+      const bayBeamYs: number[] = [];
+      for (let i = 0; i < Math.max(1, bayXs.length - 1); i++) {
+        const lxMid = bayXs.length > 1 ? (bayXs[i] + bayXs[i + 1]) * 0.5 : 0;
+        bayBeamYs.push(relGroundY(lxMid, 0) + postH);
+      }
+
+      // Multi-bay carved stone plinths, tall hardwood posts & diagonal Nusantara knee-brace brackets
+      for (let i = 0; i < bayXs.length; i++) {
+        const lx = bayXs[i];
+        const prevBeamY = i > 0 ? bayBeamYs[i - 1] : bayBeamYs[0];
+        const nextBeamY = i < bayBeamYs.length ? bayBeamYs[i] : bayBeamYs[bayBeamYs.length - 1];
+        const topBeamY = isTrail ? Math.max(prevBeamY, nextBeamY) : postH;
+
+        for (const lz of [-hz, hz]) {
+          const baseY = relGroundY(lx, lz);
+          const colLen = Math.max(1.2, topBeamY - baseY + 0.06);
+          c.detail.add(boxGeo(0.3, 0.18, 0.3), L(lx, baseY + 0.09, lz), 0x9c8e78);
+          c.detail.add(cylGeo(0.095, 0.115, colLen, 8), L(lx, baseY + colLen * 0.5, lz), woodPost);
+          if (i < bayXs.length - 1) {
+            c.detail.add(boxGeo(0.08, 0.84, 0.08), L(lx + 0.3, nextBeamY - 0.38, lz, 0, 0, -0.78), woodBeam);
+          }
+          if (i > 0) {
+            c.detail.add(boxGeo(0.08, 0.84, 0.08), L(lx - 0.3, prevBeamY - 0.38, lz, 0, 0, 0.78), woodBeam);
+          }
+        }
+        c.detail.add(boxGeo(0.14, 0.16, w - 0.08), L(lx, topBeamY + 0.04, 0), woodBeam);
+      }
+
+      const halfRun = roofW * 0.5 + 0.22;
+      const rise = isTrail ? 0.72 : 0.9;
+      const slope = Math.atan2(rise, halfRun);
+      const panelDepth = Math.hypot(halfRun, rise);
+
+      const renderRoofSpan = (cx: number, spanLen: number, beamY: number) => {
+        for (const lz of [-hz, hz]) {
+          c.detail.add(boxGeo(spanLen + 0.16, 0.16, 0.14), L(cx, beamY + 0.02, lz), woodBeam);
+        }
+        const eaveY = beamY + 0.14;
+        const midY = eaveY + rise * 0.5;
+        c.detail.add(boxGeo(spanLen + 0.48, 0.09, panelDepth), L(cx, midY, halfRun * 0.5, 0, slope), tileCol);
+        c.detail.add(boxGeo(spanLen + 0.48, 0.09, panelDepth), L(cx, midY, -halfRun * 0.5, 0, -slope), tileCol);
+        // Dark timber ridge cap & warm sandstone-brown fascia eaves
+        c.detail.add(boxGeo(spanLen + 0.56, 0.13, 0.28), L(cx, eaveY + rise + 0.03, 0), woodTrim);
+        c.detail.add(boxGeo(spanLen + 0.5, 0.09, 0.14), L(cx, eaveY - 0.02, halfRun), woodTrim);
+        c.detail.add(boxGeo(spanLen + 0.5, 0.09, 0.14), L(cx, eaveY - 0.02, -halfRun), woodTrim);
+
+        // Exposed underside timber louver rafters
+        const slatCount = Math.max(3, Math.floor(spanLen / 1.8));
+        for (let si = 0; si <= slatCount; si++) {
+          const sx = cx - spanLen * 0.5 + 0.4 + ((spanLen - 0.8) * si) / slatCount;
+          c.detail.add(boxGeo(0.1, 0.08, w - 0.2), L(sx, beamY - 0.03, 0), woodPost);
+        }
+        // Continuous warm amber underside walkway lantern strip
+        c.detail.add(boxGeo(Math.max(1.2, spanLen - 1.0), 0.045, 0.22), L(cx, beamY - 0.09, 0), 0xffe29a, 0.78);
+      };
+
+      if (isTrail && bayXs.length > 1) {
+        for (let i = 0; i < bayXs.length - 1; i++) {
+          const a = i === 0 ? -len * 0.5 : bayXs[i];
+          const b = i === bayXs.length - 2 ? len * 0.5 : bayXs[i + 1];
+          renderRoofSpan((a + b) * 0.5, b - a + 0.18, bayBeamYs[i]);
+        }
+      } else {
+        renderRoofSpan(0, len, postH);
+      }
+    } else if (sp.kind === 'village-bench') {
+      const bl = sp.len;
+      for (const ox of [-bl * 0.38, bl * 0.38]) {
+        c.detail.add(boxGeo(0.1, 0.42, 0.42), L(ox, 0.21, 0), 0x5c3e26);
+      }
+      c.detail.add(boxGeo(bl, 0.085, 0.46), L(0, 0.44, 0.02), 0x9c7248);
+      c.detail.add(boxGeo(bl, 0.32, 0.07), L(0, 0.68, -0.19, 0, -0.16), 0x8b5e3c);
+    } else if (sp.kind === 'village-planter') {
+      const len = sp.len;
+      const w = sp.w;
+      c.detail.add(boxGeo(len, 0.38, w), L(0, 0.19, 0), 0x9c8e78);
+      c.detail.add(boxGeo(len + 0.06, 0.06, w + 0.06), L(0, 0.38, 0), 0xb8966e);
+      c.detail.add(boxGeo(len - 0.14, 0.05, w - 0.14), L(0, 0.4, 0), spSoil);
+      const bushes = Math.max(2, Math.round(len / 0.75));
+      for (let i = 0; i < bushes; i++) {
+        const lx = -len * 0.5 + 0.4 + ((len - 0.8) * i) / Math.max(1, bushes - 1);
+        const h = 0.32 + (i % 2) * 0.12;
+        c.detail.add(boxGeo(0.56, h, w * 0.72), L(lx, 0.42 + h * 0.5, 0), i % 2 === 0 ? spLeaf : spLeafLight);
+        if (i % 2 === 0) {
+          c.detail.add(boxGeo(0.22, 0.14, 0.22), L(lx + 0.06, 0.46 + h, 0.05), i % 4 === 0 ? 0xf59e0b : 0xe11d48);
+        }
+      }
+    } else if (sp.kind === 'village-lamp') {
+      c.detail.add(cylGeo(0.05, 0.075, 3.25, 6), L(0, 1.625, 0), 0x443528);
+      c.detail.add(boxGeo(0.11, 0.09, 0.44), L(0, 3.26, -0.18), 0x5c3c24);
+      c.detail.add(boxGeo(0.28, 0.18, 0.28), L(0, 3.12, -0.34), 0xffe8a3, 0.86);
+      c.detail.add(boxGeo(0.34, 0.08, 0.34), L(0, 3.23, -0.34), 0x3b2a1e);
     }
   }
 
@@ -3057,6 +3639,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
     loopIdx: number;
     s: number;
     speed: number;
+    curSpeed: number;
     x: number;
     z: number;
     yaw: number;
@@ -3070,12 +3653,14 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
     const carsPerLoop = Math.ceil(MAX_CARS / trafficLoops.length);
     const s = ((slotInLoop + 0.35 * hash(i, loopIdx, 4)) / carsPerLoop) * loop.totalLen;
     const p = sampleTrafficLoop(loop, s);
+    const baseSpd = 11.5 + (i % 5) * 1.4;
     carInstData.setColor(i, CAR_COLORS[i % CAR_COLORS.length]);
     carInstData.setMatrix(i, trs(p.x, Y_ROAD, p.z, p.yaw));
     roadCars.push({
       loopIdx,
       s,
-      speed: 11.5 + (i % 5) * 1.4,
+      speed: baseSpd,
+      curSpeed: baseSpd,
       x: p.x,
       z: p.z,
       yaw: p.yaw,
@@ -3087,6 +3672,46 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
   setLitMaterial(trafficCarMesh, gfx.litInstColor, [1, 1, 1]);
   trafficCarMesh.frustumCulled = false;
   scene.addChild(trafficCarMesh);
+
+  // ---------- instanced glowing traffic signal lenses ----------
+
+  const MAX_ACTIVE_SIGNAL_SLOTS = 96;
+  const makeBulbGeo = (r: number) => {
+    const gb = new GeoBuilder();
+    gb.add(sphereGeo(r, 10, 6), trs(0, 0, 0), 0xffffff, 2.6);
+    return gb.build();
+  };
+  const vehBulbGeo = makeBulbGeo(0.19);
+  const pedBulbGeo = makeBulbGeo(0.145);
+  const sigRedData = makeInstanced(gl, vehBulbGeo, MAX_ACTIVE_SIGNAL_SLOTS, false);
+  const sigAmberData = makeInstanced(gl, vehBulbGeo, MAX_ACTIVE_SIGNAL_SLOTS, false);
+  const sigGreenData = makeInstanced(gl, vehBulbGeo, MAX_ACTIVE_SIGNAL_SLOTS, false);
+  const pedStopData = makeInstanced(gl, pedBulbGeo, MAX_ACTIVE_SIGNAL_SLOTS, false);
+  const pedWalkData = makeInstanced(gl, pedBulbGeo, MAX_ACTIVE_SIGNAL_SLOTS, false);
+  const makeBulbMesh = (data: ReturnType<typeof makeInstanced>, hex: number) => {
+    const m = instancedMesh(gfx, data, gfx.litInst, false);
+    setLitMaterial(m, gfx.litInst, hex);
+    m.frustumCulled = false;
+    scene.addChild(m);
+    return m;
+  };
+  for (let i = 0; i < MAX_ACTIVE_SIGNAL_SLOTS; i++) {
+    sigRedData.setMatrix(i, carZeroMat);
+    sigAmberData.setMatrix(i, carZeroMat);
+    sigGreenData.setMatrix(i, carZeroMat);
+    pedStopData.setMatrix(i, carZeroMat);
+    pedWalkData.setMatrix(i, carZeroMat);
+  }
+  sigRedData.flush();
+  sigAmberData.flush();
+  sigGreenData.flush();
+  pedStopData.flush();
+  pedWalkData.flush();
+  makeBulbMesh(sigRedData, 0xff3b30);
+  makeBulbMesh(sigAmberData, 0xfbbf24);
+  makeBulbMesh(sigGreenData, 0x22c55e);
+  makeBulbMesh(pedStopData, 0xf87171);
+  makeBulbMesh(pedWalkData, 0x34d399);
 
   // ---------- 3D rain particles ----------
 
@@ -3163,6 +3788,14 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       if (m2Grade === 'underground') {
         for (const c of ringWallColliders) [nx, nz] = resolveCircleObb(nx, nz, r, c.cx, c.cz, c.hw, c.hd, c.cos, c.sin);
       }
+      for (const f of stationFences) {
+        const grade = f.lineId === 'k1' ? 'at-grade' : f.lineId === 'mrt' ? mrtGrade : f.lineId === 'lrt' ? lrtGrade : m2Grade;
+        if (f.activeWhen === 'at-grade' && grade !== 'at-grade') continue;
+        if (f.activeWhen === 'non-at-grade' && grade === 'at-grade') continue;
+        if (f.activeWhen === 'elevated' && grade !== 'elevated') continue;
+        if (f.maxY !== undefined && playerY > f.maxY) continue;
+        [nx, nz] = resolveCircleObb(nx, nz, r, f.cx, f.cz, f.hw, f.hd, f.cos, f.sin);
+      }
       if (playerY >= 3.2) {
         for (const g of skybridgeGuardrails) {
           if (g.lineId === 'mrt' && mrtGrade !== 'at-grade') continue;
@@ -3172,6 +3805,36 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         }
       }
       return [nx, nz];
+    },
+    resolveInfraFareBarriers(prevX, prevZ, nx, nz, r, tappedIn, infra, playerY = 0) {
+      const mrtGrade = infra?.mrt ?? 'elevated';
+      const lrtGrade = infra?.lrt ?? 'at-grade';
+      const m2Grade = infra?.m2 ?? 'elevated';
+      let x = nx;
+      let z = nz;
+      let blocked = false;
+      let exited = false;
+      for (const b of infraFareBarriers) {
+        const grade = b.lineId === 'mrt' ? mrtGrade : b.lineId === 'lrt' ? lrtGrade : m2Grade;
+        if (grade !== b.activeWhen) continue;
+        if (b.maxY !== undefined && playerY > b.maxY) continue;
+        const prev = worldToStopLocal(b.stop, prevX, prevZ);
+        const next = worldToStopLocal(b.stop, x, z);
+        if (next.lx < b.minLx - r || next.lx > b.maxLx + r) continue;
+        const prevOut = (prev.lz - b.lz) * b.outDir;
+        const nextOut = (next.lz - b.lz) * b.outDir;
+        if (prevOut > 0 && nextOut <= 0) {
+          if (!tappedIn) {
+            const clampedLz = b.lz + b.outDir * (r + 0.02);
+            x = b.stop.x + next.lx * b.cos + clampedLz * b.sin;
+            z = b.stop.z - next.lx * b.sin + clampedLz * b.cos;
+            blocked = true;
+          }
+        } else if (prevOut < 0 && nextOut >= 0) {
+          if (tappedIn) exited = true;
+        }
+      }
+      return { x, z, blocked, exited };
     },
     resolveInfraGround(x, z, groundY, infra, curY) {
       const mrtGrade = infra?.mrt ?? 'elevated';
@@ -3205,7 +3868,11 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         const zLo = Math.min(sb.zTop, sb.zBottom) - pad;
         const zHi = Math.max(sb.zTop, sb.zBottom) + pad;
         if (lz >= zLo && lz <= zHi) {
-          if (Math.abs(u - sb.stairU1) <= sb.stairW * 0.5 + pad || Math.abs(u - sb.stairU2) <= sb.stairW * 0.5 + pad) {
+          if (
+            Math.abs(u - sb.stairU1) <= sb.stairW * 0.5 + pad ||
+            Math.abs(u - sb.stairU2) <= sb.stairW * 0.5 + pad ||
+            (sb.stairU3 !== undefined && Math.abs(u - sb.stairU3) <= sb.stairW * 0.5 + pad)
+          ) {
             const t = Math.max(0, Math.min(1, (sb.zBottom - lz) / (sb.zBottom - sb.zTop)));
             const stepIdx = Math.min(sb.steps - 1, Math.floor(t * sb.steps));
             consider(sb.gy + (sb.deckY - sb.gy) * ((stepIdx + 1) / sb.steps));
@@ -3304,10 +3971,10 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       lrtCatenaryMesh.visible = lrtGrade === 'at-grade';
       thirdMesh.visible = mrtGrade !== 'elevated';
 
-      // Update dynamic private cars scaled by pro-transit policies
+      // Update dynamic private cars: yield at red/amber intersection signals and maintain safe headway behind lead cars
       const carRatio = envState?.carRatio ?? 0.78;
       const activeCars = Math.max(0, Math.min(MAX_CARS, Math.round(MAX_CARS * carRatio)));
-      const trafficSpeedFactor = envState?.gridlock ? 0.3 : 1;
+      const trafficSpeedFactor = envState?.gridlock ? 0.34 : 1;
       for (let i = 0; i < MAX_CARS; i++) {
         const car = roadCars[i];
         const shouldActive = i < activeCars;
@@ -3320,7 +3987,53 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         }
         car.active = true;
         const loop = trafficLoops[car.loopIdx];
-        car.s = (car.s + car.speed * trafficSpeedFactor * dt) % loop.totalLen;
+        let targetSpeed = car.speed * trafficSpeedFactor;
+
+        // 1. Check upcoming urban signal stop line along current heading
+        const hx = Math.sin(car.yaw);
+        const hz = Math.cos(car.yaw);
+        const movingEw = Math.abs(hx) > Math.abs(hz);
+        for (const r of ROADS) {
+          const forwardCoord = movingEw ? car.x : car.z;
+          const dir = movingEw ? Math.sign(hx) : Math.sign(hz);
+          const distToCenter = (r - forwardCoord) * dir;
+          if (distToCenter > 9.4 && distToCenter < 34) {
+            const crossRoad = movingEw
+              ? Math.round(car.z / 120) * 120
+              : Math.round(car.x / 120) * 120;
+            if (r === 0 && crossRoad === 0) continue;
+            const ix = movingEw ? r : crossRoad;
+            const iz = movingEw ? crossRoad : r;
+            const phase = getSignalPhase(animTime, ix, iz);
+            const light = movingEw ? phase.ew : phase.ns;
+            const distToStop = distToCenter - 10.6;
+            if (light === 'red' || (light === 'amber' && distToStop > 3.2)) {
+              const limit = distToStop <= 0.6 ? 0 : Math.min(targetSpeed, Math.sqrt(Math.max(0, 2 * 5.2 * distToStop)));
+              if (limit < targetSpeed) targetSpeed = limit;
+            }
+            break;
+          }
+        }
+
+        // 2. Maintain safe following distance behind any active lead car on the same loop
+        for (let j = 0; j < activeCars; j++) {
+          if (i === j) continue;
+          const other = roadCars[j];
+          if (!other.active || other.loopIdx !== car.loopIdx) continue;
+          const gap = (other.s - car.s + loop.totalLen) % loop.totalLen;
+          if (gap > 0.1 && gap < 15.5) {
+            const safeGap = 7.4;
+            const factor = Math.max(0, (gap - safeGap) / (15.5 - safeGap));
+            const followLimit = factor === 0 ? 0 : other.curSpeed * 0.9 + car.speed * 0.6 * factor;
+            if (followLimit < targetSpeed) targetSpeed = followLimit;
+          }
+        }
+
+        const rate = targetSpeed < car.curSpeed ? 11.5 : 4.8;
+        car.curSpeed += (targetSpeed - car.curSpeed) * Math.min(1, dt * rate);
+        if (car.curSpeed < 0.05 && targetSpeed === 0) car.curSpeed = 0;
+
+        car.s = (car.s + car.curSpeed * dt) % loop.totalLen;
         const p = sampleTrafficLoop(loop, car.s);
         car.x = p.x;
         car.z = p.z;
@@ -3328,6 +4041,44 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         carInstData.setMatrix(i, trs(p.x, Y_ROAD, p.z, p.yaw));
       }
       carInstData.flush();
+
+      // Update glowing traffic signal lenses within 240 m of camera
+      let redCount = 0;
+      let amberCount = 0;
+      let greenCount = 0;
+      let pedStopCount = 0;
+      let pedWalkCount = 0;
+      for (const slot of signalLampSlots) {
+        if (Math.abs(slot.x - camera.position.x) > 235 || Math.abs(slot.z - camera.position.z) > 235) continue;
+        const phase = getSignalPhase(animTime, slot.ix, slot.iz);
+        if (slot.ped) {
+          const canWalk = slot.axis === 'ew' ? phase.pedWalkAcrossEw : phase.pedWalkAcrossNs;
+          if (canWalk) {
+            if (pedWalkCount < MAX_ACTIVE_SIGNAL_SLOTS) pedWalkData.setMatrix(pedWalkCount++, trs(slot.x, slot.y - 0.13, slot.z));
+          } else {
+            if (pedStopCount < MAX_ACTIVE_SIGNAL_SLOTS) pedStopData.setMatrix(pedStopCount++, trs(slot.x, slot.y + 0.13, slot.z));
+          }
+        } else {
+          const color = slot.axis === 'ew' ? phase.ew : phase.ns;
+          if (color === 'red' && redCount < MAX_ACTIVE_SIGNAL_SLOTS) {
+            sigRedData.setMatrix(redCount++, trs(slot.x, slot.y + 0.27, slot.z));
+          } else if (color === 'amber' && amberCount < MAX_ACTIVE_SIGNAL_SLOTS) {
+            sigAmberData.setMatrix(amberCount++, trs(slot.x, slot.y, slot.z));
+          } else if (color === 'green' && greenCount < MAX_ACTIVE_SIGNAL_SLOTS) {
+            sigGreenData.setMatrix(greenCount++, trs(slot.x, slot.y - 0.27, slot.z));
+          }
+        }
+      }
+      for (let i = redCount; i < MAX_ACTIVE_SIGNAL_SLOTS; i++) sigRedData.setMatrix(i, carZeroMat);
+      for (let i = amberCount; i < MAX_ACTIVE_SIGNAL_SLOTS; i++) sigAmberData.setMatrix(i, carZeroMat);
+      for (let i = greenCount; i < MAX_ACTIVE_SIGNAL_SLOTS; i++) sigGreenData.setMatrix(i, carZeroMat);
+      for (let i = pedStopCount; i < MAX_ACTIVE_SIGNAL_SLOTS; i++) pedStopData.setMatrix(i, carZeroMat);
+      for (let i = pedWalkCount; i < MAX_ACTIVE_SIGNAL_SLOTS; i++) pedWalkData.setMatrix(i, carZeroMat);
+      sigRedData.flush();
+      sigAmberData.flush();
+      sigGreenData.flush();
+      pedStopData.flush();
+      pedWalkData.flush();
 
       // Update 3D falling rain streaks around camera
       const isRain = envState?.rain ?? false;
@@ -3498,6 +4249,9 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       }
 
       return { nearestActiveDist, anyActiveNearPlayer };
+    },
+    getAnimTime() {
+      return animTime;
     },
   };
 }
