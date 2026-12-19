@@ -7,6 +7,7 @@ import {
   TOWER_CENTER,
   RAIL_BRIDGE_DEFS,
   RAIL_CROSSINGS,
+  canopyBayOffsets,
   railCrossingSpan,
   type BlockKind,
   type LabelTone,
@@ -2589,39 +2590,79 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
   const spLeafLight = 0x5aad52;
   for (const sp of world.streetProps) {
     if (co.due()) await co.wait();
-    const y = WORLD.slabH;
+    const y = sp.y ?? WORLD.slabH;
     const c = chunkAt(sp.x, sp.z);
     const base = trs(sp.x, y, sp.z, sp.rot);
-    const L = (lx: number, ly: number, lz: number, ry = 0, rx = 0) =>
-      new Mat4().copy(base).multiply(trs(lx, ly, lz, ry, 1, rx));
+    const L = (lx: number, ly: number, lz: number, ry = 0, rx = 0, rz = 0) =>
+      new Mat4().copy(base).multiply(trs(lx, ly, lz, ry, 1, rx, rz));
 
     if (sp.kind === 'canopy') {
       const len = sp.len;
       const w = sp.w;
-      const accent = sp.accent ?? 0x0f766e;
-      const hx = len * 0.5 - 0.25;
-      const hz = w * 0.5 - 0.2;
-      // 4 slim corner columns (walk-through underneath)
-      for (const lx of [-hx, hx]) {
+      const accent = sp.accent ?? 0x0e7490;
+      const isIndustrial = sp.style === 'industrial';
+      const hz = w * 0.5 - 0.24;
+      const colH = isIndustrial ? 4.55 : 5.05;
+      const beamY = colH + 0.06;
+      const bayXs = canopyBayOffsets(len);
+
+      // Clean soaring steel bay columns + concrete plinth bases + longitudinal knee-brace brackets (100% walk-through underneath)
+      for (let i = 0; i < bayXs.length; i++) {
+        const lx = bayXs[i];
         for (const lz of [-hz, hz]) {
-          c.detail.add(boxGeo(0.12, 3.15, 0.12), L(lx, 1.575, lz), spSteel);
-          c.detail.add(boxGeo(0.22, 0.1, 0.22), L(lx, 0.05, lz), 0x475569);
+          c.detail.add(boxGeo(0.28, 0.16, 0.28), L(lx, 0.08, lz), 0x64748b);
+          c.detail.add(boxGeo(0.16, colH, 0.16), L(lx, colH * 0.5, lz), spSteel);
+          if (!isIndustrial) {
+            if (i < bayXs.length - 1) {
+              c.detail.add(boxGeo(0.08, 0.78, 0.08), L(lx + 0.28, colH - 0.36, lz, 0, 0, -0.78), spSteel);
+            }
+            if (i > 0) {
+              c.detail.add(boxGeo(0.08, 0.78, 0.08), L(lx - 0.28, colH - 0.36, lz, 0, 0, 0.78), spSteel);
+            }
+          }
         }
+        // Transverse steel rafter connecting left and right columns
+        c.detail.add(boxGeo(0.13, 0.15, w - 0.24), L(lx, beamY, 0), spSteel);
       }
-      // Side longitudinal fascia beams & overhead awning deck
+
+      // Continuous longitudinal steel fascia eaves along both sides
       for (const lz of [-hz, hz]) {
-        c.detail.add(boxGeo(len, 0.16, 0.14), L(0, 3.18, lz), accent);
+        c.detail.add(boxGeo(len + 0.12, 0.24, 0.16), L(0, beamY + 0.04, lz), accent);
       }
-      c.detail.add(boxGeo(len + 0.3, 0.09, w + 0.25), L(0, 3.29, 0), 0xf1f5f9);
-      c.detail.add(boxGeo(len + 0.34, 0.05, w + 0.28), L(0, 3.35, 0), accent);
-      // Warm timber pergola slats underneath for tropical character
-      const slatCount = Math.max(5, Math.floor(len / 0.72));
-      for (let i = 0; i <= slatCount; i++) {
-        const lx = -len * 0.5 + 0.28 + ((len - 0.56) * i) / slatCount;
-        c.detail.add(boxGeo(0.12, 0.1, w - 0.3), L(lx, 3.1, 0), spWood);
+
+      if (isIndustrial) {
+        // Raised monopitch corrugated-look steel shelter sloping gently toward the curb
+        const roofSpan = w + 0.58;
+        const slope = 0.08;
+        c.detail.add(boxGeo(len + 0.42, 0.1, roofSpan), L(0, beamY + 0.28, 0, 0, -slope), 0xcbd5e1);
+        c.detail.add(boxGeo(len + 0.48, 0.06, 0.18), L(0, beamY + 0.49, roofSpan * 0.48), accent);
+        c.detail.add(boxGeo(len + 0.48, 0.06, 0.18), L(0, beamY + 0.09, -roofSpan * 0.48), accent);
+        c.detail.add(boxGeo(len - 1.2, 0.04, 0.2), L(0, beamY - 0.05, 0), 0xfff3c9, 0.65);
+      } else {
+        // Grand double-pitched tropical gable roof raised high above the sidewalk (cool reflective deck + district ridge)
+        const halfRun = w * 0.5 + 0.42;
+        const rise = 0.52;
+        const slope = Math.atan2(rise, halfRun);
+        const panelDepth = Math.hypot(halfRun, rise);
+        const eaveY = beamY + 0.16;
+        const midY = eaveY + rise * 0.5;
+        c.detail.add(boxGeo(len + 0.52, 0.1, panelDepth), L(0, midY, halfRun * 0.5, 0, slope), 0xf8fafc);
+        c.detail.add(boxGeo(len + 0.52, 0.1, panelDepth), L(0, midY, -halfRun * 0.5, 0, -slope), 0xf1f5f9);
+        // District-colored ridge cap & rain drip edges
+        c.detail.add(boxGeo(len + 0.56, 0.14, 0.32), L(0, eaveY + rise + 0.04, 0), accent);
+        c.detail.add(boxGeo(len + 0.54, 0.1, 0.14), L(0, eaveY - 0.02, halfRun), accent);
+        c.detail.add(boxGeo(len + 0.54, 0.1, 0.14), L(0, eaveY - 0.02, -halfRun), accent);
+
+        // Warm tropical timber louver ceiling slats spanning cleanly under the gable
+        const slatCount = Math.max(4, Math.floor(len / 1.9));
+        for (let i = 0; i <= slatCount; i++) {
+          const sx = -len * 0.5 + 0.5 + ((len - 1.0) * i) / slatCount;
+          c.detail.add(boxGeo(0.11, 0.09, w - 0.52), L(sx, beamY - 0.04, 0), spWood);
+        }
+
+        // Continuous warm underside LED strip down the walkway centerline for inviting night walks
+        c.detail.add(boxGeo(len - 1.6, 0.05, 0.24), L(0, beamY - 0.11, 0), 0xfff3c9, 0.82);
       }
-      // Warm underside LED strip for evening pedestrian comfort
-      c.detail.add(boxGeo(len - 1.4, 0.04, 0.2), L(0, 3.04, 0), 0xfff3c9, 0.75);
     } else if (sp.kind === 'bench') {
       const bl = sp.len;
       // Dark steel legs & armrests
@@ -2635,12 +2676,26 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
     } else if (sp.kind === 'planter') {
       const len = sp.len;
       const w = sp.w;
-      c.detail.add(boxGeo(len, 0.46, w), L(0, 0.23, 0), spStone);
-      c.detail.add(boxGeo(len - 0.14, 0.06, w - 0.14), L(0, 0.44, 0), spSoil);
-      const bushes = Math.max(2, Math.round(len / 0.75));
+      const spLeafDark = 0x2d6e36;
+      const spFlowerWarm = 0xf59e0b;
+      const spFlowerPink = 0xe11d48;
+      // Stone planter trough with dark soil bed & subtle top coping lip
+      c.detail.add(boxGeo(len, 0.44, w), L(0, 0.22, 0), spStone);
+      c.detail.add(boxGeo(len + 0.08, 0.07, w + 0.08), L(0, 0.44, 0), 0xcbd5e1);
+      c.detail.add(boxGeo(len - 0.16, 0.06, w - 0.16), L(0, 0.46, 0), spSoil);
+      // Lush multi-tiered tropical shrubs & flowering accents
+      const bushes = Math.max(2, Math.round(len / 0.82));
       for (let i = 0; i < bushes; i++) {
-        const lx = -len * 0.5 + 0.42 + ((len - 0.84) * i) / Math.max(1, bushes - 1);
-        c.detail.add(boxGeo(0.56, 0.38, w * 0.68), L(lx, 0.62, 0), i % 2 ? spLeafLight : spLeaf);
+        const lx = -len * 0.5 + 0.46 + ((len - 0.92) * i) / Math.max(1, bushes - 1);
+        const h = 0.36 + (i % 3) * 0.14;
+        const leafCol = i % 3 === 0 ? spLeafDark : i % 2 === 0 ? spLeaf : spLeafLight;
+        c.detail.add(boxGeo(0.68, h, w * 0.72), L(lx, 0.48 + h * 0.5, 0), leafCol);
+        if (i % 2 === 1 && len >= 3.2) {
+          c.detail.add(boxGeo(0.42, 0.32, w * 0.46), L(lx, 0.48 + h + 0.12, (i % 4 === 1 ? 1 : -1) * 0.08), spLeafLight);
+        }
+        if (i % 3 === 1) {
+          c.detail.add(boxGeo(0.24, 0.16, 0.24), L(lx + 0.12, 0.52 + h, (i % 2 === 0 ? 1 : -1) * 0.1), i % 2 === 0 ? spFlowerPink : spFlowerWarm);
+        }
       }
     } else if (sp.kind === 'tree-ring') {
       // Crisp stone tree pit frame sitting neatly under sidewalk shade trees
@@ -2687,8 +2742,11 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
     stopS: number;
     gateX: number;
     gateZ: number;
-    open: number;
-    flaps: { idx: number; x: number; y: number; z: number; yaw: number; side: number; w: number }[];
+    gateOutX: number;
+    gateOutZ: number;
+    openIn: number;
+    openOut: number;
+    flaps: { idx: number; x: number; y: number; z: number; yaw: number; side: number; w: number; role: 'in' | 'out' }[];
   }
   const flapGroups: FlapGroup[] = [];
   let totalFlaps = 0;
@@ -2717,7 +2775,10 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
           stopS: stop.s,
           gateX: layout.gateX,
           gateZ: layout.gateZ,
-          open: 0,
+          gateOutX: layout.gateOutX,
+          gateOutZ: layout.gateOutZ,
+          openIn: 0,
+          openOut: 0,
           flaps: layout.flaps.map((f) => ({ idx: totalFlaps++, ...f })),
         });
         if (stop.mode === 'train') {
@@ -3365,15 +3426,14 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         }
       }
 
-      // animate station fare gate flaps when tapped-in player or arriving rail commuters pass
+      // animate station fare gate flaps independently for Masuk vs Keluar banks
       if (flapData) {
         let dirty = false;
         for (const fg of flapGroups) {
-          const playerDist = Math.hypot(fx - fg.gateX, fz - fg.gateZ);
-          const playerAtGate = playerDist < 3.4;
-          const playerAllowed = playerAtGate && playerTappedIn;
+          const playerAtIn = Math.hypot(fx - fg.gateX, fz - fg.gateZ) < 3.4;
+          const playerAtOut = Math.hypot(fx - fg.gateOutX, fz - fg.gateOutZ) < 3.4;
           let commuterFlow = false;
-          if (!playerAtGate) {
+          if (!playerAtIn || !playerAtOut) {
             for (const sim of sims) {
               if (sim.line.id !== fg.lineId) continue;
               if (sim.atStop?.id === fg.stopId) {
@@ -3387,14 +3447,25 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
               }
             }
           }
-          // An untapped player at the gate keeps the flaps shut, so the barrier reads as truly locked.
-          const target = playerAllowed || (!playerAtGate && commuterFlow) ? 1 : 0;
-          if (Math.abs(target - fg.open) > 0.005) {
-            fg.open += (target - fg.open) * Math.min(1, dt * 8.5);
-            if (Math.abs(target - fg.open) < 0.008) fg.open = target;
-            const col = fg.open > 0.45 ? 0x4ade80 : 0x38bdf8;
+          // An untapped player at either gate keeps that gate's flaps shut, so barriers read as locked.
+          const targetIn = (playerAtIn && playerTappedIn) || (!playerAtIn && commuterFlow) ? 1 : 0;
+          const targetOut = (playerAtOut && playerTappedIn) || (!playerAtOut && commuterFlow) ? 1 : 0;
+          const inChanged = Math.abs(targetIn - fg.openIn) > 0.005;
+          const outChanged = Math.abs(targetOut - fg.openOut) > 0.005;
+          if (inChanged || outChanged) {
+            const step = Math.min(1, dt * 8.5);
+            if (inChanged) {
+              fg.openIn += (targetIn - fg.openIn) * step;
+              if (Math.abs(targetIn - fg.openIn) < 0.008) fg.openIn = targetIn;
+            }
+            if (outChanged) {
+              fg.openOut += (targetOut - fg.openOut) * step;
+              if (Math.abs(targetOut - fg.openOut) < 0.008) fg.openOut = targetOut;
+            }
             for (const f of fg.flaps) {
-              const ang = f.yaw + f.side * fg.open * 1.44;
+              const open = f.role === 'in' ? fg.openIn : fg.openOut;
+              const col = open > 0.45 ? (f.role === 'out' ? 0x7dd3fc : 0x4ade80) : 0x38bdf8;
+              const ang = f.yaw + f.side * open * 1.44;
               const cx = f.x + Math.cos(ang) * f.side * (f.w / 2);
               const cz = f.z - Math.sin(ang) * f.side * (f.w / 2);
               flapData.setMatrix(f.idx, trs(cx, f.y, cz, ang, [f.w, 1, 1]));

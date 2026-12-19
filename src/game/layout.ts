@@ -241,6 +241,22 @@ export interface StreetPropDef {
   len: number;
   w: number;
   accent?: number;
+  /** optional surface elevation override (defaults to WORLD.slabH) */
+  y?: number;
+  /** architectural finish for covered walkways */
+  style?: 'civic' | 'industrial';
+}
+
+/** Shared bay column offsets along local X for continuous covered walkways (exact match between visuals and collision). */
+export function canopyBayOffsets(len: number): number[] {
+  const half = Math.max(0, len * 0.5 - 0.35);
+  if (half < 1) return [0];
+  const bays = Math.max(1, Math.round(len / 9.2));
+  const out: number[] = [];
+  for (let i = 0; i <= bays; i++) {
+    out.push(-half + (half * 2 * i) / bays);
+  }
+  return out;
 }
 
 export interface WorldData {
@@ -1012,15 +1028,15 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
   const streetRng = mulberry32(4242);
   const nearUrbanRoad = (v: number, tol: number) => ROADS.some((rd) => Math.abs(v - rd) < tol);
 
-  // boulevard street trees
+  // boulevard street trees (only along rural gateway approaches; urban blocks have covered walkways + setback trees)
   for (let x = -430; x <= 430; x += 18) {
-    if (nearUrbanRoad(x, 15)) continue;
+    if (Math.abs(x) <= 362 || nearUrbanRoad(x, 15)) continue;
     addTree(x, -8.1, streetRng);
     addTree(x, 8.1, streetRng);
   }
-  // MRT corridor street trees
+  // MRT corridor street trees (only along rural approaches; urban blocks have covered walkways + setback trees)
   for (let z = -426; z <= 426; z += 22) {
-    if (Math.abs(z) < 16 || nearUrbanRoad(z, 15)) continue;
+    if (Math.abs(z) <= 362 || nearUrbanRoad(z, 15)) continue;
     addTree(-8.1, z, streetRng);
     addTree(8.1, z, streetRng);
   }
@@ -1066,18 +1082,28 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
     }
   }
 
-  // ---------- urban sidewalk comfort: shade canopies, street trees, benches, planters & lamps ----------
+  // ---------- urban sidewalk comfort: continuous covered pedestrian walkways, shade trees, benches, planters & lamps ----------
   const streetProps: StreetPropDef[] = [];
-  const isStreetClear = (x: number, z: number, pad: number): boolean => {
+  const placedCanopies: { x: number; z: number; rot: number; len: number; w: number }[] = [];
+  const isPointClearOfAvoid = (x: number, z: number, pad: number): boolean => {
     if (Math.abs(x) > WORLD.playHalf - 4 || Math.abs(z) > WORLD.playHalf - 4) return false;
-    if (nearRailCorridor(x, z, 5.2)) return false;
+    if (nearRailCorridor(x, z, 5.4)) return false;
     for (const a of avoid) {
-      if (Math.abs(x - a.x) < a.r + pad && Math.abs(z - a.z) < a.r + pad) return false;
-    }
-    for (const l of lamps) {
-      if (Math.abs(x - l.x) < pad + 1.8 && Math.abs(z - l.z) < pad + 1.8) return false;
+      if (Math.hypot(x - a.x, z - a.z) < a.r + pad) return false;
     }
     return true;
+  };
+  const isUnderCanopy = (x: number, z: number, pad = 0.6): boolean => {
+    for (const cp of placedCanopies) {
+      const cs = Math.cos(cp.rot);
+      const sn = Math.sin(cp.rot);
+      const dx = x - cp.x;
+      const dz = z - cp.z;
+      const lx = dx * cs - dz * sn;
+      const lz = dx * sn + dz * cs;
+      if (Math.abs(lx) <= cp.len * 0.5 + pad && Math.abs(lz) <= cp.w * 0.5 + pad) return true;
+    }
+    return false;
   };
   const canopyAccentFor = (kind: BlockKind): number => {
     if (kind === 'park' || kind === 'alun') return 0x0f766e;
@@ -1085,7 +1111,8 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
     if (kind === 'downtown' || kind === 'tower') return 0x334155;
     if (kind === 'commercial') return 0x0284c7;
     if (kind === 'market') return 0xb45309;
-    return 0x475569;
+    if (kind === 'warehouse') return 0x475569;
+    return 0x0e7490;
   };
 
   for (const b of blocks) {
@@ -1119,83 +1146,181 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
       { ox: b.x1, oz: b.z0, tx: 0, tz: 1, ix: -1, iz: 0, length: lenZ, rot: Math.PI / 2, benchRot: Math.PI / 2 },
     ];
 
-    const addSidewalkTree = (px: number, pz: number, s: number) => {
-      if (!isStreetClear(px, pz, 1.4)) return;
+    const addLawnShadeTree = (px: number, pz: number, s: number) => {
+      if (!isPointClearOfAvoid(px, pz, 1.5)) return;
       const before = trees.length;
       addTree(px, pz, rng, s, false);
       if (trees.length > before) {
-        streetProps.push({ kind: 'tree-ring', x: px, z: pz, rot: 0, len: 1.55, w: 1.55 });
+        streetProps.push({
+          kind: 'tree-ring',
+          x: px,
+          z: pz,
+          rot: 0,
+          len: 1.75,
+          w: 1.75,
+          y: WORLD.innerH,
+        });
       }
     };
 
     for (let ei = 0; ei < edges.length; ei++) {
       const e = edges[ei];
-      const mid = e.length * 0.5;
       const pt = (t: number, inward: number) => ({
         x: e.ox + e.tx * t + e.ix * inward,
         z: e.oz + e.tz * t + e.iz * inward,
       });
 
-      if (isWarehouse) {
-        // Industrial blocks stay hotter/sparser on purpose, with minimal shade near corners
-        for (const t of [22, e.length - 22]) {
-          const p = pt(t, 3.25);
-          addSidewalkTree(p.x, p.z, 0.8 + rng() * 0.14);
+      const canopyWidth = 4.55; // overhangs the full 4.0m sidewalk slab with crisp weather eaves
+      const canopyInward = 2.08;
+      const edgeStyle: 'civic' | 'industrial' = isWarehouse ? 'industrial' : 'civic';
+
+      // Build continuous covered walkway runs by scanning along the edge and cleanly breaking only for stops, warungs, docks, and corners.
+      const pushCanopyRuns = (tStart: number, tEnd: number) => {
+        const step = 2.0;
+        let runStart: number | null = null;
+        const flush = (a: number, bEnd: number) => {
+          const spanLen = bEnd - a;
+          if (spanLen < 8.5) return;
+          const midT = (a + bEnd) * 0.5;
+          const cp = pt(midT, canopyInward);
+          streetProps.push({
+            kind: 'canopy',
+            x: cp.x,
+            z: cp.z,
+            rot: e.rot,
+            len: spanLen,
+            w: canopyWidth,
+            accent,
+            style: edgeStyle,
+          });
+          placedCanopies.push({ x: cp.x, z: cp.z, rot: e.rot, len: spanLen, w: canopyWidth });
+
+          // Separate lush ground-level planter beds paired directly alongside the canopy (on the inner landscaped border strip)
+          const planterStep = edgeStyle === 'industrial' ? 14.0 : 8.5;
+          const planterCount = Math.max(1, Math.floor((spanLen - 2.0) / planterStep));
+          for (let pi = 0; pi < planterCount; pi++) {
+            const pLen = edgeStyle === 'industrial' ? 4.2 : 5.4;
+            const frac = planterCount === 1 ? 0.5 : (pi + 0.5) / planterCount;
+            const pT = a + 3.0 + (spanLen - 6.0) * frac;
+            const pp = pt(pT, 4.95);
+            if (isPointClearOfAvoid(pp.x, pp.z, 1.3)) {
+              streetProps.push({
+                kind: 'planter',
+                x: pp.x,
+                z: pp.z,
+                rot: e.rot,
+                len: Math.min(pLen, Math.max(2.6, spanLen - 2.5)),
+                w: 1.15,
+                y: WORLD.innerH,
+              });
+            }
+          }
+
+          // Integrated resting benches & waste bins tucked neatly inside the inner edge of every shaded walkway
+          if (spanLen >= 11) {
+            const benchCount = Math.max(1, Math.floor((spanLen - 6) / 24) + 1);
+            for (let bi = 0; bi < benchCount; bi++) {
+              const frac = benchCount === 1 ? 0.5 : (bi + 0.5) / benchCount;
+              const bt = a + 3.2 + (spanLen - 6.4) * frac;
+              const bp = pt(bt, 3.45);
+              streetProps.push({ kind: 'bench', x: bp.x, z: bp.z, rot: e.benchRot, len: 2.5, w: 0.56 });
+              if (bi % 2 === 0 && bt + 2.3 < bEnd - 1.5) {
+                const binP = pt(bt + 2.2, 3.5);
+                streetProps.push({ kind: 'bin', x: binP.x, z: binP.z, rot: 0, len: 0.46, w: 0.46 });
+              }
+            }
+          }
+        };
+
+        for (let t = tStart; t <= tEnd + 0.01; t += step) {
+          const p = pt(Math.min(t, tEnd), canopyInward);
+          const clear = isPointClearOfAvoid(p.x, p.z, 1.15);
+          if (clear && runStart === null) {
+            runStart = t;
+          } else if (!clear && runStart !== null) {
+            flush(runStart, Math.max(runStart, t - step));
+            runStart = null;
+          }
         }
-        const pl = pt(mid, 3.3);
-        if (isStreetClear(pl.x, pl.z, 1.2)) {
-          streetProps.push({ kind: 'planter', x: pl.x, z: pl.z, rot: e.rot, len: 2.6, w: 0.9 });
+        if (runStart !== null) {
+          flush(runStart, tEnd);
+        }
+      };
+
+      if (isWarehouse) {
+        // Industrial blocks get utilitarian outer covered walkway runs while keeping the mid-block loading zone open & warmer
+        pushCanopyRuns(10.0, 36.0);
+        pushCanopyRuns(e.length - 36.0, e.length - 10.0);
+        for (const t of [18, e.length - 18]) {
+          const p = pt(t, 6.75);
+          addLawnShadeTree(p.x, p.z, 0.88 + rng() * 0.14);
+        }
+        for (const t of [e.length * 0.5]) {
+          const lp = pt(t, 0.65);
+          if (isPointClearOfAvoid(lp.x, lp.z, 1.1) && !isUnderCanopy(lp.x, lp.z, 0.8)) {
+            streetProps.push({ kind: 'lamp', x: lp.x, z: lp.z, rot: e.benchRot, len: 0.3, w: 0.3 });
+          }
         }
         continue;
       }
 
-      // 1. Mid-block walk-through pedestrian shade pergola (sun + light rain shelter) with resting bench & bin
-      const canopyLen = isGreen ? 10.0 : 8.6;
-      const canopyP = pt(mid, 2.0);
-      if (isStreetClear(canopyP.x, canopyP.z, canopyLen * 0.5 + 0.5)) {
-        streetProps.push({ kind: 'canopy', x: canopyP.x, z: canopyP.z, rot: e.rot, len: canopyLen, w: 3.3, accent });
-        const benchP = pt(mid - 1.2, 3.38);
-        streetProps.push({ kind: 'bench', x: benchP.x, z: benchP.z, rot: e.benchRot, len: 2.4, w: 0.56 });
-        const binP = pt(mid + 1.8, 3.45);
-        streetProps.push({ kind: 'bin', x: binP.x, z: binP.z, rot: 0, len: 0.46, w: 0.46 });
-      } else {
-        // Fallback: if a transit stop occupies mid-block, add a shaded tree slightly off-center
-        const altP = pt(mid + 16, 3.3);
-        addSidewalkTree(altP.x, altP.z, 0.88 + rng() * 0.14);
-      }
+      // 1. Long continuous covered pedestrian walkway spanning nearly corner to corner (up to ~90m per edge!)
+      pushCanopyRuns(9.0, e.length - 9.0);
 
-      // 2. Rhythmic street shade trees along the inner lawn edge (leaves wide ~2.5m walking lane clear!)
-      const treeSlots = [20, 36, e.length - 36, e.length - 20];
+      // 2. Lush shade trees planted along the open green setback strip behind the planter beds (inward = 6.75m)
+      const treeSlots = [16, 35, e.length * 0.5, e.length - 35, e.length - 16];
       for (let ti = 0; ti < treeSlots.length; ti++) {
         const t = treeSlots[ti];
-        const p = pt(t, 3.32);
-        addSidewalkTree(p.x, p.z, (isGreen ? 0.95 : 0.86) + rng() * 0.14);
+        const p = pt(t, 6.75);
+        addLawnShadeTree(p.x, p.z, (isGreen ? 1.06 : 0.94) + rng() * 0.16);
       }
 
-      // 3. Extra resting benches tucked beneath outer-quarter shade trees (great for Lansia & Pedagang)
-      for (const t of [28, e.length - 28]) {
-        const bp = pt(t, 3.38);
-        if (isStreetClear(bp.x, bp.z, 1.5)) {
-          streetProps.push({ kind: 'bench', x: bp.x, z: bp.z, rot: e.benchRot, len: 2.2, w: 0.54 });
+      // 3. Low lush planters framing crosswalk approaches outside the canopy ends
+      for (const t of [6.0, e.length - 6.0]) {
+        const pp = pt(t, 3.25);
+        if (isPointClearOfAvoid(pp.x, pp.z, 1.0) && !isUnderCanopy(pp.x, pp.z, 0.4)) {
+          streetProps.push({ kind: 'planter', x: pp.x, z: pp.z, rot: e.rot, len: 2.2, w: 0.82 });
         }
       }
 
-      // 4. Low planters near crosswalk approaches (outside the 11m corner opening)
-      for (const t of [13.2, e.length - 13.2]) {
-        const pp = pt(t, 0.72);
-        if (isStreetClear(pp.x, pp.z, 1.1)) {
-          streetProps.push({ kind: 'planter', x: pp.x, z: pp.z, rot: e.rot, len: 2.0, w: 0.76 });
-        }
-      }
-
-      // 5. Pedestrian sidewalk lamps tucked along outer curb edge for evening/night walks
-      for (const t of [30, e.length - 30]) {
+      // 4. Pedestrian lamps only along uncovered sidewalk stretches (canopies already have continuous underside LED strip lighting)
+      for (const t of [27, e.length * 0.5, e.length - 27]) {
         const lp = pt(t, 0.65);
-        if (isStreetClear(lp.x, lp.z, 1.4)) {
+        if (isPointClearOfAvoid(lp.x, lp.z, 1.2) && !isUnderCanopy(lp.x, lp.z, 1.2)) {
           streetProps.push({ kind: 'lamp', x: lp.x, z: lp.z, rot: e.benchRot, len: 0.3, w: 0.3 });
         }
       }
     }
+  }
+
+  // Remove any boulevard street lamp poles that would sit inside a covered pedestrian walkway roof
+  for (let i = lamps.length - 1; i >= 0; i--) {
+    if (isUnderCanopy(lamps[i].x, lamps[i].z, 0.85)) {
+      lamps.splice(i, 1);
+    }
+  }
+
+  // Global sweep: ensure zero trees anywhere stand on raised urban sidewalks or clip through covered walkways
+  const isOnUrbanSidewalk = (x: number, z: number): boolean => {
+    for (const b of blocks) {
+      if (x >= b.x0 - 0.5 && x <= b.x1 + 0.5 && z >= b.z0 - 0.5 && z <= b.z1 + 0.5) {
+        const insideLawn = x >= b.ix0 + 0.8 && x <= b.ix1 - 0.8 && z >= b.iz0 + 0.8 && z <= b.iz1 - 0.8;
+        if (!insideLawn) return true;
+      }
+    }
+    return false;
+  };
+  for (let i = trees.length - 1; i >= 0; i--) {
+    const t = trees[i];
+    if (isUnderCanopy(t.x, t.z, 1.15) || isOnUrbanSidewalk(t.x, t.z)) {
+      trees.splice(i, 1);
+    }
+  }
+  for (let i = streetProps.length - 1; i >= 0; i--) {
+    const sp = streetProps[i];
+    if (sp.kind !== 'tree-ring') continue;
+    const hasTree = trees.some((t) => Math.abs(t.x - sp.x) < 0.4 && Math.abs(t.z - sp.z) < 0.4);
+    if (!hasTree) streetProps.splice(i, 1);
   }
 
   const labels: LabelDef[] = [
@@ -1269,10 +1394,11 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
     const cs = Math.cos(sp.rot);
     const sn = Math.sin(sp.rot);
     if (sp.kind === 'canopy') {
-      // Only 4 slim outer corner posts collide — players walk freely underneath!
-      for (const lx of [-(sp.len * 0.5 - 0.25), sp.len * 0.5 - 0.25]) {
-        for (const lz of [-(sp.w * 0.5 - 0.2), sp.w * 0.5 - 0.2]) {
-          circles.push({ x: sp.x + lx * cs + lz * sn, z: sp.z - lx * sn + lz * cs, r: 0.09 });
+      // Only slim bay columns along the outer edges collide — players walk & cycle freely underneath!
+      const hz = sp.w * 0.5 - 0.24;
+      for (const lx of canopyBayOffsets(sp.len)) {
+        for (const lz of [-hz, hz]) {
+          circles.push({ x: sp.x + lx * cs + lz * sn, z: sp.z - lx * sn + lz * cs, r: 0.12 });
         }
       }
     } else if (sp.kind === 'bench') {

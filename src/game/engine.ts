@@ -138,7 +138,7 @@ const MODE_LABEL: Record<string, string> = { mrt: 'MRT', lrt: 'LRT', train: 'Ker
 
 type Target =
   | { kind: 'stop'; stop: StopInfo }
-  | { kind: 'gate'; stop: StopInfo }
+  | { kind: 'gate'; stop: StopInfo; role: 'in' | 'out' }
   | { kind: 'ticket'; stop: StopInfo }
   | { kind: 'dock'; dock: DockDef }
   | { kind: 'warung'; warung: WarungDef };
@@ -146,6 +146,12 @@ type Target =
 interface StopView {
   stop: StopInfo;
   ring: Mesh;
+}
+
+interface GateView {
+  stop: StopInfo;
+  ring: Mesh;
+  role: 'in' | 'out';
 }
 
 interface RingView {
@@ -199,7 +205,7 @@ export class GameEngine {
   private readonly stopViews: StopView[] = [];
   private readonly altStopViews: { stop: StopInfo; x: number; z: number; ring: Mesh }[] = [];
   private readonly altTracks: AltTrackDef[] = [];
-  private readonly gateViews: StopView[] = [];
+  private readonly gateViews: GateView[] = [];
   private readonly ticketViews: StopView[] = [];
   private readonly fareBarriers: { stop: StopInfo; lz: number; minLx: number; maxLx: number; cos: number; sin: number }[] = [];
   private readonly dockViews: RingView[] = [];
@@ -317,9 +323,19 @@ export class GameEngine {
     for (const line of LINES) {
       for (const st of line.stops) {
         avoid.push({ x: st.x, z: st.z, r: line.mode === 'train' ? 14 : 4.5 });
+        const layout = railStationLayout(st, 0);
+        if (layout) {
+          avoid.push({ x: layout.gateX, z: layout.gateZ, r: line.mode === 'train' ? 8.5 : 5.5 });
+          avoid.push({ x: layout.gateOutX, z: layout.gateOutZ, r: line.mode === 'train' ? 7.5 : 4.8 });
+        }
         if (isRailCanopyStop(st)) {
           const house = stationHouseAnchor(st);
           avoid.push({ x: house.x, z: house.z, r: 10.5 });
+        } else if (line.mode === 'train') {
+          const house = stationHouseAnchor(st);
+          avoid.push({ x: house.x, z: house.z, r: 12 });
+          const forecourt = stopLocal(st, -stopFrame(st).sideSign * 4.85, 11.5);
+          avoid.push({ x: forecourt.x, z: forecourt.z, r: 7.5 });
         }
         if (line.mode === 'train') {
           const opp = stopLocal(st, stopFrame(st).sideSign * (isFourTrackStation(st) ? 20 : 12), 0);
@@ -451,7 +467,16 @@ export class GameEngine {
         const gy = getGroundY(this.world, stop.x, stop.z);
         const layout = railStationLayout(stop, gy);
         if (layout) {
-          this.gateViews.push({ stop, ring: makeRing(layout.gateX, layout.gateZ, 0x10b981, true, 0.14) });
+          this.gateViews.push({
+            stop,
+            role: 'in',
+            ring: makeRing(layout.gateX, layout.gateZ, 0x10b981, true, 0.14),
+          });
+          this.gateViews.push({
+            stop,
+            role: 'out',
+            ring: makeRing(layout.gateOutX, layout.gateOutZ, 0x0ea5e9, true, 0.14),
+          });
           this.ticketViews.push({ stop, ring: makeRing(layout.ticketX, layout.ticketZ, 0x0ea5e9, true, 0.14) });
         }
       }
@@ -1150,6 +1175,9 @@ export class GameEngine {
       if (st.tappedIn) {
         playTapBeep(true);
         st.tapOut();
+      } else if (target.role === 'out') {
+        playTapBeep(false);
+        st.pushToast(`Pintu Keluar ${target.stop.name} khusus penumpang keluar — Tap-In di Pintu Masuk.`, 'warn');
       } else {
         playTapBeep(true);
         st.tapIn(target.stop.name);
@@ -2043,7 +2071,7 @@ export class GameEngine {
       nz = gateRes.z;
       if (gateRes.blocked && this.time - this.lastGateBumpAt > 2.5) {
         this.lastGateBumpAt = this.time;
-        st.pushToast('Gerbang Tiket terkunci — Tap-In Kartu Sambung dulu di reader TAP KARTU (E).', 'warn');
+        st.pushToast('Gerbang terkunci — Tap-In Kartu Sambung di Pintu Masuk (E).', 'warn');
       }
       if (gateRes.exited) st.tapOut();
     }
@@ -2160,11 +2188,11 @@ export class GameEngine {
       let bestGateD = Number.POSITIVE_INFINITY;
       for (const gv of this.gateViews) {
         const d = Math.hypot(px - gv.ring.position.x, pz - gv.ring.position.z);
-        const allowTapOut = st.tappedIn && (legStopId !== gv.stop.id || d < 1.5);
-        const needsTapIn = !st.tappedIn;
-        if (d < INTERACT_R.gate && d < bestGateD && (needsTapIn || allowTapOut)) {
+        const allowTapOut = st.tappedIn && (gv.role === 'out' || legStopId !== gv.stop.id || d < 1.5);
+        const allowUnpaid = !st.tappedIn;
+        if (d < INTERACT_R.gate && d < bestGateD && (allowUnpaid || allowTapOut)) {
           bestGateD = d;
-          target = { kind: 'gate', stop: gv.stop };
+          target = { kind: 'gate', stop: gv.stop, role: gv.role };
           targetRing = gv.ring;
         }
       }
@@ -2249,9 +2277,26 @@ export class GameEngine {
         sub: `${target.stop.name} · Cek jadwal, isi saldo, & Tiket Terusan Harian`,
       };
     } else if (target?.kind === 'gate') {
-      prompt = st.tappedIn
-        ? { tone: 'gate', text: 'Tap-Out di Gerbang Tiket', sub: `Keluar stasiun · masuk dari ${st.tappedIn}` }
-        : { tone: 'gate', text: 'Tap-In Kartu di Gerbang Tiket', sub: `${target.stop.name} · Buka palang sebelum naik ${MODE_WORD[target.stop.mode]}` };
+      if (st.tappedIn) {
+        prompt = {
+          tone: 'gate',
+          text: target.role === 'out' ? 'Tap-Out di Pintu Keluar' : 'Tap-Out di Gerbang Tiket',
+          sub: `Keluar stasiun · masuk dari ${st.tappedIn}`,
+        };
+      } else if (target.role === 'out') {
+        prompt = {
+          tone: 'gate',
+          text: 'Khusus Pintu Keluar',
+          sub: `${target.stop.name} · Masuk lewat Pintu Masuk di sebelah untuk Tap-In`,
+          noKey: true,
+        };
+      } else {
+        prompt = {
+          tone: 'gate',
+          text: 'Tap-In Kartu di Pintu Masuk',
+          sub: `${target.stop.name} · Buka palang sebelum naik ${MODE_WORD[target.stop.mode]}`,
+        };
+      }
     } else if (target?.kind === 'stop') {
       const stop = target.stop;
       const journey = this.activeJourney;

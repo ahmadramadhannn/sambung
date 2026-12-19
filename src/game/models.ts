@@ -1007,7 +1007,11 @@ export function stopPeopleSpots(stop: StopInfo): StopPeopleSpots {
   const distToTrack = Math.hypot(stop.px - stop.x, stop.pz - stop.z);
   const lateral = Math.max(0.8, distToTrack - dim.w / 2 - 0.12);
   const door = stopLocal(stop, sideSign * lateral, frontDoorS(stop.mode, dim.len));
-  const exit = stopLocal(stop, sideSign * (stop.mode === 'train' ? 0.15 : 0.05), dz + (stop.mode === 'train' ? 7.45 : stop.canopy ? 6.15 : 2.75));
+  const exit = stopLocal(
+    stop,
+    streetHouseLx(stop) + sideSign * (stop.mode === 'train' ? 1.7 : stop.canopy ? 0.8 : 0.05),
+    dz + (stop.mode === 'train' ? 7.45 : stop.canopy ? 6.15 : 2.75),
+  );
   return { wait, door, exit };
 }
 
@@ -1034,6 +1038,8 @@ export function streetHouseLx(stop: StopInfo): number {
 
 /** World-space anchor (floor centre) of the street-level station house. */
 export function stationHouseAnchor(stop: StopInfo): { x: number; z: number } {
+  if (stop.mode === 'train') return stopLocal(stop, -stopFrame(stop).sideSign * 2.1, stopDz(stop) + 12.0);
+  if (isRailCanopyStop(stop)) return stopLocal(stop, streetHouseLx(stop) - stopFrame(stop).sideSign * 1.9, stopDz(stop) + 8.6);
   return stopLocal(stop, streetHouseLx(stop), stopDz(stop));
 }
 
@@ -1044,11 +1050,14 @@ export interface GateFlapSpec {
   yaw: number;
   side: number;
   w: number;
+  role: 'in' | 'out';
 }
 
 export interface RailStationLayout {
   gateX: number;
   gateZ: number;
+  gateOutX: number;
+  gateOutZ: number;
   ticketX: number;
   ticketZ: number;
   signalX: number;
@@ -1077,6 +1086,7 @@ export function worldToStopLocal(stop: StopInfo, x: number, z: number): { lx: nu
 
 /**
  * At-grade commuter rail station house dimensions in canopy-base coordinates (base z = stop slot + stopDz).
+ * K1 uses physically separate Entrance (Masuk) and Exit (Keluar) wing buildings split by a 2.2 m outdoor breezeway.
  * u is the signed across-platform coordinate: physical local x = sideSign * u (+u toward the track).
  */
 export const TRAIN_HALL = {
@@ -1084,25 +1094,58 @@ export const TRAIN_HALL = {
   concourseZ0: 4.8,
   wallZ0: 9.4,
   frontZ: 18.8,
+  exitFrontZ: 17.6,
   gateZ: 10.65,
   roofZ0: 9.15,
   roofZ1: 20.1,
+  exitRoofZ1: 18.9,
   wallTop: 4.6,
   floorTop: 0.14,
-  backU: -5.0,
-  trackU: 1.65,
-  doorCenterU: -1.68,
+  // Entrance (Masuk) Wing: u = -7.6 .. -2.1
+  backU: -7.6,
+  inInnerU: -2.1,
+  doorCenterU: -4.85,
   doorHalf: 1.4,
+  // Exit (Keluar) Wing: u = 0.1 .. 3.3 (physically separated by a 2.2 m courtyard breezeway -2.1 .. +0.1)
+  outInnerU: 0.1,
+  trackU: 3.3,
+  exitCenterU: 1.7,
+  exitDoorHalf: 1.05,
   wallThick: 0.24,
-  gatePedU: [-2.85, -0.85, 1.15] as const,
+  // Dedicated Entrance vs Exit gate pedestal lines
+  inGatePedU: [-6.95, -5.05, -3.15] as const,
+  outGatePedU: [0.45, 1.7, 2.95] as const,
   gatePedHalfW: 0.11,
   gatePedHalfD: 0.62,
-  ticketU: -4.5,
+  ticketU: -7.1,
   ticketZ: 14.3,
-  loketU: -4.33,
+  loketU: -6.93,
   loketZ: 16.9,
-  pylonU: -5.8,
+  pylonU: -8.25,
   pylonZ: 20.75,
+} as const;
+
+export const METRO_CONCOURSE = {
+  gateZ: 8.2,
+  // Entry Pavilion (Masuk): u = -6.2 .. -2.5
+  inU0: -6.2,
+  inU1: -2.5,
+  inCenterU: -4.35,
+  inFrontZ: 12.2,
+  inGatePedU: [-5.75, -4.35, -2.95] as const,
+  ticketU: -5.75,
+  ticketZ: 10.2,
+  // Open courtyard breezeway gap: u = -2.5 .. -0.7 (1.8 m open daylight between pavilions)
+  // Exit Pavilion (Keluar): u = -0.7 .. +2.3 (aligned directly behind platform & elevated stairs!)
+  outU0: -0.7,
+  outU1: 2.3,
+  outCenterU: 0.8,
+  outFrontZ: 11.7,
+  outGatePedU: [-0.45, 0.8, 2.05] as const,
+  benchU: 1.92,
+  benchZ: 10.2,
+  pylonU: -6.0,
+  pylonZ: 12.75,
 } as const;
 
 export function railStationLayout(stop: StopInfo, groundY: number): RailStationLayout | null {
@@ -1110,33 +1153,37 @@ export function railStationLayout(stop: StopInfo, groundY: number): RailStationL
   const { yaw, sideSign: s } = stopFrame(stop);
   const dz = stopDz(stop);
   const isTrain = stop.mode === 'train';
-  const gateLz = isTrain ? TRAIN_HALL.gateZ : 7.45;
-  const ticketLz = isTrain ? TRAIN_HALL.ticketZ : 9.85;
-  const gateU = isTrain ? TRAIN_HALL.gatePedU[1] : -0.28;
-  const ticketU = isTrain ? TRAIN_HALL.ticketU : -0.88;
+  const gateLz = isTrain ? TRAIN_HALL.gateZ : METRO_CONCOURSE.gateZ;
+  const ticketLz = isTrain ? TRAIN_HALL.ticketZ : METRO_CONCOURSE.ticketZ;
+  const gateInU = isTrain ? TRAIN_HALL.doorCenterU : METRO_CONCOURSE.inCenterU;
+  const gateOutU = isTrain ? TRAIN_HALL.exitCenterU : METRO_CONCOURSE.outCenterU;
+  const ticketU = isTrain ? TRAIN_HALL.ticketU : METRO_CONCOURSE.ticketU;
   const shiftLx = streetHouseLx(stop);
-  const gatePos = stopLocal(stop, shiftLx + s * gateU, dz + gateLz);
+  const gateInPos = stopLocal(stop, shiftLx + s * gateInU, dz + gateLz);
+  const gateOutPos = stopLocal(stop, shiftLx + s * gateOutU, dz + gateLz);
   const ticketPos = stopLocal(stop, shiftLx + s * ticketU, dz + ticketLz);
   const signalPos = stopLocal(stop, -s * 1.95, dz - 17.4);
 
-  const pedU = isTrain ? TRAIN_HALL.gatePedU : ([-1.56, -0.28, 1.0] as const);
-  const [u0, u1, u2] = pedU;
-  const flapHalf = isTrain ? 0.84 : 0;
-  const flapW = isTrain ? [flapHalf, flapHalf, flapHalf, flapHalf] : [0.42, 0.42, 0.42, 0.42];
+  const inPeds = isTrain ? TRAIN_HALL.inGatePedU : METRO_CONCOURSE.inGatePedU;
+  const outPeds = isTrain ? TRAIN_HALL.outGatePedU : METRO_CONCOURSE.outGatePedU;
   const hingeOff = isTrain ? TRAIN_HALL.gatePedHalfW + 0.01 : 0.11;
+  const flapWIn = isTrain ? 0.8 : 0.56;
+  const flapWOut = isTrain ? 0.48 : 0.48;
   const flapY = groundY + 0.62;
-  const hinge = (lx: number, side: number, w: number): GateFlapSpec => {
+  const hinge = (lx: number, side: number, w: number, role: 'in' | 'out'): GateFlapSpec => {
     const p = stopLocal(stop, shiftLx + lx, dz + gateLz);
-    return { x: p.x, y: flapY, z: p.z, yaw, side, w };
+    return { x: p.x, y: flapY, z: p.z, yaw, side, w, role };
   };
-  const barrierMinU = isTrain ? TRAIN_HALL.backU + TRAIN_HALL.wallThick / 2 : -2.35;
-  const barrierMaxU = isTrain ? TRAIN_HALL.trackU - TRAIN_HALL.wallThick / 2 : 1.35;
+  const barrierMinU = isTrain ? TRAIN_HALL.backU + TRAIN_HALL.wallThick / 2 : METRO_CONCOURSE.inU0 + 0.08;
+  const barrierMaxU = isTrain ? TRAIN_HALL.trackU - TRAIN_HALL.wallThick / 2 : METRO_CONCOURSE.outU1 - 0.08;
   const barrierA = shiftLx + s * barrierMinU;
   const barrierB = shiftLx + s * barrierMaxU;
 
   return {
-    gateX: gatePos.x,
-    gateZ: gatePos.z,
+    gateX: gateInPos.x,
+    gateZ: gateInPos.z,
+    gateOutX: gateOutPos.x,
+    gateOutZ: gateOutPos.z,
     ticketX: ticketPos.x,
     ticketZ: ticketPos.z,
     signalX: signalPos.x,
@@ -1145,10 +1192,14 @@ export function railStationLayout(stop: StopInfo, groundY: number): RailStationL
     barrierMinLx: Math.min(barrierA, barrierB),
     barrierMaxLx: Math.max(barrierA, barrierB),
     flaps: [
-      hinge(s * (u0 + hingeOff), s, flapW[0]),
-      hinge(s * (u1 - hingeOff), -s, flapW[1]),
-      hinge(s * (u1 + hingeOff), s, flapW[2]),
-      hinge(s * (u2 - hingeOff), -s, flapW[3]),
+      hinge(s * (inPeds[0] + hingeOff), s, flapWIn, 'in'),
+      hinge(s * (inPeds[1] - hingeOff), -s, flapWIn, 'in'),
+      hinge(s * (inPeds[1] + hingeOff), s, flapWIn, 'in'),
+      hinge(s * (inPeds[2] - hingeOff), -s, flapWIn, 'in'),
+      hinge(s * (outPeds[0] + hingeOff), s, flapWOut, 'out'),
+      hinge(s * (outPeds[1] - hingeOff), -s, flapWOut, 'out'),
+      hinge(s * (outPeds[1] + hingeOff), s, flapWOut, 'out'),
+      hinge(s * (outPeds[2] - hingeOff), -s, flapWOut, 'out'),
     ],
   };
 }
@@ -1258,10 +1309,10 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
     add(boxGeo(0.05, 1.64, 1.3), L(wallX, 1.68, 3.85), dark);
     poster('posterBrand', posterX, 1.68, 3.85, 1.18, 1.53);
 
-    // tall station totem (outside the station house for K1, by the concourse for other rail modes)
+    // tall station totem (beside the Entrance building on all rail stations)
     const isRail = isRailMode(stop.mode);
-    const pylonLx = isTrainStop ? s * TRAIN_HALL.pylonU : -s * 1.15;
-    const pylonZ = isTrainStop ? TRAIN_HALL.pylonZ : isRail ? 12.65 : 6.12;
+    const pylonLx = isTrainStop ? s * TRAIN_HALL.pylonU : s * METRO_CONCOURSE.pylonU;
+    const pylonZ = isTrainStop ? TRAIN_HALL.pylonZ : isRail ? METRO_CONCOURSE.pylonZ : 6.12;
     const pylonH = isMrtStop || isTrainStop ? 3.5 : 2.52;
     add(boxGeo(0.14, pylonH, 0.14), L(pylonLx, 0.12 + pylonH / 2, pylonZ), steel);
     add(boxGeo(0.28, 0.14, 0.28), L(pylonLx, 0.19, pylonZ), steelMid);
@@ -1299,7 +1350,7 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
         rotY: yaw,
       });
     } else if (isMrtStop) {
-      const [sx, sy, sz] = W(-s * 1.15, pylonH + 1.15, pylonZ);
+      const [sx, sy, sz] = W(pylonLx, pylonH + 1.15, pylonZ);
       parts.signs.push({
         text: stop.lineId === 'm2' ? 'MRT LINGKAR' : 'METRO MRT',
         bg: stop.lineColor,
@@ -1310,7 +1361,7 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
         z: sz,
         rotY: faceYaw,
       });
-      const [tx, ty, tz] = W(-s * 1.15, pylonH + 1.64, pylonZ);
+      const [tx, ty, tz] = W(pylonLx, pylonH + 1.64, pylonZ);
       parts.signs.push({
         text: trackBadge,
         bg: trackBadge === '4 JALUR' ? '#b45309' : '#334155',
@@ -1322,9 +1373,9 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
         rotY: faceYaw,
       });
     } else if (stop.mode === 'lrt') {
-      const [sx, sy, sz] = W(-s * 1.15, pylonH + 0.98, pylonZ);
+      const [sx, sy, sz] = W(pylonLx, pylonH + 0.98, pylonZ);
       parts.signs.push({ text: 'STASIUN LRT', bg: '#0d9488', w: 1.9, h: 0.5, x: sx, y: sy, z: sz, rotY: faceYaw });
-      const [tx, ty, tz] = W(-s * 1.15, pylonH + 1.44, pylonZ);
+      const [tx, ty, tz] = W(pylonLx, pylonH + 1.44, pylonZ);
       parts.signs.push({
         text: trackBadge,
         bg: trackBadge === '4 JALUR' ? '#b45309' : '#334155',
@@ -1358,183 +1409,139 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
         add(boxGeo(pw - 0.3, 0.08, 0.08), L(0, 0.98, -16.35), alu);
         add(boxGeo(pw - 0.3, 0.06, 0.08), L(0, 0.55, -16.35), steelMid);
 
-        // ================= K1 station house: entrance -> waiting hall -> fare gates -> platform =================
+        // ================= K1 station complex: SEPARATE ENTRANCE WING & EXIT PAVILION =================
         const H = TRAIN_HALL;
         const Y = H.floorTop;
         const wallC = H.wallThick;
         const Lu = (u: number, y: number, z: number, ry = 0) => L(s * u, y, z, ry);
-        const frontCz = H.frontZ - wallC / 2;
-        const frontOuterZ = H.frontZ + 0.03;
-        const doorL = H.doorCenterU - H.doorHalf;
-        const doorR = H.doorCenterU + H.doorHalf;
-        const sideZ0 = H.wallZ0;
-        const sideZ1 = frontCz;
-        const sideLen = sideZ1 - sideZ0;
-        const sideMid = (sideZ0 + sideZ1) / 2;
         const sillY = 1.05;
         const headY = 3.0;
         const wallTop = H.wallTop;
         const cream = 0xe9eef5;
+        const exitWall = 0xe2e8f0;
         const lowerWall = 0x475569;
 
-        // floor slab, paid walking concourse (between gates & platform), steps and entrance plaza
+        // 1. Wide shared paid walking concourse linking Peron 1 + JPO to BOTH separate wing buildings
+        const concMidU = (H.backU + H.trackU) * 0.5;
+        const concW = H.trackU - H.backU + 0.6;
         const concMidZ = (H.concourseZ0 + H.wallZ0) * 0.5;
         const concLen = H.wallZ0 - H.concourseZ0 + 0.4;
-        // Paid open-air covered walking plaza separating the fare gates from Peron 1 and the JPO skybridge
-        add(boxGeo(7.5, 0.08, concLen), Lu(-1.7, 0.04, concMidZ), 0x94a3b8);
-        add(boxGeo(7.2, 0.12, concLen - 0.16), Lu(-1.7, 0.075, concMidZ), 0xd9e1ea);
-        // subtle tiled walkway stripes & yellow tactile guiding lines leading to Peron 1 and JPO
-        add(boxGeo(0.24, 0.02, concLen - 0.3), Lu(H.doorCenterU, 0.142, concMidZ), lc);
-        add(boxGeo(4.8, 0.02, 0.22), Lu(-0.9, 0.142, H.concourseZ0 + 1.3), 0xfbbf24);
-        add(boxGeo(0.22, 0.02, 2.2), Lu(0.0, 0.142, H.concourseZ0 + 0.3), 0xfbbf24);
-        add(boxGeo(0.22, 0.02, 2.2), Lu(-3.1, 0.142, H.concourseZ0 + 0.3), 0x38bdf8);
-        // Slim canopy roof over the walking concourse linking the station hall to Peron 1
-        add(boxGeo(7.6, 0.2, concLen + 0.4), Lu(-1.7, 3.82, concMidZ), 0xf1f5f9);
-        add(boxGeo(7.64, 0.08, concLen + 0.4), Lu(-1.7, 3.94, concMidZ), lc);
-        add(boxGeo(0.32, 0.04, concLen - 0.6), Lu(-1.7, 3.7, concMidZ), 0xfff4cf, 0.85);
-        for (const cu of [-5.1, 1.7]) {
+        add(boxGeo(concW + 0.3, 0.08, concLen), Lu(concMidU, 0.04, concMidZ), 0x94a3b8);
+        add(boxGeo(concW, 0.12, concLen - 0.16), Lu(concMidU, 0.075, concMidZ), 0xd9e1ea);
+        // Wayfinding floor strips inside paid concourse: green from MASUK gate, blue toward KELUAR gate, amber to Peron 1 / JPO
+        add(boxGeo(1.6, 0.022, concLen - 0.4), Lu(H.doorCenterU, 0.141, concMidZ), 0x16a34a);
+        add(boxGeo(1.4, 0.022, concLen - 0.4), Lu(H.exitCenterU, 0.141, concMidZ), 0x2563eb);
+        add(boxGeo(7.6, 0.022, 0.24), Lu(-1.8, 0.142, H.concourseZ0 + 1.3), 0xfbbf24);
+        add(boxGeo(0.24, 0.022, 2.2), Lu(0.0, 0.142, H.concourseZ0 + 0.3), 0xfbbf24);
+        add(boxGeo(0.24, 0.022, 2.2), Lu(-6.0, 0.142, H.concourseZ0 + 0.3), 0x38bdf8);
+        // Covered concourse canopy bridging both wings cleanly
+        add(boxGeo(concW + 0.4, 0.2, concLen + 0.4), Lu(concMidU, 3.82, concMidZ), 0xf1f5f9);
+        add(boxGeo(concW + 0.44, 0.08, concLen + 0.4), Lu(concMidU, 3.94, concMidZ), lc);
+        add(boxGeo(0.32, 0.04, concLen - 0.6), Lu(concMidU, 3.7, concMidZ), 0xfff4cf, 0.85);
+        for (const cu of [H.backU, H.inInnerU, H.outInnerU, H.trackU]) {
           add(boxGeo(0.16, 3.7, 0.16), Lu(cu, 1.9, H.concourseZ0 + 0.4), steel);
           add(boxGeo(0.16, 3.7, 0.16), Lu(cu, 1.9, concMidZ + 0.4), steel);
         }
-        // Overhead directional wayfinding sign in the paid walking concourse
-        const [wx, wy, wz] = W(s * -1.7, 3.3, concMidZ - 0.3);
+        const [wx, wy, wz] = W(s * H.doorCenterU, 3.3, concMidZ - 0.2);
         parts.signs.push({ text: 'PERON 1  ·  JPO KE PERON 2', bg: '#0f172a', fg: '#fde68a', w: 3.1, h: 0.46, x: wx, y: wy, z: wz, rotY: yaw });
-        const [w2x, w2y, w2z] = W(s * -1.7, 3.3, concMidZ - 0.42);
-        parts.signs.push({ text: 'KELUAR · GERBANG TIKET', bg: '#1d4ed8', w: 2.9, h: 0.44, x: w2x, y: w2y, z: w2z, rotY: yaw + Math.PI });
-        // Low side safety railing along the outer back edge of the walking concourse (leaving JPO access open)
+        const [w2x, w2y, w2z] = W(s * H.exitCenterU, 3.3, concMidZ - 0.3);
+        parts.signs.push({ text: '→ PINTU KELUAR', bg: '#1d4ed8', w: 2.3, h: 0.44, x: w2x, y: w2y, z: w2z, rotY: yaw + Math.PI });
         add(boxGeo(0.08, 0.08, concLen - 2.0), Lu(H.backU, 0.96, concMidZ + 1.0), alu);
         add(boxGeo(0.08, 0.06, concLen - 2.0), Lu(H.backU, 0.54, concMidZ + 1.0), steelMid);
 
-        // Station hall slab, front steps and entrance forecourt plaza
-        const hallMidZ = (H.wallZ0 + H.frontZ) * 0.5;
-        const hallLen = H.frontZ - H.wallZ0 + 0.55;
-        add(boxGeo(7.4, 0.1, hallLen), Lu(-1.7, 0.04, hallMidZ), 0x94a3b8);
-        add(boxGeo(7.16, 0.14, hallLen - 0.2), Lu(-1.7, Y - 0.07, hallMidZ), 0xdbe2ea);
-        add(boxGeo(8.4, 0.08, 0.5), Lu(-1.95, 0.09, H.frontZ + 2.1), 0xcbd5e1);
-        add(boxGeo(8.5, 0.12, 2.3), Lu(-1.95, 0.06, H.frontZ + 1.15), 0xc7cdd5);
-        add(boxGeo(8.6, 0.06, 0.66), Lu(-1.95, 0.03, H.frontZ + 2.62), 0xaeb7c2);
-        add(boxGeo(8.52, 0.025, 0.16), Lu(-1.95, 0.125, H.frontZ + 2.28), lc);
-        add(boxGeo(0.22, 0.025, 2.15), Lu(H.doorCenterU, 0.126, H.frontZ + 1.2), lc);
-
-        // side walls with glazing and wall-colour bands
-        const addSideWall = (u: number) => {
-          add(boxGeo(wallC, sillY - Y, sideLen), Lu(u, (sillY + Y) / 2, sideMid), cream);
-          parts.glass.add(boxGeo(0.07, headY - sillY, sideLen - 0.22), Lu(u, (sillY + headY) / 2, sideMid));
-          add(boxGeo(wallC, wallTop - headY, sideLen), Lu(u, (headY + wallTop) / 2, sideMid), cream);
-          add(boxGeo(wallC + 0.05, 0.35, sideLen + 0.02), Lu(u, Y + 0.175, sideMid), lowerWall);
-          add(boxGeo(wallC + 0.04, 0.1, sideLen + 0.04), Lu(u, sillY, sideMid), alu);
-          add(boxGeo(wallC + 0.04, 0.1, sideLen + 0.04), Lu(u, headY, sideMid), alu);
-          add(boxGeo(wallC + 0.04, 0.17, sideLen + 0.02), Lu(u, wallTop - 0.1, sideMid), lc);
-          const bays = Math.max(2, Math.round(sideLen / 2.3));
+        // Shared glazed wall helper
+        const buildHallSideWall = (u: number, z0: number, z1: number, wallCol: number) => {
+          const sLen = z1 - z0;
+          const sMid = (z0 + z1) * 0.5;
+          add(boxGeo(wallC, sillY - Y, sLen), Lu(u, (sillY + Y) / 2, sMid), wallCol);
+          parts.glass.add(boxGeo(0.07, headY - sillY, sLen - 0.22), Lu(u, (sillY + headY) / 2, sMid));
+          add(boxGeo(wallC, wallTop - headY, sLen), Lu(u, (headY + wallTop) / 2, sMid), wallCol);
+          add(boxGeo(wallC + 0.05, 0.35, sLen + 0.02), Lu(u, Y + 0.175, sMid), lowerWall);
+          add(boxGeo(wallC + 0.04, 0.1, sLen + 0.04), Lu(u, sillY, sMid), alu);
+          add(boxGeo(wallC + 0.04, 0.1, sLen + 0.04), Lu(u, headY, sMid), alu);
+          add(boxGeo(wallC + 0.04, 0.17, sLen + 0.02), Lu(u, wallTop - 0.1, sMid), lc);
+          const bays = Math.max(2, Math.round(sLen / 2.3));
           for (let i = 1; i < bays; i++) {
-            add(boxGeo(0.12, headY - sillY, 0.1), Lu(u, (sillY + headY) / 2, sideZ0 + (sideLen * i) / bays), steel);
+            add(boxGeo(0.12, headY - sillY, 0.1), Lu(u, (sillY + headY) / 2, z0 + (sLen * i) / bays), steel);
           }
         };
-        addSideWall(H.backU);
-        addSideWall(H.trackU);
-
-        // front facade, split around a wide open entrance
-        const addFrontSeg = (u0: number, u1: number) => {
+        const buildFrontWallSeg = (u0: number, u1: number, fCz: number, wallCol: number) => {
           const w = Math.abs(u1 - u0);
+          if (w < 0.08) return;
           const mid = (u0 + u1) / 2;
-          add(boxGeo(w, sillY - Y, wallC), Lu(mid, (sillY + Y) / 2, frontCz), cream);
-          parts.glass.add(boxGeo(w - 0.2, headY - sillY, 0.07), Lu(mid, (sillY + headY) / 2, frontCz));
-          add(boxGeo(w, wallTop - headY, wallC), Lu(mid, (headY + wallTop) / 2, frontCz), cream);
-          add(boxGeo(w + 0.02, 0.35, wallC + 0.04), Lu(mid, Y + 0.175, frontCz), lowerWall);
-          add(boxGeo(w + 0.02, 0.1, wallC + 0.06), Lu(mid, sillY, frontCz), alu);
-          add(boxGeo(w + 0.02, 0.1, wallC + 0.06), Lu(mid, headY, frontCz), alu);
-          add(boxGeo(w + 0.02, 0.17, wallC + 0.06), Lu(mid, wallTop - 0.1, frontCz), lc);
-          add(boxGeo(0.1, headY - sillY, 0.12), Lu(mid, (sillY + headY) / 2, frontCz), steel);
-          // slim vertical battens for facade rhythm
-          for (const du of [-w * 0.28, w * 0.28]) {
-            add(boxGeo(0.06, sillY - Y - 0.35, 0.05), Lu(mid + du, Y + 0.35 + (sillY - Y - 0.35) / 2, frontCz), steelMid);
+          add(boxGeo(w, sillY - Y, wallC), Lu(mid, (sillY + Y) / 2, fCz), wallCol);
+          parts.glass.add(boxGeo(Math.max(0.06, w - 0.2), headY - sillY, 0.07), Lu(mid, (sillY + headY) / 2, fCz));
+          add(boxGeo(w, wallTop - headY, wallC), Lu(mid, (headY + wallTop) / 2, fCz), wallCol);
+          add(boxGeo(w + 0.02, 0.35, wallC + 0.04), Lu(mid, Y + 0.175, fCz), lowerWall);
+          add(boxGeo(w + 0.02, 0.1, wallC + 0.06), Lu(mid, sillY, fCz), alu);
+          add(boxGeo(w + 0.02, 0.1, wallC + 0.06), Lu(mid, headY, fCz), alu);
+          add(boxGeo(w + 0.02, 0.17, wallC + 0.06), Lu(mid, wallTop - 0.1, fCz), lc);
+        };
+        const buildDoorFrame = (cU: number, dHalf: number, fCz: number, wallCol: number, frameCol: number) => {
+          const dL = cU - dHalf;
+          const dR = cU + dHalf;
+          add(boxGeo(2 * dHalf + 0.32, wallTop - 3.02, wallC), Lu(cU, (wallTop + 3.02) / 2, fCz), wallCol);
+          add(boxGeo(2 * dHalf + 0.34, 0.14, wallC + 0.06), Lu(cU, 3.02, fCz), frameCol);
+          add(boxGeo(2 * dHalf + 0.34, 0.17, wallC + 0.06), Lu(cU, wallTop - 0.1, fCz), lc);
+          for (const du of [dL - 0.06, dR + 0.06]) {
+            add(boxGeo(0.16, 3.06 - Y, wallC + 0.08), Lu(du, (3.06 + Y) / 2, fCz), steel);
+          }
+          for (const du of [dL + 0.28, dR - 0.28]) {
+            parts.glass.add(boxGeo(0.38, 2.4, 0.05), Lu(du, Y + 1.36, fCz - 0.04));
+            for (const fu of [-0.19, 0.19]) add(boxGeo(0.055, 2.54, 0.07), Lu(du + fu, Y + 1.41, fCz - 0.04), alu);
+            add(boxGeo(0.44, 0.06, 0.07), Lu(du, Y + 2.66, fCz - 0.04), alu);
           }
         };
-        addFrontSeg(H.backU, doorL);
-        addFrontSeg(doorR, H.trackU);
 
-        // entrance lintel, pilasters and open glass door leaves
-        add(boxGeo(2 * H.doorHalf + 0.32, wallTop - 3.02, wallC), Lu(H.doorCenterU, (wallTop + 3.02) / 2, frontCz), cream);
-        add(boxGeo(2 * H.doorHalf + 0.34, 0.14, wallC + 0.06), Lu(H.doorCenterU, 3.02, frontCz), lc);
-        add(boxGeo(2 * H.doorHalf + 0.34, 0.17, wallC + 0.06), Lu(H.doorCenterU, wallTop - 0.1, frontCz), lc);
-        for (const du of [doorL - 0.06, doorR + 0.06]) {
-          add(boxGeo(0.16, 3.06 - Y, wallC + 0.08), Lu(du, (3.06 + Y) / 2, frontCz), steel);
+        // 2. WING 1 — GEDUNG MASUK (Departure Entrance & Ticket Building: u = -7.6 .. -2.1)
+        const inW = H.inInnerU - H.backU;
+        const inMidZ = (H.wallZ0 + H.frontZ) * 0.5;
+        const inLen = H.frontZ - H.wallZ0 + 0.55;
+        const inFrontCz = H.frontZ - wallC / 2;
+        const inFrontOuterZ = H.frontZ + 0.03;
+        add(boxGeo(inW + 0.4, 0.1, inLen), Lu(H.doorCenterU, 0.04, inMidZ), 0x94a3b8);
+        add(boxGeo(inW + 0.16, 0.14, inLen - 0.2), Lu(H.doorCenterU, Y - 0.07, inMidZ), 0xdbe2ea);
+        // Entrance plaza steps + green arrival runner
+        add(boxGeo(inW + 1.2, 0.12, 2.4), Lu(H.doorCenterU, 0.06, H.frontZ + 1.2), 0xcbd5e1);
+        add(boxGeo(inW + 1.3, 0.06, 0.7), Lu(H.doorCenterU, 0.03, H.frontZ + 2.7), 0xaeb7c2);
+        add(boxGeo(1.75, 0.025, 2.5), Lu(H.doorCenterU, 0.126, H.frontZ + 1.35), 0x16a34a);
+        buildHallSideWall(H.backU, H.wallZ0, inFrontCz, cream);
+        buildHallSideWall(H.inInnerU, H.wallZ0, inFrontCz, cream);
+        buildFrontWallSeg(H.backU, H.doorCenterU - H.doorHalf, inFrontCz, cream);
+        buildFrontWallSeg(H.doorCenterU + H.doorHalf, H.inInnerU, inFrontCz, cream);
+        buildDoorFrame(H.doorCenterU, H.doorHalf, inFrontCz, cream, 0x15803d);
+        for (const cu of [H.backU, H.inInnerU]) {
+          add(boxGeo(0.32, wallTop - Y, 0.36), Lu(cu, (wallTop + Y) / 2, H.frontZ - 0.05), lowerWall);
         }
-        for (const du of [doorL + 0.3, doorR - 0.3]) {
-          parts.glass.add(boxGeo(0.42, 2.4, 0.05), Lu(du, Y + 1.36, frontCz - 0.04));
-          for (const fu of [-0.21, 0.21]) add(boxGeo(0.055, 2.54, 0.07), Lu(du + fu, Y + 1.41, frontCz - 0.04), alu);
-          add(boxGeo(0.48, 0.06, 0.07), Lu(du, Y + 2.66, frontCz - 0.04), alu);
-          add(boxGeo(0.42, 0.06, 0.07), Lu(du, Y + 0.16, frontCz - 0.04), alu);
-        }
-        for (const cu of [H.backU, H.trackU]) {
-          add(boxGeo(0.34, wallTop - Y, 0.38), Lu(cu, (wallTop + Y) / 2, H.frontZ - 0.05), lowerWall);
-        }
-        // facade clock between the entrance and the track-side corner
-        const clockU = 0.78;
-        add(cylGeo(0.31, 0.31, 0.07, 20), L(s * clockU, 2.45, frontOuterZ, 0, Math.PI / 2), steel);
-        add(cylGeo(0.26, 0.26, 0.035, 20), L(s * clockU, 2.45, frontOuterZ + 0.05, 0, Math.PI / 2), 0xf8fafc);
-        add(boxGeo(0.035, 0.16, 0.025), L(s * clockU, 2.5, frontOuterZ + 0.09), 0x0f172a);
-        add(boxGeo(0.11, 0.03, 0.025), L(s * clockU + 0.045, 2.45, frontOuterZ + 0.09), 0x0f172a);
-
-        // main roof slabs with a raised glazed lantern ridge
-        const roofMinU = H.backU - 0.4;
-        const roofMaxU = H.trackU + 0.3;
-        const roofY = wallTop + 0.19;
-        const roofMidZ = (H.roofZ0 + H.roofZ1) / 2;
-        const roofLen = H.roofZ1 - H.roofZ0;
-        const roofSeg = (u0: number, u1: number) =>
-          add(boxGeo(u1 - u0, 0.28, roofLen), Lu((u0 + u1) / 2, roofY, roofMidZ), 0xf1f5f9);
-        const lantU0 = -2.75;
-        const lantU1 = -0.65;
-        roofSeg(roofMinU, lantU0);
-        roofSeg(lantU1, roofMaxU);
-        add(boxGeo(lantU1 - lantU0, 0.28, 0.55), Lu((lantU0 + lantU1) / 2, roofY, H.roofZ0 + 0.26), 0xf1f5f9);
-        add(boxGeo(lantU1 - lantU0, 0.28, 0.55), Lu((lantU0 + lantU1) / 2, roofY, H.roofZ1 - 0.26), 0xf1f5f9);
-        // perimeter fascia in the line colour
-        add(boxGeo(roofMaxU - roofMinU, 0.23, 0.16), Lu((roofMinU + roofMaxU) / 2, roofY, H.roofZ1), lc);
-        add(boxGeo(roofMaxU - roofMinU, 0.23, 0.16), Lu((roofMinU + roofMaxU) / 2, roofY, H.roofZ0), lc);
-        for (const eu of [roofMinU, roofMaxU]) add(boxGeo(0.16, 0.23, roofLen), Lu(eu, roofY, roofMidZ), lc);
-        // glazed lantern
-        const lantZ0 = H.roofZ0 + 0.52;
-        const lantZ1 = H.roofZ1 - 0.52;
-        const lantLen = lantZ1 - lantZ0;
-        const lantMid = (lantZ0 + lantZ1) / 2;
-        for (const lu of [lantU0, lantU1]) {
-          parts.glass.add(boxGeo(0.07, 0.55, lantLen), Lu(lu, roofY + 0.42, lantMid));
-          add(boxGeo(0.11, 0.08, lantLen + 0.04), Lu(lu, roofY + 0.17, lantMid), lc);
-          add(boxGeo(0.11, 0.08, lantLen + 0.04), Lu(lu, roofY + 0.68, lantMid), lc);
-          for (let i = 0; i <= 5; i++) {
-            add(boxGeo(0.12, 0.58, 0.1), Lu(lu, roofY + 0.42, lantZ0 + (lantLen * i) / 5), steel);
-          }
-        }
-        for (const lz of [lantZ0, lantZ1]) {
-          parts.glass.add(boxGeo(lantU1 - lantU0, 0.55, 0.07), Lu((lantU0 + lantU1) / 2, roofY + 0.42, lz));
-          add(boxGeo(lantU1 - lantU0, 0.1, 0.11), Lu((lantU0 + lantU1) / 2, roofY + 0.68, lz), lc);
-        }
-        const capY = roofY + 0.82;
-        add(boxGeo(lantU1 - lantU0 + 0.34, 0.18, lantLen + 0.36), Lu((lantU0 + lantU1) / 2, capY, lantMid), 0xf8fafc);
-        add(boxGeo(lantU1 - lantU0 - 0.05, 0.06, lantLen + 0.2), Lu((lantU0 + lantU1) / 2, capY + 0.12, lantMid), lc);
-
-        // portico columns supporting the front roof overhang, set wide of the entrance sign
-        for (const cu of [H.backU + 0.55, H.trackU - 0.45]) {
+        // Entrance Hall Clock
+        const clockU = H.doorCenterU + 2.05;
+        add(cylGeo(0.28, 0.28, 0.07, 20), L(s * clockU, 2.45, inFrontOuterZ, 0, Math.PI / 2), steel);
+        add(cylGeo(0.23, 0.23, 0.035, 20), L(s * clockU, 2.45, inFrontOuterZ + 0.05, 0, Math.PI / 2), 0xf8fafc);
+        add(boxGeo(0.035, 0.14, 0.025), L(s * clockU, 2.5, inFrontOuterZ + 0.09), 0x0f172a);
+        add(boxGeo(0.1, 0.03, 0.025), L(s * clockU + 0.04, 2.45, inFrontOuterZ + 0.09), 0x0f172a);
+        // Entrance Roof & Glazed Lantern
+        const inRoofY = wallTop + 0.19;
+        const inRoofMidZ = (H.roofZ0 + H.roofZ1) * 0.5;
+        const inRoofLen = H.roofZ1 - H.roofZ0;
+        add(boxGeo(inW + 0.7, 0.28, inRoofLen), Lu(H.doorCenterU, inRoofY, inRoofMidZ), 0xf1f5f9);
+        add(boxGeo(inW + 0.74, 0.22, 0.16), Lu(H.doorCenterU, inRoofY, H.roofZ1), 0x15803d);
+        add(boxGeo(inW + 0.74, 0.22, 0.16), Lu(H.doorCenterU, inRoofY, H.roofZ0), lc);
+        add(boxGeo(2.4, 0.56, inRoofLen - 1.4), Lu(H.doorCenterU, inRoofY + 0.36, inRoofMidZ), 0xe2e8f0);
+        add(boxGeo(2.5, 0.12, inRoofLen - 1.2), Lu(H.doorCenterU, inRoofY + 0.68, inRoofMidZ), 0x15803d);
+        for (const cu of [H.backU + 0.5, H.inInnerU - 0.5]) {
           add(boxGeo(0.2, wallTop - Y, 0.2), Lu(cu, (wallTop + Y) / 2, H.frontZ + 1.0), steel);
           add(boxGeo(0.32, 0.14, 0.32), Lu(cu, Y + 0.07, H.frontZ + 1.0), steelMid);
-          add(boxGeo(0.28, 0.12, 0.28), Lu(cu, wallTop - 0.08, H.frontZ + 1.0), steel);
         }
-
-        // illuminated ceiling fixtures
-        for (const lz of [11.6, 13.9, 16.2, 18.0]) {
-          add(boxGeo(1.2, 0.07, 1.55), Lu(-1.7, 4.44, lz), 0xfff3c9, 1.15);
-          add(boxGeo(0.9, 0.05, 1.4), Lu(-3.65, 4.44, lz), 0xfff3c9, 0.9);
-          add(boxGeo(0.9, 0.05, 1.4), Lu(0.7, 4.44, lz), 0xfff3c9, 0.9);
+        for (const lz of [11.8, 14.3, 16.9]) {
+          add(boxGeo(1.4, 0.06, 1.5), Lu(H.doorCenterU, 4.44, lz), 0xfff3c9, 1.15);
         }
-
-        // main station name sign over the entrance (faces arriving passengers)
-        const [hx, hy, hz] = W(s * H.doorCenterU, 3.78, frontOuterZ);
+        const [dInX, dInY, dInZ] = W(s * H.doorCenterU, 3.16, inFrontOuterZ + 0.01);
+        parts.signs.push({ text: '↑ PINTU MASUK', bg: '#15803d', fg: '#ffffff', w: 2.35, h: 0.42, x: dInX, y: dInY, z: dInZ, rotY: yaw });
+        const [hx, hy, hz] = W(s * H.doorCenterU, 3.88, inFrontOuterZ);
         parts.art.push({
           kind: 'header',
-          w: 4.65,
-          h: 0.83,
+          w: 4.35,
+          h: 0.78,
           x: hx,
           y: hy,
           z: hz,
@@ -1543,26 +1550,16 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
           sub: stop.lineCode,
           bg: stop.lineColor,
         });
-        // marquee lettering on the entrance canopy fascia
-        const [mx, my, mz] = W(s * H.doorCenterU, roofY, H.roofZ1 + 0.1);
-        parts.signs.push({ text: 'STASIUN KA', bg: '#db2777', w: 2.35, h: 0.55, x: mx, y: my, z: mz, rotY: yaw });
+        const [mx, my, mz] = W(s * H.doorCenterU, inRoofY, H.roofZ1 + 0.1);
+        parts.signs.push({ text: 'STASIUN KA · KEBERANGKATAN', bg: '#db2777', w: 3.4, h: 0.5, x: mx, y: my, z: mz, rotY: yaw });
 
-        // -------------------- fare-gate line: 2 lanes with full partition to the walls --------------------
+        // Dedicated MASUK Turnstile Bank inside Entrance Building (gateZ = 10.65)
         const gateZ = H.gateZ;
-        const gateMinU = H.backU + wallC / 2;
-        const gateMaxU = H.trackU - wallC / 2;
-        for (const pu of H.gatePedU) {
-          add(boxGeo(0.24, 0.94, 1.24), Lu(pu, Y + 0.47, gateZ), 0xcbd5e1);
-          add(boxGeo(0.27, 0.12, 1.28), Lu(pu, 0.2, gateZ), steel);
-          add(boxGeo(0.27, 0.08, 1.26), Lu(pu, Y + 0.96, gateZ), 0x1e293b);
-          // glowing contactless readers on both approach sides
-          add(boxGeo(0.15, 0.035, 0.24), Lu(pu, Y + 1.03, gateZ + 0.42), 0x38bdf8, 1.2);
-          add(boxGeo(0.15, 0.035, 0.24), Lu(pu, Y + 1.03, gateZ - 0.42), 0x22c55e, 1.2);
-          add(boxGeo(0.1, 0.2, 0.035), Lu(pu, Y + 0.86, gateZ + 0.635), 0x22c55e, 1.5);
-          add(boxGeo(0.1, 0.2, 0.035), Lu(pu, Y + 0.86, gateZ - 0.635), 0x38bdf8, 1.2);
-        }
+        const inGateMinU = H.backU + wallC / 2;
+        const inGateMaxU = H.inInnerU - wallC / 2;
         const addPartition = (u0: number, u1: number) => {
           const w = u1 - u0;
+          if (w < 0.04) return;
           const mid = (u0 + u1) / 2;
           add(boxGeo(w, 0.14, 0.1), Lu(mid, Y + 0.07, gateZ), steelMid);
           add(boxGeo(w, 0.08, 0.1), Lu(mid, 1.13, gateZ), steel);
@@ -1570,27 +1567,33 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
           add(boxGeo(0.09, 1.04, 0.12), Lu(u0 + 0.045, 0.64, gateZ), steel);
           add(boxGeo(0.09, 1.04, 0.12), Lu(u1 - 0.045, 0.64, gateZ), steel);
         };
-        addPartition(gateMinU, H.gatePedU[0] - H.gatePedHalfW);
-        addPartition(H.gatePedU[2] + H.gatePedHalfW, gateMaxU);
-
-        // overhead gate portal arch + clear TAP KARTU sign
-        for (const pu of [gateMinU, gateMaxU]) {
-          add(boxGeo(0.1, 1.55, 0.12), Lu(pu, 1.9, gateZ), steel);
+        for (const pu of H.inGatePedU) {
+          add(boxGeo(0.24, 0.94, 1.24), Lu(pu, Y + 0.47, gateZ), 0xcbd5e1);
+          add(boxGeo(0.27, 0.12, 1.28), Lu(pu, 0.2, gateZ), steel);
+          add(boxGeo(0.27, 0.08, 1.26), Lu(pu, Y + 0.96, gateZ), 0x1e293b);
+          add(boxGeo(0.15, 0.035, 0.24), Lu(pu, Y + 1.03, gateZ + 0.42), 0x22c55e, 1.25);
+          add(boxGeo(0.14, 0.22, 0.04), Lu(pu, Y + 0.84, gateZ + 0.635), 0x22c55e, 1.5);
+          add(boxGeo(0.15, 0.035, 0.24), Lu(pu, Y + 1.03, gateZ - 0.42), 0xef4444, 1.25);
+          add(boxGeo(0.14, 0.22, 0.04), Lu(pu, Y + 0.84, gateZ - 0.635), 0xef4444, 1.5);
         }
-        add(boxGeo(gateMaxU - gateMinU, 0.13, 0.16), Lu((gateMinU + gateMaxU) / 2, 2.72, gateZ), steel);
-        const [gx, gy, gz] = W(s * ((gateMinU + gateMaxU) / 2), 2.99, gateZ);
-        parts.signs.push({ text: 'TAP KARTU', bg: '#0f766e', w: 2.0, h: 0.52, x: gx, y: gy, z: gz, rotY: yaw });
-        const [ex, ey, ez] = W(s * ((gateMinU + gateMaxU) / 2), 2.99, gateZ - 0.12);
-        parts.signs.push({ text: 'KELUAR · TAP-OUT', bg: '#1d4ed8', w: 2.2, h: 0.5, x: ex, y: ey, z: ez, rotY: yaw + Math.PI });
+        addPartition(inGateMinU, H.inGatePedU[0] - H.gatePedHalfW);
+        addPartition(H.inGatePedU[2] + H.gatePedHalfW, inGateMaxU);
+        for (const pu of [inGateMinU, inGateMaxU]) add(boxGeo(0.1, 1.55, 0.12), Lu(pu, 1.9, gateZ), steel);
+        add(boxGeo(inGateMaxU - inGateMinU, 0.13, 0.16), Lu(H.doorCenterU, 2.72, gateZ), 0x15803d);
+        const [giX, giY, giZ] = W(s * H.doorCenterU, 2.98, gateZ + 0.05);
+        parts.signs.push({ text: '↑ MASUK · TAP KARTU', bg: '#15803d', fg: '#ffffff', w: 2.8, h: 0.48, x: giX, y: giY, z: giZ, rotY: yaw });
+        const [pInX, pInY, pInZ] = W(s * H.doorCenterU, 2.98, gateZ - 0.1);
+        parts.signs.push({ text: '✕ KHUSUS MASUK', bg: '#991b1b', fg: '#ffffff', w: 2.5, h: 0.46, x: pInX, y: pInY, z: pInZ, rotY: yaw + Math.PI });
+        // Green floor lanes & directional chevrons inside Entrance Hall
+        add(boxGeo(3.2, 0.022, 6.4), Lu(H.doorCenterU, Y + 0.011, 14.7), 0x16a34a);
+        for (const az of [12.3, 14.3, 16.3]) {
+          for (const laneU of [-6.0, -3.9]) {
+            add(boxGeo(0.45, 0.028, 0.15), L(s * laneU - 0.16, Y + 0.014, az, 0.55), 0xf8fafc);
+            add(boxGeo(0.45, 0.028, 0.15), L(s * laneU + 0.16, Y + 0.014, az, -0.55), 0xf8fafc);
+          }
+        }
 
-        // floor guidance from the entrance to the fare lanes
-        add(boxGeo(0.22, 0.02, 7.2), Lu(H.doorCenterU, Y + 0.011, 15.1), lc);
-        add(boxGeo(3.65, 0.02, 0.22), Lu(-1.7, Y + 0.011, 11.65), lc);
-        add(boxGeo(0.16, 0.026, 1.4), Lu(-1.85, Y + 0.014, 12.05), 0xfbbf24);
-        add(boxGeo(0.16, 0.026, 1.4), Lu(0.15, Y + 0.014, 12.05), 0xfbbf24);
-
-        // -------------------- ticket hall furnishings --------------------
-        // Mesin Tiket KMT against the back wall, screen facing into the hall
+        // Mesin Tiket KMT & Loket Tiket inside the Entrance Hall
         const tkBase = new Mat4().copy(base).multiply(trs(s * H.ticketU, 0, H.ticketZ, s * Math.PI * 0.5));
         const TL = (x: number, y: number, z: number) => new Mat4().copy(tkBase).multiply(trs(x, y, z));
         add(boxGeo(0.76, 1.72, 0.56), TL(0, Y + 0.86, 0), 0x1e293b);
@@ -1601,7 +1604,6 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
         const [tx, ty, tz] = W(s * H.ticketU, 2.3, H.ticketZ);
         parts.signs.push({ text: 'TIKET', bg: '#0284c7', w: 1.05, h: 0.36, x: tx, y: ty, z: tz, rotY: faceYaw });
 
-        // Loket / ticket counter built into the back wall
         const lkU = H.loketU;
         const lkZ = H.loketZ;
         const lkDepth = 1.1;
@@ -1617,104 +1619,254 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
         add(boxGeo(lkDepth + 0.2, 0.46, lkLen + 0.26), Lu(lkU, Y + 2.38, lkZ), 0xbe185d);
         const [lx, ly, lz] = W(s * (lkFrontU + 0.05), Y + 2.38, lkZ);
         parts.signs.push({ text: 'LOKET TIKET', bg: '#be185d', w: 1.75, h: 0.4, x: lx, y: ly, z: lz, rotY: faceYaw });
-
-        // waiting benches (back wall and track-side wall)
-        bench(s * -4.42, 12.4, 2.8);
-        bench(s * 1.08, 15.2, 3.0, s);
-
-        // route map poster inside the hall above the back-wall bench
+        bench(s * -2.65, 14.8, 2.8, s);
         add(boxGeo(0.05, 1.56, 1.24), Lu(H.backU + wallC / 2 + 0.03, 1.96, 12.2), dark);
         poster('posterRoute', s * (H.backU + wallC / 2 + 0.07), 1.96, 12.2, 1.15, 1.5);
-
-        // indoor departure board and waiting-area sign hanging from the ceiling
-        const hbZ = 13.6;
-        add(boxGeo(1.85, 0.5, 0.12), Lu(H.doorCenterU, 3.55, hbZ), 0x0f172a);
-        for (const sy of [0.12, -0.02, -0.15]) {
-          add(boxGeo(1.5, 0.055, 0.14), Lu(H.doorCenterU, 3.55 + sy, hbZ), sy > 0 ? 0xfbbf24 : 0x38bdf8, 1.2);
-        }
-        for (const du of [-0.66, 0.66]) add(boxGeo(0.06, 0.68, 0.06), Lu(H.doorCenterU + du, 4.14, hbZ), steel);
         const swZ = 15.8;
         add(boxGeo(1.94, 0.46, 0.08), Lu(H.doorCenterU, 3.44, swZ), 0x0f766e);
         const [sx, sy, sz] = W(s * H.doorCenterU, 3.44, swZ + 0.05);
-        parts.signs.push({ text: 'RUANG TUNGGU', bg: '#0f766e', w: 1.86, h: 0.42, x: sx, y: sy, z: sz, rotY: yaw });
-        for (const du of [-0.72, 0.72]) add(boxGeo(0.06, 0.72, 0.06), Lu(H.doorCenterU + du, 3.95, swZ), steel);
+        parts.signs.push({ text: 'LOKET & MASUK', bg: '#0f766e', w: 1.86, h: 0.42, x: sx, y: sy, z: sz, rotY: yaw });
+
+        // 3. OPEN-AIR LANDSCAPED BREEZEWAY COURTYARD separating Entrance Building & Exit Pavilion (u = -2.1 .. +0.1)
+        const gapU = (H.inInnerU + H.outInnerU) * 0.5; // -1.0
+        const gapW = H.outInnerU - H.inInnerU; // 2.2m
+        add(boxGeo(gapW - 0.1, 0.08, 9.6), Lu(gapU, 0.04, 14.6), 0xcbd5e1);
+        // Glass security fence along gateZ closing the paid/unpaid gap between the two separate buildings
+        addPartition(H.inInnerU, H.outInnerU);
+        // Decorative stone planter courtyard island between the two entrances
+        add(boxGeo(1.2, 0.44, 3.6), Lu(gapU, 0.24, 15.2), 0x94a3b8);
+        add(boxGeo(0.95, 0.06, 3.3), Lu(gapU, 0.45, 15.2), 0x4b3b2c);
+        for (const pz of [14.0, 15.2, 16.4]) {
+          add(boxGeo(0.82, 0.42, 0.9), Lu(gapU, 0.68, pz), pz === 15.2 ? 0x3f8f47 : 0x5aad52);
+        }
+
+        // 4. WING 2 — PAVILIUN KELUAR (Physically Separate Arrival Exit Pavilion: u = 0.1 .. 3.3)
+        const outW = H.trackU - H.outInnerU;
+        const outMidZ = (H.wallZ0 + H.exitFrontZ) * 0.5;
+        const outLen = H.exitFrontZ - H.wallZ0 + 0.5;
+        const outFrontCz = H.exitFrontZ - wallC / 2;
+        const outFrontOuterZ = H.exitFrontZ + 0.03;
+        add(boxGeo(outW + 0.3, 0.1, outLen), Lu(H.exitCenterU, 0.04, outMidZ), 0x94a3b8);
+        add(boxGeo(outW + 0.12, 0.14, outLen - 0.18), Lu(H.exitCenterU, Y - 0.07, outMidZ), 0xe2e8f0);
+        // Dedicated Arrival Exit forecourt steps & blue arrival carpet
+        add(boxGeo(outW + 0.9, 0.12, 2.2), Lu(H.exitCenterU, 0.06, H.exitFrontZ + 1.1), 0xcbd5e1);
+        add(boxGeo(outW + 1.0, 0.06, 0.65), Lu(H.exitCenterU, 0.03, H.exitFrontZ + 2.5), 0xaeb7c2);
+        add(boxGeo(1.5, 0.025, 2.3), Lu(H.exitCenterU, 0.126, H.exitFrontZ + 1.2), 0x2563eb);
+        buildHallSideWall(H.outInnerU, H.wallZ0, outFrontCz, exitWall);
+        buildHallSideWall(H.trackU, H.wallZ0, outFrontCz, exitWall);
+        buildFrontWallSeg(H.outInnerU, H.exitCenterU - H.exitDoorHalf, outFrontCz, exitWall);
+        buildFrontWallSeg(H.exitCenterU + H.exitDoorHalf, H.trackU, outFrontCz, exitWall);
+        buildDoorFrame(H.exitCenterU, H.exitDoorHalf, outFrontCz, exitWall, 0x1d4ed8);
+        // Distinct lower modern flat-arch roof over Exit Pavilion (clearly separate silhouette from Entrance Hall!)
+        const outRoofY = wallTop - 0.25;
+        const outRoofMidZ = (H.roofZ0 + H.exitRoofZ1) * 0.5;
+        const outRoofLen = H.exitRoofZ1 - H.roofZ0;
+        add(boxGeo(outW + 0.6, 0.24, outRoofLen), Lu(H.exitCenterU, outRoofY, outRoofMidZ), 0xf8fafc);
+        add(boxGeo(outW + 0.64, 0.2, 0.16), Lu(H.exitCenterU, outRoofY, H.exitRoofZ1), 0x1d4ed8);
+        add(boxGeo(outW + 0.64, 0.2, 0.16), Lu(H.exitCenterU, outRoofY, H.roofZ0), 0x1d4ed8);
+        for (const cu of [H.outInnerU + 0.35, H.trackU - 0.35]) {
+          add(boxGeo(0.18, outRoofY - Y - 0.1, 0.18), Lu(cu, (outRoofY + Y) / 2, H.exitFrontZ + 0.9), steel);
+        }
+        for (const lz of [12.0, 15.2]) {
+          add(boxGeo(1.1, 0.05, 1.3), Lu(H.exitCenterU, outRoofY - 0.22, lz), 0xe0f2fe, 0.95);
+        }
+        const [dOutX, dOutY, dOutZ] = W(s * H.exitCenterU, 3.16, outFrontOuterZ + 0.01);
+        parts.signs.push({ text: 'PINTU KELUAR · KEDATANGAN', bg: '#b91c1c', fg: '#ffffff', w: 2.85, h: 0.44, x: dOutX, y: dOutY, z: dOutZ, rotY: yaw });
+
+        // Dedicated KELUAR Turnstile Bank inside Exit Pavilion (gateZ = 10.65)
+        const outGateMinU = H.outInnerU + wallC / 2;
+        const outGateMaxU = H.trackU - wallC / 2;
+        for (const pu of H.outGatePedU) {
+          add(boxGeo(0.24, 0.94, 1.24), Lu(pu, Y + 0.47, gateZ), 0xcbd5e1);
+          add(boxGeo(0.27, 0.12, 1.28), Lu(pu, 0.2, gateZ), steel);
+          add(boxGeo(0.27, 0.08, 1.26), Lu(pu, Y + 0.96, gateZ), 0x1e293b);
+          // Platform side (-Z): bright cyan/green tap-out go; street side (+Z): red stop
+          add(boxGeo(0.15, 0.035, 0.24), Lu(pu, Y + 1.03, gateZ - 0.42), 0x38bdf8, 1.25);
+          add(boxGeo(0.14, 0.22, 0.04), Lu(pu, Y + 0.84, gateZ - 0.635), 0x38bdf8, 1.5);
+          add(boxGeo(0.15, 0.035, 0.24), Lu(pu, Y + 1.03, gateZ + 0.42), 0xef4444, 1.25);
+          add(boxGeo(0.14, 0.22, 0.04), Lu(pu, Y + 0.84, gateZ + 0.635), 0xef4444, 1.5);
+        }
+        addPartition(outGateMinU, H.outGatePedU[0] - H.gatePedHalfW);
+        addPartition(H.outGatePedU[2] + H.gatePedHalfW, outGateMaxU);
+        for (const pu of [outGateMinU, outGateMaxU]) add(boxGeo(0.1, 1.55, 0.12), Lu(pu, 1.9, gateZ), steel);
+        add(boxGeo(outGateMaxU - outGateMinU, 0.13, 0.16), Lu(H.exitCenterU, 2.72, gateZ), 0x1d4ed8);
+        const [pOutX, pOutY, pOutZ] = W(s * H.exitCenterU, 2.98, gateZ - 0.1);
+        parts.signs.push({ text: '↑ KELUAR · TAP-OUT', bg: '#1d4ed8', fg: '#ffffff', w: 2.35, h: 0.48, x: pOutX, y: pOutY, z: pOutZ, rotY: yaw + Math.PI });
+        const [goX, goY, goZ] = W(s * H.exitCenterU, 2.98, gateZ + 0.05);
+        parts.signs.push({ text: '✕ KHUSUS KELUAR', bg: '#b91c1c', fg: '#ffffff', w: 2.35, h: 0.46, x: goX, y: goY, z: goZ, rotY: yaw });
+        // Blue floor lanes & directional exit chevrons
+        add(boxGeo(2.3, 0.022, 5.4), Lu(H.exitCenterU, Y + 0.011, 14.1), 0x2563eb);
+        for (const az of [12.3, 14.1, 15.9]) {
+          for (const laneU of [1.075, 2.325]) {
+            add(boxGeo(0.38, 0.028, 0.14), L(s * laneU - 0.13, Y + 0.014, az, -0.55), 0xf8fafc);
+            add(boxGeo(0.38, 0.028, 0.14), L(s * laneU + 0.13, Y + 0.014, az, 0.55), 0xf8fafc);
+          }
+        }
+        bench(s * 2.8, 14.2, 2.4, s);
       } else {
-        // ---- MRT / LRT ground concourse: separated entrance -> ticket lobby -> fare gates -> walking area ----
-        const concourseW = 4.0;
-        const concourseCx = -s * 0.5;
-        // Paid walking concourse between platform edge (6.4) & fare gates (7.45)
-        add(boxGeo(concourseW + 0.16, 0.06, 8.7), L(concourseCx, 0.03, 8.15), 0x9aa3ad);
-        add(boxGeo(concourseW, 0.12, 8.5), L(concourseCx, 0.06, 8.15), 0xd4dae2);
-        // Distinct tiled zone between platform (4.2..6.7) and fare gates (7.45)
-        add(boxGeo(concourseW - 0.12, 0.025, 2.75), L(concourseCx, 0.132, 5.45), 0xe2e8f0);
-        add(boxGeo(0.2, 0.025, 2.6), L(s * 0.02, 0.138, 5.45), lc);
-        add(boxGeo(concourseW - 0.6, 0.025, 0.18), L(concourseCx, 0.138, 5.9), 0xfbbf24);
+        // ---- MRT / LRT ground station: SEPARATE PINTU MASUK & PINTU KELUAR PAVILIONS + BREEZEWAY COURTYARD ----
+        const M = METRO_CONCOURSE;
+        const gateZ = M.gateZ;
+        const concourseU0 = M.inU0;
+        const concourseU1 = stop.lineId === 'm2' ? 2.9 : M.outU1;
+        const concourseW = concourseU1 - concourseU0;
+        const concourseCx = s * (concourseU0 + concourseU1) * 0.5;
 
-        const gateZ = 7.45;
-        const pedX = [-s * 1.56, -s * 0.28, s * 1.0];
-        for (const px of pedX) {
-          add(boxGeo(0.22, 0.96, 1.0), L(px, 0.6, gateZ), 0xcbd5e1);
-          add(boxGeo(0.24, 0.12, 1.04), L(px, 0.18, gateZ), steel);
-          add(boxGeo(0.24, 0.06, 1.02), L(px, 1.09, gateZ), 0x1e293b);
-          add(boxGeo(0.14, 0.03, 0.22), L(px, 1.13, gateZ + 0.32), 0x38bdf8, 1.1);
-          add(boxGeo(0.14, 0.03, 0.22), L(px, 1.13, gateZ - 0.32), 0x22c55e, 1.1);
-          add(boxGeo(0.1, 0.08, 0.05), L(px, 1.02, gateZ + 0.515), 0x22c55e, 1.4);
+        // 1. Wide covered Paid Concourse Plaza linking Platform 1 + Stairs + JPO/Tunnel to BOTH Entrance & Exit Pavilions
+        add(boxGeo(concourseW + 0.24, 0.06, 4.1), L(concourseCx, 0.03, 6.25), 0x9aa3ad);
+        add(boxGeo(concourseW, 0.12, 3.9), L(concourseCx, 0.06, 6.25), 0xd4dae2);
+        add(boxGeo(concourseW - 0.2, 0.022, 2.8), L(concourseCx, 0.132, 6.25), 0xe2e8f0);
+        add(boxGeo(concourseW - 0.5, 0.025, 0.2), L(concourseCx, 0.138, 5.45), 0xfbbf24);
+        add(boxGeo(1.8, 0.025, 2.8), L(s * M.inCenterU, 0.136, 6.8), 0x16a34a);
+        add(boxGeo(1.8, 0.025, 2.8), L(s * M.outCenterU, 0.136, 6.8), 0x2563eb);
+        // Connecting light weather canopy over paid concourse apron (between platform edge & gates)
+        add(boxGeo(concourseW + 0.2, 0.18, 2.45), L(concourseCx, 3.22, 7.15), white);
+        add(boxGeo(concourseW + 0.24, 0.07, 2.49), L(concourseCx, 3.34, 7.15), lc);
+        for (const postU of [M.inU0, M.inU1, M.outU0, M.outU1]) {
+          add(boxGeo(0.11, 3.12, 0.11), L(s * postU, 1.65, 6.1), steel);
         }
-        // Full glass barrier screens filling the gaps beside the outer pedestals
-        parts.glass.add(boxGeo(0.71, 0.86, 0.06), L(-s * 2.045, 0.58, gateZ));
-        add(boxGeo(0.75, 0.07, 0.1), L(-s * 2.045, 1.08, gateZ), steel);
-        add(boxGeo(0.08, 0.98, 0.1), L(-s * 2.42, 0.6, gateZ), steel);
-        parts.glass.add(boxGeo(0.29, 0.86, 0.06), L(s * 1.275, 0.58, gateZ));
-        add(boxGeo(0.33, 0.07, 0.1), L(s * 1.275, 1.08, gateZ), steel);
-        add(boxGeo(0.08, 0.98, 0.1), L(s * 1.44, 0.6, gateZ), steel);
-        // Overhead gate portal arch + clear TAP KARTU / KELUAR signs
-        add(boxGeo(0.09, 1.62, 0.1), L(-s * 2.42, 1.88, gateZ), steel);
-        add(boxGeo(0.09, 1.62, 0.1), L(s * 1.44, 1.88, gateZ), steel);
-        add(boxGeo(3.96, 0.14, 0.16), L(-s * 0.49, 2.68, gateZ), steel);
-        const [gx, gy, gz] = W(-s * 0.28, 2.94, gateZ + 0.04);
-        parts.signs.push({ text: 'TAP KARTU', bg: '#0f766e', w: 1.75, h: 0.44, x: gx, y: gy, z: gz, rotY: yaw });
-        const [gex, gey, gez] = W(-s * 0.13, 2.94, gateZ - 0.08);
-        parts.signs.push({ text: 'PERON · KELUAR', bg: '#1d4ed8', w: 1.85, h: 0.42, x: gex, y: gey, z: gez, rotY: yaw + Math.PI });
 
-        // Overhead entrance pavilion roof covering ticket lobby (lz = 7.45..12.15)
-        const pavMidZ = 9.8;
-        const pavLen = 4.9;
-        add(boxGeo(concourseW + 0.25, 0.22, pavLen), L(concourseCx, 3.22, pavMidZ), white);
-        add(boxGeo(concourseW + 0.29, 0.08, pavLen + 0.04), L(concourseCx, 3.36, pavMidZ), lc);
-        add(boxGeo(0.32, 0.04, pavLen - 0.8), L(concourseCx, 3.09, pavMidZ), 0xfff4cf, 0.85);
-        // Side glazed walls & front entrance portal columns framing the ticket lobby
-        for (const sideU of [-s * 2.42, s * 1.44]) {
-          add(boxGeo(0.1, 3.1, 0.1), L(sideU, 1.65, 12.1), steel);
-          parts.glass.add(boxGeo(0.06, 2.1, 4.35), L(sideU, 1.85, pavMidZ));
-          add(boxGeo(0.12, 0.55, 4.45), L(sideU, 0.42, pavMidZ), 0x475569);
+        // Helper for full glass partition across gateZ
+        const addMetroBarrier = (u0: number, u1: number) => {
+          const w = u1 - u0;
+          if (w < 0.04) return;
+          const mid = (u0 + u1) * 0.5;
+          add(boxGeo(w, 0.14, 0.09), L(s * mid, 0.18, gateZ), steelMid);
+          add(boxGeo(w, 0.08, 0.1), L(s * mid, 1.08, gateZ), steel);
+          parts.glass.add(boxGeo(Math.max(0.05, w - 0.06), 0.84, 0.06), L(s * mid, 0.59, gateZ));
+          add(boxGeo(0.08, 0.98, 0.1), L(s * (u0 + 0.04), 0.6, gateZ), steel);
+          add(boxGeo(0.08, 0.98, 0.1), L(s * (u1 - 0.04), 0.6, gateZ), steel);
+        };
+
+        // 2. PAVILION A — PINTU MASUK (Dedicated Entrance & Ticket Pavilion: u = -6.2 .. -2.5)
+        const inW = M.inU1 - M.inU0;
+        const inMidZ = (gateZ + M.inFrontZ) * 0.5;
+        const inLen = M.inFrontZ - gateZ + 0.35;
+        add(boxGeo(inW + 0.2, 0.06, inLen + 0.6), L(s * M.inCenterU, 0.03, inMidZ + 0.2), 0x9aa3ad);
+        add(boxGeo(inW, 0.12, inLen + 0.5), L(s * M.inCenterU, 0.06, inMidZ + 0.2), 0xdbe2ea);
+        // Dedicated Entrance Roof + Side Glazing
+        add(boxGeo(inW + 0.36, 0.22, inLen + 0.55), L(s * M.inCenterU, 3.24, inMidZ + 0.15), white);
+        add(boxGeo(inW + 0.4, 0.09, inLen + 0.6), L(s * M.inCenterU, 3.38, inMidZ + 0.15), 0x15803d);
+        add(boxGeo(0.32, 0.04, inLen - 0.4), L(s * M.inCenterU, 3.11, inMidZ), 0xfff4cf, 0.85);
+        for (const sideU of [M.inU0, M.inU1]) {
+          add(boxGeo(0.11, 3.12, 0.11), L(s * sideU, 1.65, M.inFrontZ), steel);
+          parts.glass.add(boxGeo(0.06, 2.1, inLen - 0.3), L(s * sideU, 1.85, inMidZ));
+          add(boxGeo(0.12, 0.55, inLen - 0.2), L(s * sideU, 0.42, inMidZ), 0x475569);
         }
-        // Main entrance header facing approaching street passengers
-        const [ex, ey, ez] = W(concourseCx, 3.0, 12.22);
+        const [ex, ey, ez] = W(s * M.inCenterU, 3.18, M.inFrontZ + 0.35);
         parts.signs.push({
-          text: stop.mode === 'lrt' ? `MASUK LRT · ${stop.name.toUpperCase()}` : `MASUK MRT · ${stop.name.toUpperCase()}`,
+          text: stop.mode === 'lrt' ? `LRT · ${stop.name.toUpperCase()}` : `MRT · ${stop.name.toUpperCase()}`,
           bg: stop.lineColor,
-          w: 3.6,
-          h: 0.48,
+          w: 3.55,
+          h: 0.44,
           x: ex,
           y: ey,
           z: ez,
           rotY: yaw,
         });
-        // Floor path guiding from entrance into fare gates
-        add(boxGeo(0.2, 0.025, 3.85), L(s * 0.02, 0.132, 10.1), lc);
+        const [eInX, eInY, eInZ] = W(s * M.inCenterU, 2.66, M.inFrontZ + 0.37);
+        parts.signs.push({ text: '↑ PINTU MASUK', bg: '#15803d', fg: '#ffffff', w: 2.3, h: 0.4, x: eInX, y: eInY, z: eInZ, rotY: yaw });
 
-        const tkX = -s * 0.88;
-        const tkZ = 9.85;
-        add(boxGeo(0.76, 1.82, 0.56), L(tkX, 1.03, tkZ), 0x1e293b);
-        add(boxGeo(0.78, 0.22, 0.58), L(tkX, 1.86, tkZ), lc);
-        add(boxGeo(0.46, 0.48, 0.04), L(tkX, 1.38, tkZ + 0.28), 0x38bdf8, 1.15);
-        add(boxGeo(0.18, 0.16, 0.05), L(tkX + s * 0.2, 0.95, tkZ + 0.28), 0xfbbf24, 0.9);
-        add(boxGeo(0.28, 0.08, 0.04), L(tkX - s * 0.14, 0.92, tkZ + 0.28), 0x0f172a);
-        const [tx, ty, tz] = W(tkX, 2.24, tkZ);
-        parts.signs.push({ text: 'TIKET', bg: '#0284c7', w: 1.05, h: 0.36, x: tx, y: ty, z: tz, rotY: yaw });
+        // Entry Gate Bank (3 pedestals, 2 green tap-in lanes)
+        for (const u of M.inGatePedU) {
+          const px = s * u;
+          add(boxGeo(0.22, 0.96, 1.0), L(px, 0.6, gateZ), 0xcbd5e1);
+          add(boxGeo(0.24, 0.12, 1.04), L(px, 0.18, gateZ), steel);
+          add(boxGeo(0.24, 0.06, 1.02), L(px, 1.09, gateZ), 0x1e293b);
+          add(boxGeo(0.14, 0.03, 0.22), L(px, 1.13, gateZ + 0.32), 0x22c55e, 1.25);
+          add(boxGeo(0.13, 0.18, 0.05), L(px, 0.96, gateZ + 0.515), 0x22c55e, 1.5);
+          add(boxGeo(0.14, 0.03, 0.22), L(px, 1.13, gateZ - 0.32), 0xef4444, 1.25);
+          add(boxGeo(0.13, 0.18, 0.05), L(px, 0.96, gateZ - 0.515), 0xef4444, 1.5);
+        }
+        addMetroBarrier(M.inU0 + 0.06, M.inGatePedU[0] - 0.11);
+        addMetroBarrier(M.inGatePedU[2] + 0.11, M.inU1 - 0.06);
+        add(boxGeo(0.09, 1.62, 0.1), L(s * M.inU0, 1.88, gateZ), steel);
+        add(boxGeo(0.09, 1.62, 0.1), L(s * M.inU1, 1.88, gateZ), steel);
+        add(boxGeo(inW, 0.14, 0.16), L(s * M.inCenterU, 2.68, gateZ), 0x15803d);
+        const [giX, giY, giZ] = W(s * M.inCenterU, 2.94, gateZ + 0.05);
+        parts.signs.push({ text: '↑ MASUK · TAP-IN', bg: '#15803d', fg: '#ffffff', w: 2.35, h: 0.44, x: giX, y: giY, z: giZ, rotY: yaw });
+        const [pInX, pInY, pInZ] = W(s * M.inCenterU, 2.94, gateZ - 0.1);
+        parts.signs.push({ text: '✕ KHUSUS MASUK', bg: '#991b1b', fg: '#ffffff', w: 2.15, h: 0.42, x: pInX, y: pInY, z: pInZ, rotY: yaw + Math.PI });
+        // Green floor lanes + chevrons inside Entrance Pavilion
+        add(boxGeo(2.35, 0.025, 4.4), L(s * M.inCenterU, 0.132, 10.2), 0x16a34a);
+        for (const az of [9.2, 10.8, 12.1]) {
+          for (const lu of [-5.05, -3.65]) {
+            add(boxGeo(0.36, 0.03, 0.13), L(s * lu - 0.14, 0.136, az, 0.55), 0xf8fafc);
+            add(boxGeo(0.36, 0.03, 0.13), L(s * lu + 0.14, 0.136, az, -0.55), 0xf8fafc);
+          }
+        }
+        // Mesin Tiket KMT inside Entrance Pavilion against outer wall
+        const tkX = s * M.ticketU;
+        const tkZ = M.ticketZ;
+        const tkBase = new Mat4().copy(base).multiply(trs(tkX, 0, tkZ, s * Math.PI * 0.5));
+        const TL = (x: number, y: number, z: number) => new Mat4().copy(tkBase).multiply(trs(x, y, z));
+        add(boxGeo(0.76, 1.82, 0.56), TL(0, 1.03, 0), 0x1e293b);
+        add(boxGeo(0.78, 0.22, 0.58), TL(0, 1.86, 0), lc);
+        add(boxGeo(0.46, 0.48, 0.04), TL(0, 1.38, 0.28), 0x38bdf8, 1.15);
+        add(boxGeo(0.18, 0.16, 0.05), TL(0.2, 0.95, 0.28), 0xfbbf24, 0.9);
+        add(boxGeo(0.28, 0.08, 0.04), TL(-0.14, 0.92, 0.28), 0x0f172a);
+        const [tx, ty, tz] = W(tkX, 2.26, tkZ);
+        parts.signs.push({ text: 'TIKET', bg: '#0284c7', w: 1.05, h: 0.36, x: tx, y: ty, z: tz, rotY: yaw + s * Math.PI * 0.5 });
 
-        // Waiting bench in the ticket lobby across from the kiosk
-        bench(s * 0.96, 10.2, 2.0, s);
+        // 3. CENTRAL OPEN-AIR COURTYARD BREEZEWAY GAP separating Masuk & Keluar Pavilions (u = -2.5 .. -0.7)
+        const mGapU = (M.inU1 + M.outU0) * 0.5; // -1.6
+        const mGapW = M.outU0 - M.inU1; // 1.8m
+        add(boxGeo(mGapW, 0.1, 4.2), L(s * mGapU, 0.05, 10.2), 0xcbd5e1);
+        addMetroBarrier(M.inU1, M.outU0);
+        // Landscaped courtyard planter in the open gap between the two pavilions
+        add(boxGeo(1.05, 0.44, 2.2), L(s * mGapU, 0.28, 10.4), 0x94a3b8);
+        add(boxGeo(0.84, 0.06, 1.98), L(s * mGapU, 0.48, 10.4), 0x4b3b2c);
+        for (const pz of [9.8, 11.0]) {
+          add(boxGeo(0.72, 0.38, 0.78), L(s * mGapU, 0.68, pz), pz > 10.4 ? 0x5aad52 : 0x3f8f47);
+        }
+
+        // 4. PAVILION B — PINTU KELUAR (Physically Separate Exit Pavilion: u = -0.7 .. +2.3)
+        const outW = M.outU1 - M.outU0;
+        const outMidZ = (gateZ + M.outFrontZ) * 0.5;
+        const outLen = M.outFrontZ - gateZ + 0.35;
+        add(boxGeo(outW + 0.2, 0.06, outLen + 0.55), L(s * M.outCenterU, 0.03, outMidZ + 0.18), 0x9aa3ad);
+        add(boxGeo(outW, 0.12, outLen + 0.45), L(s * M.outCenterU, 0.06, outMidZ + 0.18), 0xe2e8f0);
+        // Separate Exit Roof Canopy (staggered height & accent band so Masuk vs Keluar read unmistakably!)
+        add(boxGeo(outW + 0.32, 0.2, outLen + 0.5), L(s * M.outCenterU, 2.98, outMidZ + 0.15), 0xf8fafc);
+        add(boxGeo(outW + 0.36, 0.09, outLen + 0.54), L(s * M.outCenterU, 3.11, outMidZ + 0.15), 0x1d4ed8);
+        add(boxGeo(0.28, 0.04, outLen - 0.4), L(s * M.outCenterU, 2.86, outMidZ), 0xe0f2fe, 0.85);
+        for (const sideU of [M.outU0, M.outU1]) {
+          add(boxGeo(0.11, 2.88, 0.11), L(s * sideU, 1.54, M.outFrontZ), steel);
+          parts.glass.add(boxGeo(0.06, 1.9, outLen - 0.3), L(s * sideU, 1.72, outMidZ));
+          add(boxGeo(0.12, 0.52, outLen - 0.2), L(s * sideU, 0.4, outMidZ), 0x475569);
+        }
+        const [ox, oy, oz] = W(s * M.outCenterU, 2.88, M.outFrontZ + 0.32);
+        parts.signs.push({ text: 'PINTU KELUAR', bg: '#b91c1c', fg: '#ffffff', w: 2.35, h: 0.44, x: ox, y: oy, z: oz, rotY: yaw });
+
+        // Exit Gate Bank (3 pedestals, 2 blue tap-out lanes)
+        for (const u of M.outGatePedU) {
+          const px = s * u;
+          add(boxGeo(0.22, 0.96, 1.0), L(px, 0.6, gateZ), 0xcbd5e1);
+          add(boxGeo(0.24, 0.12, 1.04), L(px, 0.18, gateZ), steel);
+          add(boxGeo(0.24, 0.06, 1.02), L(px, 1.09, gateZ), 0x1e293b);
+          add(boxGeo(0.14, 0.03, 0.22), L(px, 1.13, gateZ - 0.32), 0x38bdf8, 1.25);
+          add(boxGeo(0.13, 0.18, 0.05), L(px, 0.96, gateZ - 0.515), 0x38bdf8, 1.5);
+          add(boxGeo(0.14, 0.03, 0.22), L(px, 1.13, gateZ + 0.32), 0xef4444, 1.25);
+          add(boxGeo(0.13, 0.18, 0.05), L(px, 0.96, gateZ + 0.515), 0xef4444, 1.5);
+        }
+        addMetroBarrier(M.outU0 + 0.06, M.outGatePedU[0] - 0.11);
+        addMetroBarrier(M.outGatePedU[2] + 0.11, M.outU1 - 0.06);
+        add(boxGeo(0.09, 1.62, 0.1), L(s * M.outU0, 1.88, gateZ), steel);
+        add(boxGeo(0.09, 1.62, 0.1), L(s * M.outU1, 1.88, gateZ), steel);
+        add(boxGeo(outW, 0.14, 0.16), L(s * M.outCenterU, 2.68, gateZ), 0x1d4ed8);
+        const [pOutX, pOutY, pOutZ] = W(s * M.outCenterU, 2.92, gateZ - 0.1);
+        parts.signs.push({ text: '↑ KELUAR · TAP-OUT', bg: '#1d4ed8', fg: '#ffffff', w: 2.25, h: 0.44, x: pOutX, y: pOutY, z: pOutZ, rotY: yaw + Math.PI });
+        const [goX, goY, goZ] = W(s * M.outCenterU, 2.92, gateZ + 0.05);
+        parts.signs.push({ text: '✕ KHUSUS KELUAR', bg: '#b91c1c', fg: '#ffffff', w: 2.05, h: 0.42, x: goX, y: goY, z: goZ, rotY: yaw });
+        // Blue floor lanes & exit chevrons
+        add(boxGeo(2.05, 0.025, 3.8), L(s * M.outCenterU, 0.132, 10.0), 0x2563eb);
+        for (const az of [9.0, 10.5, 11.7]) {
+          for (const lu of [0.175, 1.425]) {
+            add(boxGeo(0.32, 0.03, 0.12), L(s * lu - 0.12, 0.136, az, -0.55), 0xf8fafc);
+            add(boxGeo(0.32, 0.03, 0.12), L(s * lu + 0.12, 0.136, az, 0.55), 0xf8fafc);
+          }
+        }
+        bench(s * M.benchU, M.benchZ, 1.8, s);
       }
     }
 
@@ -1793,8 +1945,9 @@ export function stationColliders(stops: readonly StopInfo[]): { boxes: ColliderD
       if (isTrain) {
         addCircle(s * TRAIN_HALL.pylonU, TRAIN_HALL.pylonZ, 0.16);
       } else {
-        const pylonZ = isRailMode(stop.mode) ? 12.65 : 6.12;
-        addCircle(-s * 1.15, pylonZ, 0.15);
+        const pylonU = isRailMode(stop.mode) ? s * METRO_CONCOURSE.pylonU : -s * 1.15;
+        const pylonZ = isRailMode(stop.mode) ? METRO_CONCOURSE.pylonZ : 6.12;
+        addCircle(pylonU, pylonZ, 0.15);
       }
       addCircle(-s * 1.02, -5.95, 0.25);
 
@@ -1812,60 +1965,88 @@ export function stationColliders(stops: readonly StopInfo[]): { boxes: ColliderD
       if (isTrain) {
         const H = TRAIN_HALL;
         const wallC = H.wallThick;
-        const sideZ0 = H.wallZ0;
-        const sideZ1 = H.frontZ - wallC / 2;
-        const sideMid = (sideZ0 + sideZ1) / 2;
-        const sideHalf = (sideZ1 - sideZ0) / 2;
         const frontCz = H.frontZ - wallC / 2;
-        const doorL = H.doorCenterU - H.doorHalf;
-        const doorR = H.doorCenterU + H.doorHalf;
+        const outFrontCz = H.exitFrontZ - wallC / 2;
+        const inSideMid = (H.wallZ0 + frontCz) / 2;
+        const inSideHalf = (frontCz - H.wallZ0) / 2;
+        const outSideMid = (H.wallZ0 + outFrontCz) / 2;
+        const outSideHalf = (outFrontCz - H.wallZ0) / 2;
+        const inDoorL = H.doorCenterU - H.doorHalf;
+        const inDoorR = H.doorCenterU + H.doorHalf;
+        const outDoorL = H.exitCenterU - H.exitDoorHalf;
+        const outDoorR = H.exitCenterU + H.exitDoorHalf;
 
-        // station house walls (back, track-side, and front facade with an open entrance bay)
-        addBox(s * H.backU, sideMid, wallC / 2, sideHalf);
-        addBox(s * H.trackU, sideMid, wallC / 2, sideHalf);
-        addBox(s * ((H.backU + doorL) / 2), frontCz, (doorL - H.backU) / 2, wallC / 2);
-        addBox(s * ((doorR + H.trackU) / 2), frontCz, (H.trackU - doorR) / 2, wallC / 2);
-        // entrance portico columns
-        for (const cu of [H.backU + 0.55, H.trackU - 0.45]) addCircle(s * cu, H.frontZ + 1.0, 0.13);
-        // walking concourse canopy columns
-        for (const cu of [-5.1, 1.7]) {
+        // Entrance Hall walls (u = -7.6 .. -2.1)
+        addBox(s * H.backU, inSideMid, wallC / 2, inSideHalf);
+        addBox(s * H.inInnerU, inSideMid, wallC / 2, inSideHalf);
+        addBox(s * ((H.backU + inDoorL) / 2), frontCz, (inDoorL - H.backU) / 2, wallC / 2);
+        addBox(s * ((inDoorR + H.inInnerU) / 2), frontCz, (H.inInnerU - inDoorR) / 2, wallC / 2);
+        for (const cu of [H.backU + 0.5, H.inInnerU - 0.5]) addCircle(s * cu, H.frontZ + 1.0, 0.13);
+
+        // Exit Pavilion walls (u = +0.1 .. +3.3)
+        addBox(s * H.outInnerU, outSideMid, wallC / 2, outSideHalf);
+        addBox(s * H.trackU, outSideMid, wallC / 2, outSideHalf);
+        addBox(s * ((H.outInnerU + outDoorL) / 2), outFrontCz, (outDoorL - H.outInnerU) / 2, wallC / 2);
+        addBox(s * ((outDoorR + H.trackU) / 2), outFrontCz, (H.trackU - outDoorR) / 2, wallC / 2);
+        for (const cu of [H.outInnerU + 0.35, H.trackU - 0.35]) addCircle(s * cu, H.exitFrontZ + 0.9, 0.12);
+
+        // Courtyard breezeway planter + walking concourse canopy posts
+        addBox(s * ((H.inInnerU + H.outInnerU) * 0.5), 15.2, 0.62, 1.82);
+        for (const cu of [H.backU, H.inInnerU, H.outInnerU, H.trackU]) {
           addCircle(s * cu, H.concourseZ0 + 0.4, 0.12);
           addCircle(s * cu, (H.concourseZ0 + H.wallZ0) * 0.5 + 0.4, 0.12);
         }
 
-        // fare-gate line: pedestals plus full glass partitions to both walls (no bypass)
-        const gateMinU = H.backU + wallC / 2;
-        const gateMaxU = H.trackU - wallC / 2;
-        const leftEdge = H.gatePedU[0] - H.gatePedHalfW;
-        const rightEdge = H.gatePedU[2] + H.gatePedHalfW;
-        addBox(s * ((gateMinU + leftEdge) / 2), H.gateZ, (leftEdge - gateMinU) / 2, 0.09);
-        addBox(s * ((rightEdge + gateMaxU) / 2), H.gateZ, (gateMaxU - rightEdge) / 2, 0.09);
-        for (const pu of H.gatePedU) addBox(s * pu, H.gateZ, 0.115, 0.62);
+        // Entrance gate pedestals & partitions + Exit gate pedestals & partitions + courtyard barrier
+        const inGateMinU = H.backU + wallC / 2;
+        const inGateMaxU = H.inInnerU - wallC / 2;
+        addBox(s * ((inGateMinU + (H.inGatePedU[0] - H.gatePedHalfW)) / 2), H.gateZ, (H.inGatePedU[0] - H.gatePedHalfW - inGateMinU) / 2, 0.09);
+        addBox(s * ((H.inGatePedU[2] + H.gatePedHalfW + inGateMaxU) / 2), H.gateZ, (inGateMaxU - (H.inGatePedU[2] + H.gatePedHalfW)) / 2, 0.09);
+        for (const pu of H.inGatePedU) addBox(s * pu, H.gateZ, 0.12, 0.62);
 
-        // Mesin Tiket KMT (rotated against the back wall)
+        addBox(s * ((H.inInnerU + H.outInnerU) * 0.5), H.gateZ, (H.outInnerU - H.inInnerU) * 0.5, 0.09);
+
+        const outGateMinU = H.outInnerU + wallC / 2;
+        const outGateMaxU = H.trackU - wallC / 2;
+        addBox(s * ((outGateMinU + (H.outGatePedU[0] - H.gatePedHalfW)) / 2), H.gateZ, (H.outGatePedU[0] - H.gatePedHalfW - outGateMinU) / 2, 0.09);
+        addBox(s * ((H.outGatePedU[2] + H.gatePedHalfW + outGateMaxU) / 2), H.gateZ, (outGateMaxU - (H.outGatePedU[2] + H.gatePedHalfW)) / 2, 0.09);
+        for (const pu of H.outGatePedU) addBox(s * pu, H.gateZ, 0.12, 0.62);
+
+        // Mesin Tiket KMT, Loket, & hall benches
         addBox(s * H.ticketU, H.ticketZ, 0.32, 0.42);
-        // Loket ticket counter built into the back wall
         addBox(s * H.loketU, H.loketZ, 0.6, 1.16);
-        // hall waiting benches
-        addBox(s * -4.42, 12.4, 0.26, 1.4);
-        addBox(s * 1.08, 15.2, 0.26, 1.5);
+        addBox(s * -2.65, 14.8, 0.26, 1.4);
+        addBox(s * 2.8, 14.2, 0.26, 1.2);
 
         // K1 perimeter safety railings
         addBox(-s * (pw / 2 - 0.14), -5.5, 0.08, 10.9);
         addBox(0, -16.35, (pw - 0.3) / 2, 0.08);
       } else if (isRailMode(stop.mode)) {
-        // 3 turnstile fare-gate pedestals at the separated gate line (lz = 7.45), 1.06 m clear lanes
-        for (const px of [-s * 1.56, -s * 0.28, s * 1.0]) {
-          addBox(px, 7.45, 0.11, 0.5);
-        }
-        // side screens beside the outer pedestals + side lobby glass walls
-        addBox(-s * 2.045, 7.45, 0.375, 0.06);
-        addBox(s * 1.275, 7.45, 0.165, 0.06);
-        addBox(-s * 2.42, 9.8, 0.08, 2.25);
-        addBox(s * 1.44, 9.8, 0.08, 2.25);
-        // Mesin Tiket KMT vending kiosk & lobby bench
-        addBox(-s * 0.88, 9.85, 0.39, 0.29);
-        addBox(s * 0.96, 10.2, 0.26, 1.0);
+        const M = METRO_CONCOURSE;
+        const gz = M.gateZ;
+        // Entry Pavilion gate pedestals + partitions + side walls
+        for (const u of M.inGatePedU) addBox(s * u, gz, 0.11, 0.5);
+        addBox(s * ((M.inU0 + M.inGatePedU[0] - 0.11) * 0.5), gz, Math.max(0.05, (M.inGatePedU[0] - 0.11 - M.inU0) * 0.5), 0.06);
+        addBox(s * ((M.inGatePedU[2] + 0.11 + M.inU1) * 0.5), gz, Math.max(0.05, (M.inU1 - (M.inGatePedU[2] + 0.11)) * 0.5), 0.06);
+        addBox(s * M.inU0, (gz + M.inFrontZ) * 0.5, 0.08, (M.inFrontZ - gz) * 0.5);
+        addBox(s * M.inU1, (gz + M.inFrontZ) * 0.5, 0.08, (M.inFrontZ - gz) * 0.5);
+
+        // Breezeway glass fence + courtyard planter
+        addBox(s * ((M.inU1 + M.outU0) * 0.5), gz, (M.outU0 - M.inU1) * 0.5, 0.06);
+        addBox(s * ((M.inU1 + M.outU0) * 0.5), 10.4, 0.54, 1.12);
+
+        // Exit Pavilion gate pedestals + partitions + side walls
+        for (const u of M.outGatePedU) addBox(s * u, gz, 0.11, 0.5);
+        addBox(s * ((M.outU0 + M.outGatePedU[0] - 0.11) * 0.5), gz, Math.max(0.05, (M.outGatePedU[0] - 0.11 - M.outU0) * 0.5), 0.06);
+        addBox(s * ((M.outGatePedU[2] + 0.11 + M.outU1) * 0.5), gz, Math.max(0.05, (M.outU1 - (M.outGatePedU[2] + 0.11)) * 0.5), 0.06);
+        addBox(s * M.outU0, (gz + M.outFrontZ) * 0.5, 0.08, (M.outFrontZ - gz) * 0.5);
+        addBox(s * M.outU1, (gz + M.outFrontZ) * 0.5, 0.08, (M.outFrontZ - gz) * 0.5);
+
+        // Concourse posts
+        for (const postU of [M.inU0, M.inU1, M.outU0, M.outU1]) addCircle(s * postU, 6.1, 0.08);
+        // Mesin Tiket KMT & bench tucked cleanly along outer walls
+        addBox(s * M.ticketU, M.ticketZ, 0.29, 0.39);
+        addBox(s * M.benchU, M.benchZ, 0.22, 0.9);
       }
     } else {
       // curbside bus / angkot / tram shelter back windscreen, bench, totem, and bin

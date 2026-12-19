@@ -7,7 +7,7 @@ import {
 } from './simulation';
 import type { BuildingDef, TreeDef, WarungDef, WorldData } from './layout';
 import type { LineDef, StopInfo } from './transit';
-import { isRailCanopyStop, stationHouseAnchor, stopFrame, stopLocal, TRAIN_HALL } from './models';
+import { isRailCanopyStop, METRO_CONCOURSE, stopFrame, stopLocal, streetHouseLx, TRAIN_HALL } from './models';
 
 export type ComfortSurface =
   | 'station'
@@ -176,11 +176,12 @@ export function createComfortSampler(world: WorldData, lines: readonly LineDef[]
   // Stop canopies & station houses
   const coverGrid = new Map<string, StopCoverZone[]>();
   const pushCover = (zone: StopCoverZone) => {
-    const r = Math.hypot(zone.hw, zone.hd) + 1;
-    const cx0 = Math.floor((zone.x - r) / CELL);
-    const cx1 = Math.floor((zone.x + r) / CELL);
-    const cz0 = Math.floor((zone.z - r) / CELL);
-    const cz1 = Math.floor((zone.z + r) / CELL);
+    const hx = Math.abs(zone.cos) * zone.hw + Math.abs(zone.sin) * zone.hd + 1;
+    const hz = Math.abs(zone.sin) * zone.hw + Math.abs(zone.cos) * zone.hd + 1;
+    const cx0 = Math.floor((zone.x - hx) / CELL);
+    const cx1 = Math.floor((zone.x + hx) / CELL);
+    const cz0 = Math.floor((zone.z - hz) / CELL);
+    const cz1 = Math.floor((zone.z + hz) / CELL);
     for (let cx = cx0; cx <= cx1; cx++) {
       for (let cz = cz0; cz <= cz1; cz++) {
         const key = cellKey(cx, cz);
@@ -201,11 +202,11 @@ export function createComfortSampler(world: WorldData, lines: readonly LineDef[]
       const { yaw, sideSign } = stopFrame(stop);
       const cos = Math.cos(yaw);
       const sin = Math.sin(yaw);
-      const house = isRailCanopyStop(stop) ? stationHouseAnchor(stop) : { x: stop.x, z: stop.z };
       const isTrain = stop.mode === 'train';
+      const dz = stop.canopy ? -4.2 : -2.4;
       pushCover({
-        x: house.x,
-        z: house.z,
+        x: stop.x,
+        z: stop.z,
         cos,
         sin,
         hw: isTrain ? 2.4 : stop.canopy ? 2.3 : 1.75,
@@ -215,17 +216,82 @@ export function createComfortSampler(world: WorldData, lines: readonly LineDef[]
         isTrainHall: false,
       });
       if (isTrain) {
-        const hallCenter = stopLocal(stop, sideSign * TRAIN_HALL.doorCenterU, (TRAIN_HALL.concourseZ0 + TRAIN_HALL.frontZ) * 0.5);
+        const H = TRAIN_HALL;
+        const concCenter = stopLocal(stop, sideSign * ((H.backU + H.trackU) * 0.5), dz + (H.concourseZ0 + H.wallZ0) * 0.5);
         pushCover({
-          x: hallCenter.x,
-          z: hallCenter.z,
+          x: concCenter.x,
+          z: concCenter.z,
           cos,
           sin,
-          hw: 3.9,
-          hd: 7.4,
+          hw: (H.trackU - H.backU) * 0.5 + 0.4,
+          hd: (H.wallZ0 - H.concourseZ0) * 0.5 + 0.25,
+          lineId: stop.lineId,
+          mode: stop.mode,
+          isTrainHall: false,
+        });
+        const inHall = stopLocal(stop, sideSign * H.doorCenterU, dz + (H.wallZ0 + H.roofZ1) * 0.5);
+        pushCover({
+          x: inHall.x,
+          z: inHall.z,
+          cos,
+          sin,
+          hw: (H.inInnerU - H.backU) * 0.5 + 0.35,
+          hd: (H.roofZ1 - H.wallZ0) * 0.5 + 0.1,
           lineId: stop.lineId,
           mode: stop.mode,
           isTrainHall: true,
+        });
+        const outHall = stopLocal(stop, sideSign * H.exitCenterU, dz + (H.wallZ0 + H.exitRoofZ1) * 0.5);
+        pushCover({
+          x: outHall.x,
+          z: outHall.z,
+          cos,
+          sin,
+          hw: (H.trackU - H.outInnerU) * 0.5 + 0.35,
+          hd: (H.exitRoofZ1 - H.wallZ0) * 0.5 + 0.1,
+          lineId: stop.lineId,
+          mode: stop.mode,
+          isTrainHall: true,
+        });
+      } else if (isRailCanopyStop(stop)) {
+        const M = METRO_CONCOURSE;
+        const shiftLx = streetHouseLx(stop);
+        const concU1 = stop.lineId === 'm2' ? 2.9 : M.outU1;
+        const concCenter = stopLocal(stop, shiftLx + sideSign * ((M.inU0 + concU1) * 0.5), dz + 7.15);
+        pushCover({
+          x: concCenter.x,
+          z: concCenter.z,
+          cos,
+          sin,
+          hw: (concU1 - M.inU0) * 0.5 + 0.2,
+          hd: 1.4,
+          lineId: stop.lineId,
+          mode: stop.mode,
+          isTrainHall: false,
+        });
+        const inPav = stopLocal(stop, shiftLx + sideSign * M.inCenterU, dz + (M.gateZ + M.inFrontZ) * 0.5 + 0.15);
+        pushCover({
+          x: inPav.x,
+          z: inPav.z,
+          cos,
+          sin,
+          hw: (M.inU1 - M.inU0) * 0.5 + 0.25,
+          hd: (M.inFrontZ - M.gateZ) * 0.5 + 0.45,
+          lineId: stop.lineId,
+          mode: stop.mode,
+          isTrainHall: false,
+        });
+        const outPav = stopLocal(stop, shiftLx + sideSign * M.outCenterU, dz + (M.gateZ + M.outFrontZ) * 0.5 + 0.15);
+        pushCover({
+          x: outPav.x,
+          z: outPav.z,
+          cos,
+          sin,
+          hw: (M.outU1 - M.outU0) * 0.5 + 0.25,
+          hd: (M.outFrontZ - M.gateZ) * 0.5 + 0.45,
+          lineId: stop.lineId,
+          mode: stop.mode,
+          isTrainHall: false,
         });
       }
     }
