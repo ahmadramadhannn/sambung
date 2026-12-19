@@ -2580,6 +2580,82 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
     c.detail.add(boxGeo(0.42, 0.14, 0.6), trs(l.x, base + 5.1, l.z + dir * 0.78), 0xfff3c9, 0.7);
   }
 
+  // ---------- sidewalk comfort furniture: shade pergolas, benches, planters, tree rings, bins & lamps ----------
+  const spSteel = 0x334155;
+  const spWood = 0x9f6b41;
+  const spStone = 0x94a3b8;
+  const spSoil = 0x4b3b2c;
+  const spLeaf = 0x3f8f47;
+  const spLeafLight = 0x5aad52;
+  for (const sp of world.streetProps) {
+    if (co.due()) await co.wait();
+    const y = WORLD.slabH;
+    const c = chunkAt(sp.x, sp.z);
+    const base = trs(sp.x, y, sp.z, sp.rot);
+    const L = (lx: number, ly: number, lz: number, ry = 0, rx = 0) =>
+      new Mat4().copy(base).multiply(trs(lx, ly, lz, ry, 1, rx));
+
+    if (sp.kind === 'canopy') {
+      const len = sp.len;
+      const w = sp.w;
+      const accent = sp.accent ?? 0x0f766e;
+      const hx = len * 0.5 - 0.25;
+      const hz = w * 0.5 - 0.2;
+      // 4 slim corner columns (walk-through underneath)
+      for (const lx of [-hx, hx]) {
+        for (const lz of [-hz, hz]) {
+          c.detail.add(boxGeo(0.12, 3.15, 0.12), L(lx, 1.575, lz), spSteel);
+          c.detail.add(boxGeo(0.22, 0.1, 0.22), L(lx, 0.05, lz), 0x475569);
+        }
+      }
+      // Side longitudinal fascia beams & overhead awning deck
+      for (const lz of [-hz, hz]) {
+        c.detail.add(boxGeo(len, 0.16, 0.14), L(0, 3.18, lz), accent);
+      }
+      c.detail.add(boxGeo(len + 0.3, 0.09, w + 0.25), L(0, 3.29, 0), 0xf1f5f9);
+      c.detail.add(boxGeo(len + 0.34, 0.05, w + 0.28), L(0, 3.35, 0), accent);
+      // Warm timber pergola slats underneath for tropical character
+      const slatCount = Math.max(5, Math.floor(len / 0.72));
+      for (let i = 0; i <= slatCount; i++) {
+        const lx = -len * 0.5 + 0.28 + ((len - 0.56) * i) / slatCount;
+        c.detail.add(boxGeo(0.12, 0.1, w - 0.3), L(lx, 3.1, 0), spWood);
+      }
+      // Warm underside LED strip for evening pedestrian comfort
+      c.detail.add(boxGeo(len - 1.4, 0.04, 0.2), L(0, 3.04, 0), 0xfff3c9, 0.75);
+    } else if (sp.kind === 'bench') {
+      const bl = sp.len;
+      // Dark steel legs & armrests
+      for (const ox of [-bl * 0.4, bl * 0.4]) {
+        c.detail.add(boxGeo(0.08, 0.42, 0.46), L(ox, 0.21, 0), spSteel);
+        c.detail.add(boxGeo(0.06, 0.44, 0.06), L(ox, 0.62, -0.2, 0, -0.18), spSteel);
+      }
+      // Timber seat slats + angled backrest
+      c.detail.add(boxGeo(bl, 0.075, 0.48), L(0, 0.45, 0.02), spWood);
+      c.detail.add(boxGeo(bl, 0.36, 0.065), L(0, 0.72, -0.21, 0, -0.18), spWood);
+    } else if (sp.kind === 'planter') {
+      const len = sp.len;
+      const w = sp.w;
+      c.detail.add(boxGeo(len, 0.46, w), L(0, 0.23, 0), spStone);
+      c.detail.add(boxGeo(len - 0.14, 0.06, w - 0.14), L(0, 0.44, 0), spSoil);
+      const bushes = Math.max(2, Math.round(len / 0.75));
+      for (let i = 0; i < bushes; i++) {
+        const lx = -len * 0.5 + 0.42 + ((len - 0.84) * i) / Math.max(1, bushes - 1);
+        c.detail.add(boxGeo(0.56, 0.38, w * 0.68), L(lx, 0.62, 0), i % 2 ? spLeafLight : spLeaf);
+      }
+    } else if (sp.kind === 'tree-ring') {
+      // Crisp stone tree pit frame sitting neatly under sidewalk shade trees
+      c.detail.add(boxGeo(1.56, 0.16, 1.56), L(0, 0.08, 0), spStone);
+      c.detail.add(boxGeo(1.24, 0.18, 1.24), L(0, 0.09, 0), spSoil);
+    } else if (sp.kind === 'bin') {
+      c.detail.add(cylGeo(0.22, 0.19, 0.66, 8), L(0, 0.33, 0), spSteel);
+      c.detail.add(cylGeo(0.23, 0.23, 0.08, 8), L(0, 0.64, 0), 0x10b981);
+    } else if (sp.kind === 'lamp') {
+      c.detail.add(cylGeo(0.055, 0.08, 3.65, 6), L(0, 1.825, 0), 0x334155);
+      c.detail.add(boxGeo(0.14, 0.08, 0.52), L(0, 3.68, -0.22), 0x334155);
+      c.detail.add(boxGeo(0.32, 0.11, 0.42), L(0, 3.6, -0.4), 0xfff3c9, 0.78);
+    }
+  }
+
   for (const f of world.fountains) {
     const c = chunkAt(f.x, f.z);
     const y = WORLD.innerH;

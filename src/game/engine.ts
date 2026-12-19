@@ -40,6 +40,14 @@ import {
   type JourneyPlan,
 } from './journey';
 import { buildCity, type CityVisuals } from './cityView';
+import {
+  comfortDeltaPerSec,
+  createComfortSampler,
+  surfaceSpeedMult,
+  type ComfortSample,
+  type ComfortSampler,
+  type NetworkShadeStats,
+} from './comfort';
 import { createSlicer } from './schedule';
 import { buildAmbient, type Ambient } from './ambient';
 import {
@@ -183,6 +191,7 @@ export class GameEngine {
   private collision!: ReturnType<typeof createCollision>;
   private visuals!: CityVisuals;
   private ambient!: Ambient;
+  private comfortSampler: ComfortSampler | null = null;
   private readonly vehicles: { sim: VehicleSim; rig: VehicleRig; slotIndex: number }[] = [];
   private readonly vehicleSims: VehicleSim[] = [];
   private readonly shadowCasters: GameMesh[] = [];
@@ -254,6 +263,12 @@ export class GameEngine {
   private lastBike: boolean | null = null;
   private locTimer = 0;
   private taskTimer = 0;
+  private comfortSyncTimer = 0;
+  private comfort = 100;
+  private lastComfortBoostNonce = 0;
+  private lastComfortKey = '';
+  private lastComfortWarnAt = -99;
+  private lastComfortSample: ComfortSample | null = null;
   private crossingBellTimer = 0;
   private globalHornTimer = 1.8;
   private ambientHornTimer = 3.2;
@@ -320,6 +335,7 @@ export class GameEngine {
     for (const f of FOUNTAIN_DEFS) avoid.push({ x: f.x, z: f.z, r: f.r + 2 });
     avoid.push({ x: TOWER_CENTER.x, z: TOWER_CENTER.z, r: 22 });
     this.world = generateWorld(avoid);
+    this.comfortSampler = createComfortSampler(this.world, LINES);
     if (co.due()) await co.wait();
     if (this.disposed) return;
     const stCol = stationColliders(LINES.flatMap((line) => line.stops));
@@ -1499,6 +1515,14 @@ export class GameEngine {
 
     const latestSt = useGame.getState();
     const persona = getPersona(latestSt.persona);
+    if (latestSt.comfortBoostNonce !== this.lastComfortBoostNonce) {
+      this.lastComfortBoostNonce = latestSt.comfortBoostNonce;
+      this.comfort = Math.min(100, this.comfort + 45);
+    }
+    if (this.riding) {
+      // Air-conditioned transit restores walking comfort steadily
+      this.comfort = Math.min(100, this.comfort + 9.5 * dt);
+    }
     if (this.onBike && !persona.canBike) {
       this.onBike = false;
       this.bikeSpeed = 0;
@@ -1668,6 +1692,11 @@ export class GameEngine {
       if (this.locTimer <= 0) {
         this.locTimer = 0.18;
         this.syncLocation();
+      }
+      this.comfortSyncTimer -= dt;
+      if (this.comfortSyncTimer <= 0) {
+        this.comfortSyncTimer = 0.25;
+        this.syncComfort();
       }
     }
     this.syncUi();
@@ -1872,13 +1901,44 @@ export class GameEngine {
 
     const prevX = this.player.x;
     const prevZ = this.player.z;
+    const prevBaseGyForComfort = getGroundY(this.world, prevX, prevZ);
+    const prevElevForComfort = this.visuals.resolveInfraGround(prevX, prevZ, prevBaseGyForComfort, st.infra, this.player.footY);
+    const onElevForComfort = prevElevForComfort > prevBaseGyForComfort + 0.8;
     const persona = getPersona(st.persona);
-    const rainPenalty = st.weather === 'rain' ? 0.78 : 1;
     const carryingHeavy = !!st.activeMission?.def.heavyCargo && st.activeMission.stage === 'to-dropoff';
+
+    const cSample = this.comfortSampler?.sample(
+      prevX,
+      prevZ,
+      st.clockMinutes,
+      st.weather,
+      st.infra,
+      st.policies,
+      onElevForComfort,
+    );
+    if (cSample) this.lastComfortSample = cSample;
+
+    // Rain slowdown now respects overhead shelter (canopy / warung / viaduct) and persona sensitivity
+    const rainExposure = cSample ? cSample.rainExposure : st.weather === 'rain' ? 1 : 0;
+    const rainPenalty =
+      st.weather === 'rain'
+        ? Math.max(0.68, 1 - (0.06 + 0.16 * rainExposure) * (0.7 + 0.3 * persona.rainSensitivity))
+        : 1;
+    const footingMult = cSample ? surfaceSpeedMult(cSample.surface, persona) : 1;
+    const fatigued = this.comfort < 25;
+    const warmTire = this.comfort < 55;
+    const fatigueMult = fatigued
+      ? Math.max(0.7, 1 - 0.16 * persona.heatSensitivity)
+      : warmTire
+        ? Math.max(0.84, 1 - 0.06 * persona.heatSensitivity)
+        : 1;
+
+    const moving = iz !== 0 || ix !== 0;
+    let sprinting = false;
 
     if (this.onBike) {
       const throttle = iz;
-      const bikeMax = MOVE.bike * rainPenalty;
+      const bikeMax = MOVE.bike * rainPenalty * footingMult * (fatigued ? 0.86 : 1);
       const targetSpeed = throttle > 0 ? bikeMax : throttle < 0 ? -MOVE.bikeReverse * rainPenalty : 0;
       this.bikeSpeed = approach(this.bikeSpeed, targetSpeed, (throttle !== 0 ? 9 : 5.5) * dt);
       const steerFactor = 0.35 + 0.65 * Math.min(1, Math.abs(this.bikeSpeed) / 6);
@@ -1889,12 +1949,12 @@ export class GameEngine {
       this.player.x += fx * this.bikeSpeed * dt;
       this.player.z += fz * this.bikeSpeed * dt;
     } else {
-      const sprint = persona.canSprint && !carryingHeavy && (k.has('ShiftLeft') || k.has('ShiftRight'));
-      const baseSpeed = sprint && iz >= 0 ? MOVE.sprint : MOVE.walk * persona.walkMult;
-      const speed = baseSpeed * rainPenalty * (carryingHeavy ? 0.85 : 1);
+      sprinting = persona.canSprint && !carryingHeavy && !fatigued && (k.has('ShiftLeft') || k.has('ShiftRight'));
+      const baseSpeed = sprinting && iz >= 0 ? MOVE.sprint : MOVE.walk * persona.walkMult;
+      const speed = baseSpeed * rainPenalty * footingMult * fatigueMult * (carryingHeavy ? 0.85 : 1);
       let wx = 0;
       let wz = 0;
-      if (iz !== 0 || ix !== 0) {
+      if (moving) {
         const fxx = Math.sin(this.camYaw);
         const fzz = Math.cos(this.camYaw);
         const rxx = -Math.cos(this.camYaw);
@@ -1909,7 +1969,7 @@ export class GameEngine {
         this.player.x += wx * speed * dt;
         this.player.z += wz * speed * dt;
         // stride cadence is tied to movement speed so the plant foot travels with the ground
-        this.animPhase += dt * (sprint && iz >= 0 ? 12.6 : 10.2) * (speed / MOVE.walk);
+        this.animPhase += dt * (sprinting && iz >= 0 ? 12.6 : 10.2) * (speed / MOVE.walk);
       }
       if (k.has('Space') && !this.player.air) {
         this.player.vy = MOVE.jumpV;
@@ -1917,6 +1977,23 @@ export class GameEngine {
         this.landTimer = 0;
       }
       this.landKick += ((this.landTimer > 0 ? this.landTimer / 0.26 : 0) - this.landKick) * Math.min(1, dt * 24);
+    }
+
+    if (cSample) {
+      const prevComfort = this.comfort;
+      const delta = comfortDeltaPerSec(cSample, persona, moving, sprinting, carryingHeavy);
+      this.comfort = Math.max(0, Math.min(100, this.comfort + delta * dt));
+      if (prevComfort >= 25 && this.comfort < 25 && this.time - this.lastComfortWarnAt > 25) {
+        this.lastComfortWarnAt = this.time;
+        const reason =
+          cSample.rainExposure > 0.2
+            ? 'Kehujanan tanpa atap'
+            : `${Math.round(cSample.feelsLikeC)}°C di ${cSample.surfaceLabel.toLowerCase()} terbuka`;
+        st.pushToast(
+          `${persona.name} kelelahan (${reason}) — cari pohon teduh, kanopi halte, bawah layang, atau warung kopi!`,
+          'warn',
+        );
+      }
     }
 
     if (this.onBike) {
@@ -2803,6 +2880,40 @@ export class GameEngine {
       useGame.setState({ city: loc.city, area: loc.area });
       useGame.getState().discover(loc.area);
     }
+  }
+
+  getNetworkShadeStats(): NetworkShadeStats | null {
+    if (!this.comfortSampler) return null;
+    const st = useGame.getState();
+    return this.comfortSampler.networkShadeStats(st.clockMinutes, st.infra, st.policies);
+  }
+
+  private syncComfort() {
+    const st = useGame.getState();
+    const s =
+      this.lastComfortSample ??
+      this.comfortSampler?.sample(this.player.x, this.player.z, st.clockMinutes, st.weather, st.infra, st.policies, false);
+    if (!s) return;
+    const level = Math.round(this.comfort);
+    const feelsLikeC = Math.round(this.riding ? Math.min(s.ambientC, 25) : s.feelsLikeC);
+    const coverLabel = this.riding ? 'AC Transit' : s.coverLabel;
+    const shaded = !!this.riding || s.shade >= 0.45;
+    const tone: 'cool' | 'warm' | 'hot' | 'rain' = this.riding ? 'cool' : s.tone;
+    const fatigued = !this.riding && this.comfort < 25;
+    const key = `${level}|${feelsLikeC}|${s.surfaceLabel}|${coverLabel}|${tone}|${fatigued ? 1 : 0}`;
+    if (key === this.lastComfortKey) return;
+    this.lastComfortKey = key;
+    useGame.setState({
+      comfort: {
+        level,
+        feelsLikeC,
+        surfaceLabel: this.riding ? 'Dalam Armada' : s.surfaceLabel,
+        coverLabel,
+        shaded,
+        tone,
+        fatigued,
+      },
+    });
   }
 
   private syncUi() {

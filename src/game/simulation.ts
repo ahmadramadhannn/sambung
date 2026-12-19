@@ -19,6 +19,12 @@ export interface PersonaDef {
   fareMult: number;
   transferPenaltySec: number;
   missionBonusRp: number;
+  /** Multiplier for comfort drain under radiant midday heat */
+  heatSensitivity: number;
+  /** Multiplier for speed & comfort penalties on uneven dirt or asphalt roads */
+  surfaceSensitivity: number;
+  /** Multiplier for comfort drain when exposed to rain */
+  rainSensitivity: number;
 }
 
 export const PERSONAS: PersonaDef[] = [
@@ -34,19 +40,25 @@ export const PERSONAS: PersonaDef[] = [
     fareMult: 1,
     transferPenaltySec: 0,
     missionBonusRp: 0,
+    heatSensitivity: 1.0,
+    surfaceSensitivity: 1.0,
+    rainSensitivity: 1.0,
   },
   {
     id: 'lansia',
     name: 'Warga Lansia',
     badge: 'Lansia',
-    tag: 'Tanpa Lari/Sepeda · Tarif 50%',
-    summary: 'Berjalan lebih pelan, tidak bisa berlari atau bersepeda, dan butuh lebih banyak waktu transfer antar-platform.',
+    tag: 'Rentan Panas & Jalan Buruk · Tarif 50%',
+    summary: 'Berjalan lebih pelan, rentan kelelahan di terik siang atau jalur tidak rata, dan butuh tempat teduh serta waktu transfer lebih lama.',
     walkMult: 0.68,
     canSprint: false,
     canBike: false,
     fareMult: 0.5,
     transferPenaltySec: 28,
     missionBonusRp: 0,
+    heatSensitivity: 1.65,
+    surfaceSensitivity: 1.55,
+    rainSensitivity: 1.45,
   },
   {
     id: 'shift-malam',
@@ -60,19 +72,25 @@ export const PERSONAS: PersonaDef[] = [
     fareMult: 1,
     transferPenaltySec: 0,
     missionBonusRp: 10000,
+    heatSensitivity: 1.15,
+    surfaceSensitivity: 1.0,
+    rainSensitivity: 1.1,
   },
   {
     id: 'pedagang',
     name: 'Pedagang & Logistik',
     badge: 'Pedagang',
-    tag: 'Bawa Dagangan · +Rp15.000/misi',
-    summary: 'Selalu membawa barang dagangan sehingga tidak bisa berlari atau bersepeda, tetapi mendapat bonus hasil jualan tiap misi.',
+    tag: 'Bawa Dagangan · Rentan Panas · +Rp15rb',
+    summary: 'Membawa barang dagangan sehingga mudah gerah di trotoar panas dan melambat di jalan aspal/tanah tanpa peneduh, namun mendapat bonus jualan.',
     walkMult: 0.85,
     canSprint: false,
     canBike: false,
     fareMult: 1,
     transferPenaltySec: 12,
     missionBonusRp: 15000,
+    heatSensitivity: 1.45,
+    surfaceSensitivity: 1.4,
+    rainSensitivity: 1.35,
   },
 ];
 
@@ -909,13 +927,17 @@ export function computeProvinceScorecard(
       'Sebagian besar rute utama terlayani baik, namun kelompok rentan atau koridor tertentu masih melebihi batas waktu atau biaya.';
   }
 
+  const middayHot = weather === 'clear' && mDay >= 11 * 60 && mDay <= 15 * 60 + 30;
   const buildImpact = (id: PersonaId, name: string, fallbackOkNote: string): PersonaImpact => {
     const s = personaStats.get(id) ?? { passed: 0, total: 3, failReasons: [] };
-    const status: PersonaImpact['status'] = s.passed >= s.total ? 'Aman' : s.passed >= 1 ? 'Terbebani' : 'Terdampar';
+    let status: PersonaImpact['status'] = s.passed >= s.total ? 'Aman' : s.passed >= 1 ? 'Terbebani' : 'Terdampar';
+    const heatStrain = middayHot && (id === 'lansia' || id === 'pedagang');
+    if (heatStrain && status === 'Aman') status = 'Terbebani';
+    const heatNote = heatStrain ? ' Terpapar panas siang saat jalan menuju halte tanpa peneduh.' : '';
     const note =
       status === 'Aman'
         ? `${s.passed}/${s.total} perjalanan uji lolos: ${fallbackOkNote}`
-        : `${s.passed}/${s.total} perjalanan uji lolos · kendala: ${[...new Set(s.failReasons)].slice(0, 2).join(', ') || 'akses terbatas'}.`;
+        : `${s.passed}/${s.total} perjalanan uji lolos · kendala: ${[...new Set(s.failReasons)].slice(0, 2).join(', ') || (heatStrain ? 'panas siang' : 'akses terbatas')}.${heatNote}`;
     return { id, name, status, passedTrips: s.passed, totalTrips: s.total, note };
   };
 

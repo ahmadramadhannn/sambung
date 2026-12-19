@@ -1,20 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type ComponentType } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import StartScreen from './StartScreen';
-import type { GameEngine } from './game/engine';
-
-type GameUi = typeof import('./GameUi');
-
-interface Session {
-  engine: GameEngine;
-  Hud: ComponentType<{ engine: GameEngine }>;
-}
-
-let gameModules: Promise<[typeof import('./game/engine'), GameUi]> | null = null;
-
-function loadGame() {
-  gameModules ??= Promise.all([import('./game/engine'), import('./GameUi')]);
-  return gameModules;
-}
+import { GameEngine } from './game/engine';
+import { GameHud } from './GameUi';
 
 function nextPaint(): Promise<void> {
   return new Promise((resolve) => {
@@ -30,7 +17,7 @@ function nextPaint(): Promise<void> {
 export default function App() {
   const stageRef = useRef<HTMLDivElement>(null);
   const engineRef = useRef<GameEngine | null>(null);
-  const [session, setSession] = useState<Session | null>(null);
+  const [session, setSession] = useState<GameEngine | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -43,9 +30,7 @@ export default function App() {
   );
 
   const preload = useCallback(() => {
-    void loadGame().catch(() => {
-      gameModules = null;
-    });
+    // Modules are statically imported so nothing needs deferred fetching.
   }, []);
 
   const handleStart = useCallback(async () => {
@@ -58,7 +43,6 @@ export default function App() {
     setLoading(true);
     await nextPaint();
     try {
-      const [{ GameEngine }, { GameHud }] = await loadGame();
       const host = stageRef.current;
       if (!host) throw new Error('stage unavailable');
       const engine = new GameEngine(host);
@@ -66,11 +50,10 @@ export default function App() {
       await engine.init();
       if (engineRef.current !== engine) return;
       engine.startGame();
-      setSession({ engine, Hud: GameHud });
+      setSession(engine);
       setLoading(false);
     } catch (err) {
       console.error('Gagal memulai Sambung', err);
-      gameModules = null;
       engineRef.current?.dispose();
       engineRef.current = null;
       setError('Dunia gagal dimuat. Periksa koneksi lalu coba lagi.');
@@ -81,7 +64,7 @@ export default function App() {
   return (
     <div className="app">
       <div ref={stageRef} className="stage" />
-      {session && <session.Hud engine={session.engine} />}
+      {session && <GameHud engine={session} />}
       {!session && !loading && !error && (
         <StartScreen onStart={handleStart} onPreload={preload} loading={loading} />
       )}

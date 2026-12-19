@@ -124,6 +124,16 @@ export interface GhostCarTotals {
   transitCostRp: number;
 }
 
+export interface ComfortHudState {
+  level: number;
+  feelsLikeC: number;
+  surfaceLabel: string;
+  coverLabel: string;
+  shaded: boolean;
+  tone: 'cool' | 'warm' | 'hot' | 'rain';
+  fatigued: boolean;
+}
+
 interface GameState {
   phase: 'title' | 'playing';
   perspective: 'third' | 'first';
@@ -165,6 +175,8 @@ interface GameState {
   missionsFailed: number;
   ghostCarLast: GhostCarComparison | null;
   ghostCarTotals: GhostCarTotals;
+  comfort: ComfortHudState;
+  comfortBoostNonce: number;
   start: () => void;
   toggleMap: () => void;
   toggleHelp: () => void;
@@ -185,6 +197,7 @@ interface GameState {
   completeJourney: (plan: JourneyPlan, actualTransitMin: number, paidFareRp: number, expectedNormalMin?: number) => void;
   dismissGhostCar: () => void;
   advanceClock: (simMinutes: number) => void;
+  jumpToMidday: () => void;
   jumpToEvening: () => void;
   setWeather: (weather: WeatherKind) => void;
   toggleWeather: () => void;
@@ -386,6 +399,16 @@ export const useGame = create<GameState>((set, get) => {
     missionsFailed: initial.missionsFailed ?? 0,
     ghostCarLast: null,
     ghostCarTotals: initial.ghostCarTotals ?? { trips: 0, savedRp: 0, savedCo2Kg: 0, carCostRp: 0, transitCostRp: 0 },
+    comfort: {
+      level: 100,
+      feelsLikeC: 30,
+      surfaceLabel: 'Trotoar',
+      coverLabel: 'Terbuka',
+      shaded: false,
+      tone: 'cool',
+      fatigued: false,
+    },
+    comfortBoostNonce: 0,
 
     start: () => set({ phase: 'playing' }),
     toggleMap: () =>
@@ -467,7 +490,8 @@ export const useGame = create<GameState>((set, get) => {
     buyCoffeeAtWarung: (warungName) => {
       const state = get();
       if (!state.spend(COFFEE_PRICE, false)) return;
-      state.pushToast(`Kopi susu hangat dari ${warungName} (−Rp${COFFEE_PRICE.toLocaleString('id-ID')}). Segar kembali!`, 'info');
+      set((s) => ({ comfortBoostNonce: s.comfortBoostNonce + 1 }));
+      state.pushToast(`Es/kopi dari ${warungName} (−Rp${COFFEE_PRICE.toLocaleString('id-ID')}). Segar & sejuk (+45 kenyamanan)!`, 'info');
       state.completeTask('kopi');
     },
 
@@ -534,6 +558,16 @@ export const useGame = create<GameState>((set, get) => {
       } else {
         set({ clockMinutes: next });
       }
+    },
+
+    jumpToMidday: () => {
+      const cur = get().clockMinutes;
+      const mDay = ((cur % 1440) + 1440) % 1440;
+      const targetM = 12 * 60 + 30;
+      const delta = mDay < targetM ? targetM - mDay : 1440 - mDay + targetM;
+      set({ weather: 'clear' });
+      get().advanceClock(delta);
+      get().pushToast('Waktu melompat ke pkl 12:30 (cerah terik) — uji panas siang, bayangan pohon & trotoar!', 'warn');
     },
 
     jumpToEvening: () => {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { DAY_PASS_PRICE, TASKS, useGame } from './game/store';
 import type { GameEngine } from './game/engine';
 import { Minimap } from './game/minimap';
@@ -43,6 +43,24 @@ function ClockChip() {
       <b>{formatClock(minute)}</b>
       <span>{weather === 'rain' ? 'Hujan' : mDay >= 17 * 60 + 30 && mDay < 19 * 60 ? 'Senja' : mDay >= 19 * 60 || mDay < 5 * 60 + 30 ? 'Malam' : 'Cerah'}</span>
       {ruralClosed && <em className="clock-warn">Angkot tutup</em>}
+    </div>
+  );
+}
+
+function ComfortChip() {
+  const comfort = useGame((s) => s.comfort);
+  return (
+    <div className={`comfort-chip tone-${comfort.tone} ${comfort.fatigued ? 'is-fatigued' : ''}`}>
+      <div className="comfort-row">
+        <b>{comfort.feelsLikeC}°C</b>
+        <span className="comfort-meta">
+          {comfort.surfaceLabel} · {comfort.coverLabel}
+        </span>
+        <span className="comfort-pct">{comfort.level}%</span>
+      </div>
+      <div className="comfort-track">
+        <div className="comfort-fill" style={{ width: `${Math.max(0, Math.min(100, comfort.level))}%` }} />
+      </div>
     </div>
   );
 }
@@ -160,6 +178,7 @@ export function GameHud({ engine }: { engine: GameEngine }) {
             </div>
 
             <ClockChip />
+            <ComfortChip />
 
             {persona !== 'umum' && <div className="mode-chip mode-persona">Profil · {personaDef.badge}</div>}
             {messyMode && <div className="mode-chip mode-messy">Mode Dunia Nyata</div>}
@@ -477,7 +496,7 @@ export function GameHud({ engine }: { engine: GameEngine }) {
 
       {playing && showMap && <MapOverlay engine={engine} onClose={closeOverlays} />}
       {playing && showMissions && <MissionsOverlay onClose={closeOverlays} />}
-      {playing && showScorecard && <ScorecardOverlay onClose={closeOverlays} />}
+      {playing && showScorecard && <ScorecardOverlay engine={engine} onClose={closeOverlays} />}
       {playing && showHelp && <HelpOverlay onClose={closeOverlays} />}
       {playing && journeyPicker && <JourneyOverlay engine={engine} onClose={closeOverlays} />}
     </>
@@ -699,7 +718,7 @@ function MissionsOverlay({ onClose }: { onClose: () => void }) {
   );
 }
 
-function ScorecardOverlay({ onClose }: { onClose: () => void }) {
+function ScorecardOverlay({ engine, onClose }: { engine: GameEngine; onClose: () => void }) {
   const policies = useGame((s) => s.policies);
   const setPolicy = useGame((s) => s.setPolicy);
   const disruptions = useGame((s) => s.disruptions);
@@ -712,13 +731,21 @@ function ScorecardOverlay({ onClose }: { onClose: () => void }) {
   const persona = useGame((s) => s.persona);
   const setPersona = useGame((s) => s.setPersona);
   const clockMinutes = useGame((s) => s.clockMinutes);
+  const jumpToMidday = useGame((s) => s.jumpToMidday);
   const jumpToEvening = useGame((s) => s.jumpToEvening);
   const weather = useGame((s) => s.weather);
   const toggleWeather = useGame((s) => s.toggleWeather);
   const missionsCompleted = useGame((s) => s.missionsCompleted);
   const missionsFailed = useGame((s) => s.missionsFailed);
+  const comfort = useGame((s) => s.comfort);
 
   const card = computeProvinceScorecard(policies, clockMinutes, missionsCompleted, missionsFailed, disruptions, persona, infra, weather);
+  const shadeHourBucket = Math.floor((((clockMinutes % 1440) + 1440) % 1440) / 30);
+  const shadeStats = useMemo(
+    () => engine.getNetworkShadeStats(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [engine, shadeHourBucket, infra, policies],
+  );
   const curPersona = getPersona(persona);
   const badDayActive =
     disruptions.floodCisambung && disruptions.lrtSignalFault && disruptions.rushHourGridlock && weather === 'rain';
@@ -797,6 +824,18 @@ function ScorecardOverlay({ onClose }: { onClose: () => void }) {
             <small>Tiket {formatRupiah(card.budget.fareRevenueRp)} / Biaya {formatRupiah(card.budget.operatingCostRp)}</small>
           </div>
         </div>
+
+        {shadeStats && (
+          <div className="shade-audit-strip">
+            <div className="shade-audit-main">
+              <b>Peneduh &amp; Kenyamanan Trotoar Menuju Halte</b>
+              <span>
+                Rata-rata teduh akses halte <b>{shadeStats.avgStopShadePct}%</b> · {shadeStats.exposedStopsCount}/{shadeStats.totalSampledStops} halte minim peneduh · Saat ini <b>{comfort.feelsLikeC}°C</b> ({comfort.surfaceLabel}, {comfort.coverLabel})
+              </span>
+            </div>
+            <span className={`comfort-badge tone-${comfort.tone}`}>{comfort.level}%</span>
+          </div>
+        )}
 
         <div className={`budget-panel ${card.budget.overBudget ? 'over' : ''}`}>
           <div className="budget-panel-head">
@@ -923,9 +962,12 @@ function ScorecardOverlay({ onClose }: { onClose: () => void }) {
             <div className="policy-row">
               <div>
                 <b>Cuaca &amp; Simulasi Jam (Kini {formatClock(clockMinutes)})</b>
-                <p>Uji dampak hujan 3D atau lompat langsung ke pukul 18:45 menjelang batas angkot desa.</p>
+                <p>Uji panas terik siang (12:30), hujan 3D, atau lompat ke 18:45 menjelang batas angkot desa.</p>
               </div>
               <div className="policy-actions-inline">
+                <button className="policy-toggle" onClick={() => jumpToMidday()}>
+                  Uji 12:30
+                </button>
                 <button className="policy-toggle" onClick={() => jumpToEvening()}>
                   Uji 18:45
                 </button>

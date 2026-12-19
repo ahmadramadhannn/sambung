@@ -230,6 +230,19 @@ export interface AvoidPoint {
   r: number;
 }
 
+export type StreetPropKind = 'canopy' | 'bench' | 'planter' | 'tree-ring' | 'bin' | 'lamp';
+
+export interface StreetPropDef {
+  kind: StreetPropKind;
+  x: number;
+  z: number;
+  /** rotation around Y (0 = length along X axis, PI/2 = length along Z axis) */
+  rot: number;
+  len: number;
+  w: number;
+  accent?: number;
+}
+
 export interface WorldData {
   blocks: BlockDef[];
   ruralRoads: RuralRoadDef[];
@@ -248,6 +261,7 @@ export interface WorldData {
   circles: CircleCollider[];
   trees: TreeDef[];
   lamps: LampDef[];
+  streetProps: StreetPropDef[];
   labels: LabelDef[];
   fountains: FountainDef[];
   docks: DockDef[];
@@ -1052,6 +1066,138 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
     }
   }
 
+  // ---------- urban sidewalk comfort: shade canopies, street trees, benches, planters & lamps ----------
+  const streetProps: StreetPropDef[] = [];
+  const isStreetClear = (x: number, z: number, pad: number): boolean => {
+    if (Math.abs(x) > WORLD.playHalf - 4 || Math.abs(z) > WORLD.playHalf - 4) return false;
+    if (nearRailCorridor(x, z, 5.2)) return false;
+    for (const a of avoid) {
+      if (Math.abs(x - a.x) < a.r + pad && Math.abs(z - a.z) < a.r + pad) return false;
+    }
+    for (const l of lamps) {
+      if (Math.abs(x - l.x) < pad + 1.8 && Math.abs(z - l.z) < pad + 1.8) return false;
+    }
+    return true;
+  };
+  const canopyAccentFor = (kind: BlockKind): number => {
+    if (kind === 'park' || kind === 'alun') return 0x0f766e;
+    if (kind === 'campus') return 0x2563eb;
+    if (kind === 'downtown' || kind === 'tower') return 0x334155;
+    if (kind === 'commercial') return 0x0284c7;
+    if (kind === 'market') return 0xb45309;
+    return 0x475569;
+  };
+
+  for (const b of blocks) {
+    const rng = mulberry32(b.r * 313 + b.c * 97 + 42);
+    const accent = canopyAccentFor(b.kind);
+    const isWarehouse = b.kind === 'warehouse';
+    const isGreen = b.kind === 'park' || b.kind === 'alun' || b.kind === 'campus' || b.kind === 'tower';
+    const lenX = b.x1 - b.x0;
+    const lenZ = b.z1 - b.z0;
+
+    // Define the 4 sidewalk edges:
+    // (origin x,z), unit tangent (tx,tz), unit inward toward block interior (ix,iz), rot for length along edge
+    const edges: {
+      ox: number;
+      oz: number;
+      tx: number;
+      tz: number;
+      ix: number;
+      iz: number;
+      length: number;
+      rot: number;
+      benchRot: number;
+    }[] = [
+      // North edge (z = b.z0, runs +x, inward +z, bench faces -z)
+      { ox: b.x0, oz: b.z0, tx: 1, tz: 0, ix: 0, iz: 1, length: lenX, rot: 0, benchRot: Math.PI },
+      // South edge (z = b.z1, runs +x, inward -z, bench faces +z)
+      { ox: b.x0, oz: b.z1, tx: 1, tz: 0, ix: 0, iz: -1, length: lenX, rot: 0, benchRot: 0 },
+      // West edge (x = b.x0, runs +z, inward +x, bench faces -x)
+      { ox: b.x0, oz: b.z0, tx: 0, tz: 1, ix: 1, iz: 0, length: lenZ, rot: Math.PI / 2, benchRot: -Math.PI / 2 },
+      // East edge (x = b.x1, runs +z, inward -x, bench faces +x)
+      { ox: b.x1, oz: b.z0, tx: 0, tz: 1, ix: -1, iz: 0, length: lenZ, rot: Math.PI / 2, benchRot: Math.PI / 2 },
+    ];
+
+    const addSidewalkTree = (px: number, pz: number, s: number) => {
+      if (!isStreetClear(px, pz, 1.4)) return;
+      const before = trees.length;
+      addTree(px, pz, rng, s, false);
+      if (trees.length > before) {
+        streetProps.push({ kind: 'tree-ring', x: px, z: pz, rot: 0, len: 1.55, w: 1.55 });
+      }
+    };
+
+    for (let ei = 0; ei < edges.length; ei++) {
+      const e = edges[ei];
+      const mid = e.length * 0.5;
+      const pt = (t: number, inward: number) => ({
+        x: e.ox + e.tx * t + e.ix * inward,
+        z: e.oz + e.tz * t + e.iz * inward,
+      });
+
+      if (isWarehouse) {
+        // Industrial blocks stay hotter/sparser on purpose, with minimal shade near corners
+        for (const t of [22, e.length - 22]) {
+          const p = pt(t, 3.25);
+          addSidewalkTree(p.x, p.z, 0.8 + rng() * 0.14);
+        }
+        const pl = pt(mid, 3.3);
+        if (isStreetClear(pl.x, pl.z, 1.2)) {
+          streetProps.push({ kind: 'planter', x: pl.x, z: pl.z, rot: e.rot, len: 2.6, w: 0.9 });
+        }
+        continue;
+      }
+
+      // 1. Mid-block walk-through pedestrian shade pergola (sun + light rain shelter) with resting bench & bin
+      const canopyLen = isGreen ? 10.0 : 8.6;
+      const canopyP = pt(mid, 2.0);
+      if (isStreetClear(canopyP.x, canopyP.z, canopyLen * 0.5 + 0.5)) {
+        streetProps.push({ kind: 'canopy', x: canopyP.x, z: canopyP.z, rot: e.rot, len: canopyLen, w: 3.3, accent });
+        const benchP = pt(mid - 1.2, 3.38);
+        streetProps.push({ kind: 'bench', x: benchP.x, z: benchP.z, rot: e.benchRot, len: 2.4, w: 0.56 });
+        const binP = pt(mid + 1.8, 3.45);
+        streetProps.push({ kind: 'bin', x: binP.x, z: binP.z, rot: 0, len: 0.46, w: 0.46 });
+      } else {
+        // Fallback: if a transit stop occupies mid-block, add a shaded tree slightly off-center
+        const altP = pt(mid + 16, 3.3);
+        addSidewalkTree(altP.x, altP.z, 0.88 + rng() * 0.14);
+      }
+
+      // 2. Rhythmic street shade trees along the inner lawn edge (leaves wide ~2.5m walking lane clear!)
+      const treeSlots = [20, 36, e.length - 36, e.length - 20];
+      for (let ti = 0; ti < treeSlots.length; ti++) {
+        const t = treeSlots[ti];
+        const p = pt(t, 3.32);
+        addSidewalkTree(p.x, p.z, (isGreen ? 0.95 : 0.86) + rng() * 0.14);
+      }
+
+      // 3. Extra resting benches tucked beneath outer-quarter shade trees (great for Lansia & Pedagang)
+      for (const t of [28, e.length - 28]) {
+        const bp = pt(t, 3.38);
+        if (isStreetClear(bp.x, bp.z, 1.5)) {
+          streetProps.push({ kind: 'bench', x: bp.x, z: bp.z, rot: e.benchRot, len: 2.2, w: 0.54 });
+        }
+      }
+
+      // 4. Low planters near crosswalk approaches (outside the 11m corner opening)
+      for (const t of [13.2, e.length - 13.2]) {
+        const pp = pt(t, 0.72);
+        if (isStreetClear(pp.x, pp.z, 1.1)) {
+          streetProps.push({ kind: 'planter', x: pp.x, z: pp.z, rot: e.rot, len: 2.0, w: 0.76 });
+        }
+      }
+
+      // 5. Pedestrian sidewalk lamps tucked along outer curb edge for evening/night walks
+      for (const t of [30, e.length - 30]) {
+        const lp = pt(t, 0.65);
+        if (isStreetClear(lp.x, lp.z, 1.4)) {
+          streetProps.push({ kind: 'lamp', x: lp.x, z: lp.z, rot: e.benchRot, len: 0.3, w: 0.3 });
+        }
+      }
+    }
+  }
+
   const labels: LabelDef[] = [
     { text: 'HUTAN KOTA UTARA', x: -300, y: 9, z: -300, tone: 'nature', scale: 4.2 },
     { text: 'ALUN-ALUN UTARA', x: 60, y: 8, z: -180, tone: 'civic', scale: 4.4 },
@@ -1119,6 +1265,26 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
   }
   for (const t of trees) circles.push({ x: t.x, z: t.z, r: 0.27 * t.s });
   for (const l of lamps) circles.push({ x: l.x, z: l.z, r: 0.12 });
+  for (const sp of streetProps) {
+    const cs = Math.cos(sp.rot);
+    const sn = Math.sin(sp.rot);
+    if (sp.kind === 'canopy') {
+      // Only 4 slim outer corner posts collide — players walk freely underneath!
+      for (const lx of [-(sp.len * 0.5 - 0.25), sp.len * 0.5 - 0.25]) {
+        for (const lz of [-(sp.w * 0.5 - 0.2), sp.w * 0.5 - 0.2]) {
+          circles.push({ x: sp.x + lx * cs + lz * sn, z: sp.z - lx * sn + lz * cs, r: 0.09 });
+        }
+      }
+    } else if (sp.kind === 'bench') {
+      colliders.push({ x: sp.x, z: sp.z, hw: sp.len * 0.48, hd: sp.w * 0.46, rot: sp.rot });
+    } else if (sp.kind === 'planter') {
+      colliders.push({ x: sp.x, z: sp.z, hw: sp.len * 0.48, hd: sp.w * 0.46, rot: sp.rot });
+    } else if (sp.kind === 'bin') {
+      circles.push({ x: sp.x, z: sp.z, r: 0.24 });
+    } else if (sp.kind === 'lamp') {
+      circles.push({ x: sp.x, z: sp.z, r: 0.1 });
+    }
+  }
   for (const row of teaRows) {
     colliders.push({ x: row.x, z: row.z, hw: row.len / 2, hd: 1.05, rot: row.rot });
   }
@@ -1176,6 +1342,7 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
     circles,
     trees,
     lamps,
+    streetProps,
     labels,
     fountains,
     docks: DOCK_DEFS,
