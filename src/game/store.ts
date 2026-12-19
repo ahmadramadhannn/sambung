@@ -19,7 +19,20 @@ import {
   type WeatherKind,
 } from './simulation';
 
+import {
+  DEFAULT_LANG,
+  infraText,
+  isLang,
+  localeFor,
+  missionText,
+  personaText,
+  syncDocumentLang,
+  taskText,
+  type Lang,
+} from './i18n';
+
 export { TASKS };
+export type { Lang };
 
 
 export type ToastKind = 'info' | 'success' | 'warn';
@@ -174,6 +187,7 @@ interface GameState {
   showScorecard: boolean;
   locked: boolean;
   ambientMuted: boolean;
+  lang: Lang;
   clockMinutes: number;
   weather: WeatherKind;
   policies: PolicyState;
@@ -191,6 +205,8 @@ interface GameState {
   comfort: ComfortHudState;
   comfortBoostNonce: number;
   start: () => void;
+  setLang: (lang: Lang) => void;
+  toggleLang: () => void;
   toggleMap: () => void;
   toggleHelp: () => void;
   toggleMissions: () => void;
@@ -254,6 +270,7 @@ interface SavedProgress {
   discovered: string[];
   player: PlayerSnapshot | null;
   ambientMuted?: boolean;
+  lang?: Lang;
   clockMinutes?: number;
   policies?: Partial<PolicyState>;
   infra?: InfraConfig;
@@ -277,6 +294,7 @@ function loadProgress(): SavedProgress {
     discovered: [],
     player: null,
     ambientMuted: false,
+    lang: DEFAULT_LANG,
     clockMinutes: START_CLOCK_MIN,
     policies: { ...DEFAULT_POLICIES },
     infra: { ...DEFAULT_INFRA },
@@ -313,6 +331,7 @@ function loadProgress(): SavedProgress {
           ? data.player
           : null,
       ambientMuted: Boolean(data.ambientMuted),
+      lang: isLang(data.lang) ? data.lang : DEFAULT_LANG,
       clockMinutes: typeof data.clockMinutes === 'number' && Number.isFinite(data.clockMinutes) ? data.clockMinutes : START_CLOCK_MIN,
       policies: {
         ...DEFAULT_POLICIES,
@@ -339,6 +358,7 @@ function loadProgress(): SavedProgress {
 
 let toastSeq = 1;
 const initial = loadProgress();
+syncDocumentLang(initial.lang ?? DEFAULT_LANG);
 
 export const useGame = create<GameState>((set, get) => {
   const persist = () => {
@@ -355,6 +375,7 @@ export const useGame = create<GameState>((set, get) => {
           discovered: state.discovered,
           player: state.savedPlayer,
           ambientMuted: state.ambientMuted,
+          lang: state.lang,
           clockMinutes: state.clockMinutes,
           policies: state.policies,
           infra: state.infra,
@@ -398,6 +419,7 @@ export const useGame = create<GameState>((set, get) => {
     showScorecard: false,
     locked: false,
     ambientMuted: Boolean(initial.ambientMuted),
+    lang: initial.lang ?? DEFAULT_LANG,
     clockMinutes: initial.clockMinutes ?? START_CLOCK_MIN,
     weather: 'clear',
     policies: { ...DEFAULT_POLICIES, ...(initial.policies ?? {}) },
@@ -424,6 +446,19 @@ export const useGame = create<GameState>((set, get) => {
     comfortBoostNonce: 0,
 
     start: () => set({ phase: 'playing' }),
+    setLang: (lang) => {
+      if (get().lang === lang) return;
+      set({ lang });
+      syncDocumentLang(lang);
+      persist();
+      get().pushToast(
+        lang === 'en' ? 'Language switched to English.' : 'Bahasa diganti ke Bahasa Indonesia.',
+        'info',
+      );
+    },
+    toggleLang: () => {
+      get().setLang(get().lang === 'id' ? 'en' : 'id');
+    },
     toggleMap: () =>
       set((state) => ({ showMap: !state.showMap, showHelp: false, journeyPicker: null, showMissions: false, showScorecard: false })),
     toggleHelp: () =>
@@ -434,9 +469,15 @@ export const useGame = create<GameState>((set, get) => {
       set((state) => ({ showScorecard: !state.showScorecard, showMap: false, showHelp: false, journeyPicker: null, showMissions: false })),
     toggleAmbientMute: () => {
       const next = !get().ambientMuted;
+      const en = get().lang === 'en';
       set({ ambientMuted: next });
       persist();
-      get().pushToast(next ? 'Suara ambient & kendaraan dimatikan.' : 'Suara ambient & kendaraan dinyalakan.', 'info');
+      get().pushToast(
+        next
+          ? (en ? 'Ambient & vehicle audio muted.' : 'Suara ambient & kendaraan dimatikan.')
+          : (en ? 'Ambient & vehicle audio enabled.' : 'Suara ambient & kendaraan dinyalakan.'),
+        'info',
+      );
     },
     closeOverlays: () => set({ showMap: false, showHelp: false, journeyPicker: null, showMissions: false, showScorecard: false }),
     setLocked: (locked) => set({ locked }),
@@ -453,10 +494,27 @@ export const useGame = create<GameState>((set, get) => {
         wallet: state.wallet + def.reward,
       });
       persist();
-      const reward = def.reward ? ` · +Rp${def.reward.toLocaleString('id-ID')}` : '';
-      get().pushToast(`Tugas selesai: ${def.title} (+${def.points} poin${reward})`, 'success');
+      const lang = get().lang;
+      const loc = localeFor(lang);
+      const reward = def.reward ? ` · +Rp${def.reward.toLocaleString(loc)}` : '';
+      const tTitle = taskText(def.id, lang).title;
+      get().pushToast(
+        lang === 'en'
+          ? `Task complete: ${tTitle} (+${def.points} pts${reward})`
+          : `Tugas selesai: ${tTitle} (+${def.points} poin${reward})`,
+        'success',
+      );
       if (TASKS.every((task) => get().tasks[task.id])) {
-        window.setTimeout(() => get().pushToast('Semua tugas eksplorasi selesai — lanjutkan Misi Harian & Evaluasi!', 'success'), 700);
+        window.setTimeout(
+          () =>
+            get().pushToast(
+              get().lang === 'en'
+                ? 'All explorer tasks done — continue with Daily Missions & Scorecard!'
+                : 'Semua tugas eksplorasi selesai — lanjutkan Misi Harian & Evaluasi!',
+              'success',
+            ),
+          700,
+        );
       }
     },
 
@@ -470,7 +528,13 @@ export const useGame = create<GameState>((set, get) => {
       const state = get();
       if (transitFare && state.dayPassActive) return true;
       if (state.wallet < amount) {
-        state.pushToast(`Saldo kurang. Butuh Rp${amount.toLocaleString('id-ID')}. Isi saldo di Mesin Tiket atau selesaikan Misi Harian.`, 'warn');
+        const loc = localeFor(state.lang);
+        state.pushToast(
+          state.lang === 'en'
+            ? `Insufficient balance. Need Rp${amount.toLocaleString(loc)}. Top up at a Ticket Machine or run Daily Missions.`
+            : `Saldo kurang. Butuh Rp${amount.toLocaleString(loc)}. Isi saldo di Mesin Tiket atau selesaikan Misi Harian.`,
+          'warn',
+        );
         return false;
       }
       set({ wallet: state.wallet - amount });
@@ -483,20 +547,38 @@ export const useGame = create<GameState>((set, get) => {
       set((state) => ({ wallet: state.wallet + amount }));
       persist();
       get().completeTask('ticket');
-      get().pushToast(`Saldo Kartu Sambung +Rp${amount.toLocaleString('id-ID')} berhasil diisi!`, 'success');
+      const lang = get().lang;
+      const amtStr = amount.toLocaleString(localeFor(lang));
+      get().pushToast(
+        lang === 'en'
+          ? `Sambung Card topped up +Rp${amtStr}!`
+          : `Saldo Kartu Sambung +Rp${amtStr} berhasil diisi!`,
+        'success',
+      );
     },
 
     buyDayPass: () => {
       const state = get();
       if (state.dayPassActive) {
-        state.pushToast('Tiket Terusan Harian sudah aktif untuk hari ini.', 'info');
+        state.pushToast(
+          state.lang === 'en'
+            ? 'Daily Pass is already active for today.'
+            : 'Tiket Terusan Harian sudah aktif untuk hari ini.',
+          'info',
+        );
         return true;
       }
       if (!state.spend(DAY_PASS_PRICE, false)) return false;
       set({ dayPassActive: true });
       persist();
       state.completeTask('ticket');
-      state.pushToast(`Tiket Terusan Harian aktif (−Rp${DAY_PASS_PRICE.toLocaleString('id-ID')}) — semua naik transit gratis hari ini!`, 'success');
+      const priceStr = DAY_PASS_PRICE.toLocaleString(localeFor(state.lang));
+      state.pushToast(
+        state.lang === 'en'
+          ? `Daily Pass active (−Rp${priceStr}) — all transit rides are free today!`
+          : `Tiket Terusan Harian aktif (−Rp${priceStr}) — semua naik transit gratis hari ini!`,
+        'success',
+      );
       return true;
     },
 
@@ -504,21 +586,39 @@ export const useGame = create<GameState>((set, get) => {
       const state = get();
       if (!state.spend(COFFEE_PRICE, false)) return;
       set((s) => ({ comfortBoostNonce: s.comfortBoostNonce + 1 }));
-      state.pushToast(`Es/kopi dari ${warungName} (−Rp${COFFEE_PRICE.toLocaleString('id-ID')}). Segar & sejuk (+45 kenyamanan)!`, 'info');
+      const priceStr = COFFEE_PRICE.toLocaleString(localeFor(state.lang));
+      state.pushToast(
+        state.lang === 'en'
+          ? `Iced drink/coffee from ${warungName} (−Rp${priceStr}). Refreshing (+45 comfort)!`
+          : `Es/kopi dari ${warungName} (−Rp${priceStr}). Segar & sejuk (+45 kenyamanan)!`,
+        'info',
+      );
       state.completeTask('kopi');
     },
 
     tapIn: (stationName) => {
       set({ tappedIn: stationName });
       get().completeTask('gate');
-      get().pushToast(`Tap-In berhasil di ${stationName}. Gerbang terbuka!`, 'success');
+      get().pushToast(
+        get().lang === 'en'
+          ? `Tapped-In at ${stationName}. Gate opened!`
+          : `Tap-In berhasil di ${stationName}. Gerbang terbuka!`,
+        'success',
+      );
     },
 
     tapOut: (silent = false) => {
       const prev = get().tappedIn;
       if (!prev) return;
       set({ tappedIn: null });
-      if (!silent) get().pushToast(`Tap-Out selesai (masuk dari ${prev}). Terima kasih!`, 'info');
+      if (!silent) {
+        get().pushToast(
+          get().lang === 'en'
+            ? `Tapped-Out complete (entered at ${prev}). Thank you!`
+            : `Tap-Out selesai (masuk dari ${prev}). Terima kasih!`,
+          'info',
+        );
+      }
     },
 
     completeJourney: (plan, actualTransitMin, paidFareRp, expectedNormalMin) => {
@@ -553,7 +653,12 @@ export const useGame = create<GameState>((set, get) => {
       if (journeys === 1) get().completeTask('first-ride');
       if (plan.transfers > 0) get().completeTask('transfer');
       if (journeys >= 10) get().completeTask('regular');
-      get().pushToast(`Tiba di ${plan.destinationName}. +20 poin perjalanan!`, 'success');
+      get().pushToast(
+        get().lang === 'en'
+          ? `Arrived at ${plan.destinationName}. +20 journey pts!`
+          : `Tiba di ${plan.destinationName}. +20 poin perjalanan!`,
+        'success',
+      );
     },
 
     dismissGhostCar: () => set({ ghostCarLast: null }),
@@ -567,7 +672,12 @@ export const useGame = create<GameState>((set, get) => {
       const nextDay = Math.floor((next - 270) / 1440);
       if (nextDay > prevDay && get().dayPassActive) {
         set({ clockMinutes: next, dayPassActive: false });
-        get().pushToast('Hari baru dimulai (04:30) — Tiket Terusan Harian kemarin berakhir.', 'info');
+        get().pushToast(
+          get().lang === 'en'
+            ? "New day started (04:30) — yesterday's Daily Pass expired."
+            : 'Hari baru dimulai (04:30) — Tiket Terusan Harian kemarin berakhir.',
+          'info',
+        );
       } else {
         set({ clockMinutes: next });
       }
@@ -580,7 +690,12 @@ export const useGame = create<GameState>((set, get) => {
       const delta = mDay < targetM ? targetM - mDay : 1440 - mDay + targetM;
       set({ weather: 'clear' });
       get().advanceClock(delta);
-      get().pushToast('Waktu melompat ke pkl 12:30 (cerah terik) — uji panas siang, bayangan pohon & trotoar!', 'warn');
+      get().pushToast(
+        get().lang === 'en'
+          ? 'Time jumped to 12:30 (clear midday sun) — test heat, tree shade & sidewalks!'
+          : 'Waktu melompat ke pkl 12:30 (cerah terik) — uji panas siang, bayangan pohon & trotoar!',
+        'warn',
+      );
     },
 
     jumpToEvening: () => {
@@ -589,7 +704,12 @@ export const useGame = create<GameState>((set, get) => {
       const targetM = 18 * 60 + 45;
       const delta = mDay < targetM ? targetM - mDay : 1440 - mDay + targetM;
       get().advanceClock(delta);
-      get().pushToast('Waktu melompat ke pkl 18:45 — 15 menit menjelang batas operasional angkot desa (19:00)!', 'warn');
+      get().pushToast(
+        get().lang === 'en'
+          ? 'Time jumped to 18:45 — 15 min before rural minibus service closes (19:00)!'
+          : 'Waktu melompat ke pkl 18:45 — 15 menit menjelang batas operasional angkot desa (19:00)!',
+        'warn',
+      );
     },
 
     setWeather: (weather) => set({ weather }),
@@ -597,10 +717,13 @@ export const useGame = create<GameState>((set, get) => {
     toggleWeather: () => {
       const next: WeatherKind = get().weather === 'clear' ? 'rain' : 'clear';
       set({ weather: next });
+      const en = get().lang === 'en';
       get().pushToast(
         next === 'rain'
-          ? 'Hujan turun di provinsi — berjalan kaki & bersepeda melambat, halte beratap & transit lebih nyaman.'
-          : 'Cuaca kembali cerah.',
+          ? (en
+              ? 'Rain across the province — walking & biking slow down; sheltered stops & transit stay drier.'
+              : 'Hujan turun di provinsi — berjalan kaki & bersepeda melambat, halte beratap & transit lebih nyaman.')
+          : (en ? 'Sky cleared up.' : 'Cuaca kembali cerah.'),
         next === 'rain' ? 'warn' : 'info',
       );
     },
@@ -630,22 +753,33 @@ export const useGame = create<GameState>((set, get) => {
         };
       });
       persist();
-      get().pushToast(`Infrastruktur ${lineId.toUpperCase()} diubah ke ${INFRA_META[grade].label}.`, 'info');
+      const lang = get().lang;
+      const label = infraText(grade, lang, INFRA_META[grade]).label;
+      get().pushToast(
+        lang === 'en'
+          ? `${lineId.toUpperCase()} infrastructure changed to ${label}.`
+          : `Infrastruktur ${lineId.toUpperCase()} diubah ke ${label}.`,
+        'info',
+      );
     },
 
     setMessyMode: (enabled) => {
       set({ messyMode: enabled });
       persist();
+      const en = get().lang === 'en';
       get().pushToast(
         enabled
-          ? 'Mode Dunia Nyata (Messy) aktif — gangguan acak, kepadatan penumpang & cuaca dinamis aktif.'
-          : 'Mode Dunia Nyata (Messy) dimatikan.',
+          ? (en
+              ? 'Real-World (Messy) Mode ON — random faults, crowding & dynamic weather active.'
+              : 'Mode Dunia Nyata (Messy) aktif — gangguan acak, kepadatan penumpang & cuaca dinamis aktif.')
+          : (en ? 'Real-World (Messy) Mode OFF.' : 'Mode Dunia Nyata (Messy) dimatikan.'),
         'info',
       );
     },
 
     toggleBadDay: () => {
       const cur = get();
+      const en = cur.lang === 'en';
       const allActive =
         cur.disruptions.floodCisambung &&
         cur.disruptions.lrtSignalFault &&
@@ -656,14 +790,21 @@ export const useGame = create<GameState>((set, get) => {
           disruptions: { ...DEFAULT_DISRUPTIONS },
           weather: 'clear',
         });
-        get().pushToast('Preset Hari Buruk dimatikan — semua gangguan & hujan dibersihkan.', 'info');
+        get().pushToast(
+          en
+            ? 'Bad Day preset reset — all disruptions & rain cleared.'
+            : 'Preset Hari Buruk dimatikan — semua gangguan & hujan dibersihkan.',
+          'info',
+        );
       } else {
         set({
           disruptions: { floodCisambung: true, lrtSignalFault: true, rushHourGridlock: true },
           weather: 'rain',
         });
         get().pushToast(
-          'Preset HARI BURUK aktif! Banjir D2 + gangguan L1 + macet total + hujan 3D — uji ketangguhan jaringan!',
+          en
+            ? 'BAD DAY preset active! D2 flood + L1 fault + gridlock + 3D rain — test network resilience!'
+            : 'Preset HARI BURUK aktif! Banjir D2 + gangguan L1 + macet total + hujan 3D — uji ketangguhan jaringan!',
           'warn',
         );
       }
@@ -673,23 +814,32 @@ export const useGame = create<GameState>((set, get) => {
       set((state) => ({
         disruptions: { ...state.disruptions, [key]: value },
       }));
+      const en = get().lang === 'en';
       if (key === 'floodCisambung') {
         get().pushToast(
           value
-            ? 'Banjir Sungai Cisambung! Angkot timur D2 dihentikan sementara — gunakan Kereta Komuter K1.'
-            : 'Banjir Cisambung surut — Angkot D2 kembali beroperasi normal.',
+            ? (en
+                ? 'Cisambung River flood! East minibus D2 suspended — use Commuter Rail K1.'
+                : 'Banjir Sungai Cisambung! Angkot timur D2 dihentikan sementara — gunakan Kereta Komuter K1.')
+            : (en
+                ? 'Cisambung flood receded — minibus D2 resumed normal service.'
+                : 'Banjir Cisambung surut — Angkot D2 kembali beroperasi normal.'),
           value ? 'warn' : 'info',
         );
       } else if (key === 'lrtSignalFault') {
         get().pushToast(
-          value ? 'Gangguan sinyal LRT L1 aktif! Kecepatan L1 melambat.' : 'Gangguan sinyal LRT L1 teratasi.',
+          value
+            ? (en ? 'LRT L1 signal fault active! L1 speed reduced.' : 'Gangguan sinyal LRT L1 aktif! Kecepatan L1 melambat.')
+            : (en ? 'LRT L1 signal fault resolved.' : 'Gangguan sinyal LRT L1 teratasi.'),
           value ? 'warn' : 'info',
         );
       } else if (key === 'rushHourGridlock') {
         get().pushToast(
           value
-            ? 'Macet jam sibuk! Mobil pribadi & rute sebidang melambat drastis — jalur layang, bawah tanah & BRT tetap lancar.'
-            : 'Lalu lintas jam sibuk kembali lancar.',
+            ? (en
+                ? 'Rush-hour gridlock! Cars & at-grade lines crawl — elevated, subway & BRT stay clear.'
+                : 'Macet jam sibuk! Mobil pribadi & rute sebidang melambat drastis — jalur layang, bawah tanah & BRT tetap lancar.')
+            : (en ? 'Rush-hour traffic cleared.' : 'Lalu lintas jam sibuk kembali lancar.'),
           value ? 'warn' : 'info',
         );
       }
@@ -698,8 +848,12 @@ export const useGame = create<GameState>((set, get) => {
     setPersona: (persona) => {
       set({ persona });
       persist();
-      const def = getPersona(persona);
-      get().pushToast(`Profil warga: ${def.name} (${def.tag})`, 'info');
+      const lang = get().lang;
+      const def = personaText(persona, lang, getPersona(persona));
+      get().pushToast(
+        lang === 'en' ? `Resident profile: ${def.name} (${def.tag})` : `Profil warga: ${def.name} (${def.tag})`,
+        'info',
+      );
     },
 
     setStopBoard: (stopBoard) => set({ stopBoard }),
@@ -708,6 +862,8 @@ export const useGame = create<GameState>((set, get) => {
       const def = DAILY_MISSIONS.find((m) => m.id === missionId);
       if (!def) return;
       const now = get().clockMinutes;
+      const lang = get().lang;
+      const mt = missionText(def.id, lang);
       set({
         activeMission: {
           def,
@@ -718,7 +874,9 @@ export const useGame = create<GameState>((set, get) => {
         showMissions: false,
       });
       get().pushToast(
-        `Misi aktif: ${def.title}. Ambil di ${def.originStopName} → antar ke ${def.destinationStopName} (${def.budgetMinutes} mnt).`,
+        lang === 'en'
+          ? `Mission active: ${mt.title}. Pick up at ${def.originStopName} → deliver to ${def.destinationStopName} (${def.budgetMinutes} min).`
+          : `Misi aktif: ${mt.title}. Ambil di ${def.originStopName} → antar ke ${def.destinationStopName} (${def.budgetMinutes} mnt).`,
         'info',
       );
     },
@@ -726,9 +884,13 @@ export const useGame = create<GameState>((set, get) => {
     advanceMissionStage: () => {
       const cur = get().activeMission;
       if (!cur || cur.stage !== 'to-pickup') return;
+      const lang = get().lang;
+      const mt = missionText(cur.def.id, lang);
       set({ activeMission: { ...cur, stage: 'to-dropoff' } });
       get().pushToast(
-        `${cur.def.cargoLabel ?? 'Muatan'} diambil dari ${cur.def.originStopName}! Antar ke ${cur.def.destinationStopName}.`,
+        lang === 'en'
+          ? `${mt.cargoLabel ?? 'Cargo'} picked up at ${cur.def.originStopName}! Deliver to ${cur.def.destinationStopName}.`
+          : `${mt.cargoLabel ?? 'Muatan'} diambil dari ${cur.def.originStopName}! Antar ke ${cur.def.destinationStopName}.`,
         'info',
       );
     },
@@ -746,9 +908,19 @@ export const useGame = create<GameState>((set, get) => {
         points: state.points + cur.def.points,
       });
       persist();
-      const bonusText = bonusRp > 0 ? ` (+Rp${bonusRp.toLocaleString('id-ID')} bonus profil)` : '';
+      const lang = state.lang;
+      const loc = localeFor(lang);
+      const mt = missionText(cur.def.id, lang);
+      const bonusText =
+        bonusRp > 0
+          ? (lang === 'en'
+              ? ` (+Rp${bonusRp.toLocaleString(loc)} profile bonus)`
+              : ` (+Rp${bonusRp.toLocaleString(loc)} bonus profil)`)
+          : '';
       get().pushToast(
-        `Misi berhasil: ${cur.def.title}! +Rp${totalRp.toLocaleString('id-ID')}${bonusText} · +${cur.def.points} poin`,
+        lang === 'en'
+          ? `Mission complete: ${mt.title}! +Rp${totalRp.toLocaleString(loc)}${bonusText} · +${cur.def.points} pts`
+          : `Misi berhasil: ${mt.title}! +Rp${totalRp.toLocaleString(loc)}${bonusText} · +${cur.def.points} poin`,
         'success',
       );
     },
@@ -762,13 +934,18 @@ export const useGame = create<GameState>((set, get) => {
         missionsFailed: state.missionsFailed + 1,
       });
       persist();
-      get().pushToast(`Misi gagal (${cur.def.title}): ${reason}`, 'warn');
+      const lang = state.lang;
+      const mt = missionText(cur.def.id, lang);
+      get().pushToast(
+        lang === 'en' ? `Mission failed (${mt.title}): ${reason}` : `Misi gagal (${mt.title}): ${reason}`,
+        'warn',
+      );
     },
 
     cancelMission: () => {
       if (!get().activeMission) return;
       set({ activeMission: null });
-      get().pushToast('Misi harian dibatalkan.', 'info');
+      get().pushToast(get().lang === 'en' ? 'Daily mission cancelled.' : 'Misi harian dibatalkan.', 'info');
     },
 
     discover: (area) => {
@@ -820,7 +997,10 @@ export const useGame = create<GameState>((set, get) => {
         ghostCarTotals: { trips: 0, savedRp: 0, savedCo2Kg: 0, carCostRp: 0, transitCostRp: 0 },
         fastTravelOffer: null,
       });
-      get().pushToast('Progres direset — mulai lagi dari nol.', 'info');
+      get().pushToast(
+        get().lang === 'en' ? 'Progress reset — starting fresh.' : 'Progres direset — mulai lagi dari nol.',
+        'info',
+      );
     },
 
     pushToast: (text, kind = 'info') => {

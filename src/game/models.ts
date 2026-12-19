@@ -207,7 +207,11 @@ export class SpriteAtlas {
     if (!this.tex) {
       this.paint();
       this.tex = canvasTexture(this.gl, this.canvas!);
-      // the texture owns a flipped pixel copy for upload; drop the canvas and its backing store
+      // the texture owns a flipped pixel copy for upload; zero and drop the canvas backing store
+      if (this.canvas) {
+        this.canvas.width = 0;
+        this.canvas.height = 0;
+      }
       this.canvas = null;
       this.ctx = null;
     }
@@ -385,7 +389,7 @@ function artKey(s: ArtSpec): string {
 /** Shelf-packed atlas for the custom-painted station boards; one texture, one draw call. */
 export class StopArtAtlas {
   private readonly cells = new Map<string, [number, number, number, number]>();
-  private readonly canvas: HTMLCanvasElement;
+  private canvas: HTMLCanvasElement | null;
   private readonly width: number;
   private readonly height: number;
   private tex: Texture | null = null;
@@ -465,7 +469,14 @@ export class StopArtAtlas {
   }
 
   texture(): Texture {
-    if (!this.tex) this.tex = canvasTexture(this.gl, this.canvas);
+    if (!this.tex) {
+      this.tex = canvasTexture(this.gl, this.canvas!);
+      if (this.canvas) {
+        this.canvas.width = 0;
+        this.canvas.height = 0;
+      }
+      this.canvas = null;
+    }
     return this.tex;
   }
 }
@@ -593,6 +604,8 @@ function buildVehicleSigns(gfx: Gfx, line: LineDef): Mesh {
     setFittedFont(ctx, label, 800, 48, W - 44, FONT);
     ctx.fillText(label, W / 2, 146);
     tex = canvasTexture(gl, canvas);
+    canvas.width = 0;
+    canvas.height = 0;
     cache.set(line.id, tex);
   }
   const u0 = 2 / W;

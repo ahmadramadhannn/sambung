@@ -2,6 +2,8 @@ import { TASKS } from './game/tasks';
 import { LINES } from './game/transit';
 import { DAILY_MISSIONS } from './game/missions';
 import { WORLD } from './game/worldMeta';
+import { useGame } from './game/store';
+import { localeFor, UI } from './game/i18n';
 
 interface StartScreenProps {
   onStart: () => void;
@@ -10,35 +12,53 @@ interface StartScreenProps {
 }
 
 export default function StartScreen({ onStart, onPreload, loading }: StartScreenProps) {
+  const lang = useGame((s) => s.lang);
+  const setLang = useGame((s) => s.setLang);
+  const t = UI[lang];
+
   return (
     <div className="start-screen">
       <div className="start-card">
+        <div className="start-lang-switch" role="group" aria-label="Language">
+          <button
+            type="button"
+            className={lang === 'id' ? 'active' : ''}
+            onClick={() => setLang('id')}
+            aria-pressed={lang === 'id'}
+          >
+            ID
+          </button>
+          <button
+            type="button"
+            className={lang === 'en' ? 'active' : ''}
+            onClick={() => setLang('en')}
+            aria-pressed={lang === 'en'}
+          >
+            EN
+          </button>
+        </div>
         <div className="start-kicker">
-          SIMULASI TRANSPORTASI UMUM · MODEL PROVINSI BANTEN · SKALA {WORLD.loreAreaKm2.toLocaleString('id-ID')} KM²
+          {t.startKicker} {WORLD.loreAreaKm2.toLocaleString(localeFor(lang))} KM²
         </div>
         <h1 className="start-title">SAMBUNG</h1>
-        <p className="start-tagline">Kota, Desa &amp; Pedalaman — Bisakah Hidup Tanpa Mobil?</p>
-        <p className="start-desc">
-          Uji apakah kota dan pedesaan dapat terhubung layak tanpa mobil pribadi. Jelajahi Kota Utara, Kota Selatan,
-          desa-desa, hingga pedalaman dengan MRT, LRT, kereta komuter, trem, bus, dan angkot — jalankan misi harian
-          berbatas waktu, bandingkan biaya serta emisi melawan mobil pribadi, dan ubah kebijakan jaringan secara langsung.
-        </p>
+        <p className="start-tagline">{t.startTagline}</p>
+        <p className="start-desc">{t.startDesc}</p>
         <div className="start-stats">
           <div>
             <b>2 + 7</b>
-            <span>kota &amp; desa</span>
+            <span>{t.statCities}</span>
           </div>
           <div>
             <b>{LINES.length}</b>
-            <span>lin transit</span>
+            <span>{t.statLines}</span>
           </div>
           <div>
             <b>{DAILY_MISSIONS.length}</b>
-            <span>misi harian</span>
+            <span>{t.statMissions}</span>
           </div>
           <div>
             <b>{TASKS.length}</b>
-            <span>tugas eksplorasi</span>
+            <span>{t.statTasks}</span>
           </div>
         </div>
         <div className="start-controls">
@@ -49,20 +69,20 @@ export default function StartScreen({ onStart, onPreload, loading }: StartScreen
               <kbd>S</kbd>
               <kbd>D</kbd>
             </span>
-            <span>Jalan / kayuh sepeda</span>
+            <span>{t.ctrlWalk}</span>
           </div>
           <div>
             <span className="keys">
               <kbd>Mouse</kbd>
             </span>
-            <span>Lihat sekeliling</span>
+            <span>{t.ctrlLook}</span>
           </div>
           <div>
             <span className="keys">
               <kbd>Shift</kbd>
               <kbd>Space</kbd>
             </span>
-            <span>Lari &amp; lompat</span>
+            <span>{t.ctrlSprintJump}</span>
           </div>
           <div>
             <span className="keys">
@@ -70,7 +90,7 @@ export default function StartScreen({ onStart, onPreload, loading }: StartScreen
               <kbd>T</kbd>
               <kbd>X</kbd>
             </span>
-            <span>Aksi · percepat tunggu · batalkan rencana</span>
+            <span>{t.ctrlAction}</span>
           </div>
           <div>
             <span className="keys">
@@ -80,7 +100,7 @@ export default function StartScreen({ onStart, onPreload, loading }: StartScreen
               <kbd>H</kbd>
               <kbd>N</kbd>
             </span>
-            <span>Misi · evaluasi · peta · bantuan · suara</span>
+            <span>{t.ctrlMenus}</span>
           </div>
         </div>
         <button
@@ -90,9 +110,9 @@ export default function StartScreen({ onStart, onPreload, loading }: StartScreen
           onFocus={onPreload}
           disabled={loading}
         >
-          {loading ? 'Menyiapkan dunia…' : 'Mulai Perjalanan'}
+          {loading ? t.startBtnLoading : t.startBtn}
         </button>
-        <p className="start-hint">Gunakan keyboard &amp; mouse · kursor akan dikunci ke permainan</p>
+        <p className="start-hint">{t.startHint}</p>
       </div>
     </div>
   );

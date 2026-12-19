@@ -67,6 +67,7 @@ kbd {
 }
 
 .start-card {
+  position: relative;
   width: min(680px, 100%);
   padding: 40px 44px 34px;
   text-align: center;
@@ -74,6 +75,47 @@ kbd {
   background: linear-gradient(180deg, #0f1c34 0%, #0a1326 100%);
   border: 1px solid rgba(125, 211, 252, 0.22);
   box-shadow: 0 18px 44px rgba(0, 0, 0, 0.45);
+}
+
+.start-lang-switch {
+  position: absolute;
+  top: 16px;
+  right: 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: rgba(15, 23, 42, 0.78);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+}
+
+.start-lang-switch button {
+  cursor: pointer;
+  border: 0;
+  background: transparent;
+  color: #94a3b8;
+  font: 700 11px/1 Inter, system-ui, sans-serif;
+  letter-spacing: 0.06em;
+  padding: 5px 9px;
+  border-radius: 7px;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.start-lang-switch button:hover {
+  color: #e2e8f0;
+}
+
+.start-lang-switch button.active {
+  background: rgba(56, 189, 248, 0.22);
+  color: #bae6fd;
+}
+
+.mini-btn-lang {
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #bae6fd;
+  border-color: rgba(56, 189, 248, 0.36);
 }
 
 .start-kicker {
@@ -661,12 +703,16 @@ kbd {
 .minimap-box {
   width: 208px;
   height: 208px;
+  border-radius: 14px;
+  overflow: hidden;
   filter: drop-shadow(0 10px 24px rgba(0, 0, 0, 0.45));
 }
 
 .minimap-box canvas,
 .map-canvas canvas {
   display: block;
+  border-radius: 14px;
+  overflow: hidden;
 }
 
 .mini-btn-row {

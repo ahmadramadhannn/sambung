@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import StartScreen from './StartScreen';
 import { GameEngine } from './game/engine';
 import { GameHud } from './GameUi';
+import { useGame } from './game/store';
+import { UI } from './game/i18n';
 
 function nextPaint(): Promise<void> {
   return new Promise((resolve) => {
@@ -20,6 +22,8 @@ export default function App() {
   const [session, setSession] = useState<GameEngine | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const lang = useGame((s) => s.lang);
+  const t = UI[lang];
 
   useEffect(
     () => () => {
@@ -56,7 +60,7 @@ export default function App() {
       console.error('Gagal memulai Sambung', err);
       engineRef.current?.dispose();
       engineRef.current = null;
-      setError('Dunia gagal dimuat. Periksa koneksi lalu coba lagi.');
+      setError(UI[useGame.getState().lang].errorMsg);
       setLoading(false);
     }
   }, [loading]);
@@ -73,17 +77,17 @@ export default function App() {
           <div className="start-card loading-card">
             {error ? (
               <>
-                <div className="loading-title">Gagal memuat dunia</div>
+                <div className="loading-title">{t.errorTitle}</div>
                 <p className="loading-sub">{error}</p>
                 <button className="start-btn" onClick={handleStart}>
-                  Coba Lagi
+                  {t.retry}
                 </button>
               </>
             ) : (
               <>
                 <div className="loading-spinner" aria-hidden="true" />
-                <div className="loading-title">Menyiapkan dunia…</div>
-                <p className="loading-sub">Membangun kota, jalur transit, dan kendaraan.</p>
+                <div className="loading-title">{t.loadingTitle}</div>
+                <p className="loading-sub">{t.loadingSub}</p>
               </>
             )}
           </div>

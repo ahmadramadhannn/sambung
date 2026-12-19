@@ -7,6 +7,28 @@ import { formatDuration, formatEta, formatRupiah } from './game/journey';
 import { WORLD } from './game/worldMeta';
 import { playTicketChime } from './game/audio';
 import {
+  GHOST_ASSUMPTIONS_EN,
+  infraText,
+  localeFor,
+  localizeBoardStatus,
+  localizeBudgetLabel,
+  localizeCover,
+  localizeImpactNote,
+  localizeImpactStatus,
+  localizeInfraTag,
+  localizeLineName,
+  localizeStopArea,
+  localizeSurface,
+  localizeVerdict,
+  missionText,
+  modeLabel,
+  personaText,
+  rankLabel,
+  skyLabel,
+  taskText,
+  UI,
+} from './game/i18n';
+import {
   computeGhostCarComparison,
   computeProvinceScorecard,
   CONFIGURABLE_INFRA_LINES,
@@ -19,17 +41,6 @@ import {
 } from './game/simulation';
 
 const TOTAL_POINTS = TASKS.reduce((a, t) => a + t.points, 0);
-
-const MODE_TEXT: Record<string, string> = { mrt: 'MRT', lrt: 'LRT', train: 'Kereta', tram: 'Trem', bus: 'Bus', angkot: 'Angkot' };
-
-function rankFor(points: number): string {
-  if (points >= 1200) return 'Arsitek Mobilitas';
-  if (points >= 850) return 'Juara Mobilitas';
-  if (points >= 550) return 'Penjelajah Provinsi';
-  if (points >= 300) return 'Komuter Andal';
-  if (points >= 120) return 'Penumpang Baru';
-  return 'Warga Sambung';
-}
 
 // Isolated clock+comfort+wallet telemetry subscription so 1s clock ticks don't re-render the whole HUD.
 function TelemetryPanel({
@@ -59,18 +70,12 @@ function TelemetryPanel({
   const weather = useGame((s) => s.weather);
   const ruralNightService = useGame((s) => s.policies.ruralNightService);
   const comfort = useGame((s) => s.comfort);
+  const lang = useGame((s) => s.lang);
+  const t = UI[lang];
 
   const mDay = ((minute % 1440) + 1440) % 1440;
   const ruralClosed = mDay >= 19 * 60 && !ruralNightService;
-  const skyLabel =
-    weather === 'rain'
-      ? 'Hujan'
-      : mDay >= 17 * 60 + 30 && mDay < 19 * 60
-        ? 'Senja'
-        : mDay >= 19 * 60 || mDay < 5 * 60 + 30
-          ? 'Malam'
-          : 'Cerah';
-
+  const sky = skyLabel(weather, mDay, lang);
   const hasTags = !!(personaLabel || messyMode || alertText || onBike || tappedIn || dayPassActive || ridingCode || ruralClosed);
 
   return (
@@ -79,20 +84,20 @@ function TelemetryPanel({
         <div className="hud-loc">
           <span className="loc-dot" />
           <div>
-            <div className="loc-city">{city}</div>
-            <div className="loc-area">{area}</div>
+            <div className="loc-city">{localizeStopArea(city, lang)}</div>
+            <div className="loc-area">{localizeStopArea(area, lang)}</div>
           </div>
         </div>
         <div className={`hud-clock ${weather === 'rain' ? 'is-rain' : ''}`}>
           <b>{formatClock(minute)}</b>
-          <span>{skyLabel}</span>
+          <span>{sky}</span>
         </div>
       </div>
 
       <div className="hud-comfort-line">
         <b>{comfort.feelsLikeC}°C</b>
         <span className="comfort-meta">
-          {comfort.surfaceLabel} · {comfort.coverLabel}
+          {localizeSurface(comfort.surfaceLabel, lang)} · {localizeCover(comfort.coverLabel, lang)}
         </span>
         <span className="comfort-pct">{comfort.level}%</span>
       </div>
@@ -101,19 +106,19 @@ function TelemetryPanel({
       </div>
 
       <div className="hud-wallet-row">
-        <span className="hud-wallet-label">Saldo</span>
-        <b className="hud-wallet-val">{formatRupiah(wallet)}</b>
-        {dayPassActive && <span className="hud-tag tag-pass">Terusan Aktif</span>}
-        {tappedIn && <span className="hud-tag tag-tapin">Tap-In · {tappedIn}</span>}
+        <span className="hud-wallet-label">{t.wallet}</span>
+        <b className="hud-wallet-val">{formatRupiah(wallet, lang)}</b>
+        {dayPassActive && <span className="hud-tag tag-pass">{t.dayPassActive}</span>}
+        {tappedIn && <span className="hud-tag tag-tapin">{t.tapIn} · {tappedIn}</span>}
       </div>
 
       {hasTags && (personaLabel || messyMode || alertText || onBike || ridingCode || ruralClosed) && (
         <div className="hud-tag-row">
-          {ridingCode && <span className="hud-tag tag-ride">Armada {ridingCode}</span>}
-          {onBike && <span className="hud-tag tag-bike">Sepeda</span>}
+          {ridingCode && <span className="hud-tag tag-ride">{t.fleet} {ridingCode}</span>}
+          {onBike && <span className="hud-tag tag-bike">{t.bike}</span>}
           {personaLabel && <span className="hud-tag tag-persona">{personaLabel}</span>}
-          {messyMode && <span className="hud-tag tag-messy">Dunia Nyata</span>}
-          {ruralClosed && <span className="hud-tag tag-alert">Angkot tutup</span>}
+          {messyMode && <span className="hud-tag tag-messy">{t.messyMode}</span>}
+          {ruralClosed && <span className="hud-tag tag-alert">{t.angkotClosed}</span>}
           {alertText && <span className="hud-tag tag-alert">{alertText}</span>}
         </div>
       )}
@@ -126,24 +131,35 @@ function MissionRemaining({ deadline }: { deadline: number }) {
   return <>{remaining}</>;
 }
 
-function MissionChip({ activeMission, onCancel }: { activeMission: NonNullable<ReturnType<typeof useGame.getState>['activeMission']>; onCancel: () => void }) {
+function MissionChip({
+  activeMission,
+  onCancel,
+}: {
+  activeMission: NonNullable<ReturnType<typeof useGame.getState>['activeMission']>;
+  onCancel: () => void;
+}) {
   const missionRemaining = useGame((s) => Math.max(0, Math.ceil(activeMission.deadlineClock - s.clockMinutes)));
+  const lang = useGame((s) => s.lang);
+  const t = UI[lang];
+  const mt = missionText(activeMission.def.id, lang);
+
   return (
     <div className={`mission-chip ${missionRemaining <= 12 ? 'mission-urgent' : ''}`}>
       <div className="mission-chip-body">
         <span className="mission-chip-label">
-          Misi · Sisa {missionRemaining} mnt (batas {formatClock(activeMission.deadlineClock)})
+          {t.missionLabel} · {t.missionLeft} {missionRemaining} {t.missionMin} ({t.missionLimit}{' '}
+          {formatClock(activeMission.deadlineClock)})
         </span>
-        <b>{activeMission.def.title}</b>
+        <b>{mt.title}</b>
         <span>
           {activeMission.stage === 'to-pickup'
-            ? `Ambil muatan di ${activeMission.def.originStopName}`
-            : `Antar ke ${activeMission.def.destinationStopName}`}
-          {activeMission.def.cargoLabel ? ` · ${activeMission.def.cargoLabel}` : ''}
+            ? `${t.missionPickup} ${activeMission.def.originStopName}`
+            : `${t.missionDropoff} ${activeMission.def.destinationStopName}`}
+          {mt.cargoLabel ? ` · ${mt.cargoLabel}` : ''}
         </span>
       </div>
-      <button className="journey-cancel" onClick={onCancel} title="Batalkan misi harian">
-        Batal
+      <button className="journey-cancel" onClick={onCancel} title={t.missionCancelTitle}>
+        {t.cancel}
       </button>
     </div>
   );
@@ -151,6 +167,7 @@ function MissionChip({ activeMission, onCancel }: { activeMission: NonNullable<R
 
 export function GameHud({ engine }: { engine: GameEngine }) {
   const phase = useGame((s) => s.phase);
+  const lang = useGame((s) => s.lang);
   const city = useGame((s) => s.city);
   const area = useGame((s) => s.area);
   const perspective = useGame((s) => s.perspective);
@@ -186,11 +203,13 @@ export function GameHud({ engine }: { engine: GameEngine }) {
   const toggleMissions = useGame((s) => s.toggleMissions);
   const toggleScorecard = useGame((s) => s.toggleScorecard);
   const toggleAmbientMute = useGame((s) => s.toggleAmbientMute);
+  const toggleLang = useGame((s) => s.toggleLang);
   const cancelMission = useGame((s) => s.cancelMission);
   const dismissGhostCar = useGame((s) => s.dismissGhostCar);
   const dismissToast = useGame((s) => s.dismissToast);
   const [tasksOpen, setTasksOpen] = useState(false);
   const [showGhostAssumptions, setShowGhostAssumptions] = useState(false);
+  const t = UI[lang];
 
   const mapRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -213,18 +232,20 @@ export function GameHud({ engine }: { engine: GameEngine }) {
     };
   }, [engine, phase]);
 
-  const doneCount = TASKS.filter((t) => tasks[t.id]).length;
+  const doneCount = TASKS.filter((tItem) => tasks[tItem.id]).length;
   const playing = phase === 'playing';
   const anyModal = showMap || showHelp || showMissions || showScorecard || !!journeyPicker;
 
-  const personaDef = getPersona(persona);
+  const personaDef = personaText(persona, lang, getPersona(persona));
   const alertText = disruptions.floodCisambung
-    ? 'Banjir Cisambung · D2 Putus'
+    ? t.alertFlood
     : disruptions.lrtSignalFault
-      ? 'Gangguan Sinyal LRT L1'
+      ? t.alertSignal
       : disruptions.rushHourGridlock
-        ? 'Macet Jam Sibuk'
+        ? t.alertGridlock
         : null;
+
+  const ghostAssumptions = lang === 'en' ? GHOST_ASSUMPTIONS_EN : GHOST_CAR_ASSUMPTIONS;
 
   return (
     <>
@@ -249,16 +270,18 @@ export function GameHud({ engine }: { engine: GameEngine }) {
             {activeJourney && !riding && (
               <div className="journey-chip" style={{ borderColor: activeJourney.color }}>
                 <div className="journey-chip-body">
-                  <span className="journey-chip-label">Tujuan</span>
+                  <span className="journey-chip-label">{t.destination}</span>
                   <b>{activeJourney.destinationName}</b>
-                  <span>{activeJourney.lineCode} → {activeJourney.nextStop}</span>
+                  <span>
+                    {activeJourney.lineCode} → {activeJourney.nextStop}
+                  </span>
                 </div>
                 <button
                   className="journey-cancel"
                   onClick={() => engine.cancelJourney()}
-                  title="Batalkan rencana perjalanan (X)"
+                  title={t.cancelJourneyTitle}
                 >
-                  Batal
+                  {t.cancel}
                 </button>
               </div>
             )}
@@ -268,22 +291,22 @@ export function GameHud({ engine }: { engine: GameEngine }) {
             <div className="minimap-box" ref={mapRef} />
             <div className="mini-btn-row">
               <button className="mini-btn" onClick={() => toggleMap()}>
-                Peta <kbd>M</kbd>
+                {t.btnMap} <kbd>M</kbd>
               </button>
               <button className={`mini-btn ${activeMission ? 'mini-btn-active' : ''}`} onClick={() => toggleMissions()}>
-                Misi <kbd>J</kbd>
+                {t.btnMissions} <kbd>J</kbd>
               </button>
               <button className="mini-btn" onClick={() => toggleScorecard()}>
-                Evaluasi <kbd>K</kbd>
+                {t.btnScorecard} <kbd>K</kbd>
               </button>
               <button className="mini-btn" onClick={() => toggleHelp()}>
-                Bantuan <kbd>H</kbd>
+                {t.btnHelp} <kbd>H</kbd>
               </button>
               <button
                 className={`mini-btn ${ambientMuted ? 'mini-btn-muted' : ''}`}
                 onClick={() => toggleAmbientMute()}
                 aria-pressed={ambientMuted}
-                title={ambientMuted ? 'Nyalakan suara ambient & kendaraan (N)' : 'Bisukan suara ambient & kendaraan (N)'}
+                title={ambientMuted ? t.soundOnTitle : t.soundOffTitle}
               >
                 <svg className="mini-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
@@ -299,7 +322,14 @@ export function GameHud({ engine }: { engine: GameEngine }) {
                     </>
                   )}
                 </svg>
-                {ambientMuted ? 'Senyap' : 'Suara'} <kbd>N</kbd>
+                {ambientMuted ? t.btnMuted : t.btnSound} <kbd>N</kbd>
+              </button>
+              <button
+                className="mini-btn mini-btn-lang"
+                onClick={() => toggleLang()}
+                title={t.langSwitchTitle}
+              >
+                {lang === 'id' ? 'ID' : 'EN'}
               </button>
             </div>
 
@@ -307,7 +337,9 @@ export function GameHud({ engine }: { engine: GameEngine }) {
               <div className="stop-board">
                 <div className="stop-board-head">
                   <span className="stop-board-live" />
-                  <span>Papan Jadwal · {stopBoard.stationName}</span>
+                  <span>
+                    {t.stopBoardHead} · {stopBoard.stationName}
+                  </span>
                 </div>
                 <div className="stop-board-rows">
                   {stopBoard.entries.map((entry) => (
@@ -316,15 +348,17 @@ export function GameHud({ engine }: { engine: GameEngine }) {
                         {entry.lineCode}
                       </span>
                       <span className="stop-board-line">
-                        {entry.lineName}
-                        {entry.infraTag ? <em className="stop-board-infra">{entry.infraTag}</em> : null}
+                        {localizeLineName(entry.lineCode, entry.lineName, lang)}
+                        {entry.infraTag ? <em className="stop-board-infra">{localizeInfraTag(entry.infraTag, lang)}</em> : null}
                         {entry.tracks ? (
                           <em className={`stop-board-tracks${entry.tracks === 4 ? ' is-four' : ''}`}>
-                            {entry.tracks} Jalur
+                            {entry.tracks} {t.tracks}
                           </em>
                         ) : null}
                       </span>
-                      <span className={`stop-board-eta status-${entry.status}`}>{entry.statusText}</span>
+                      <span className={`stop-board-eta status-${entry.status}`}>
+                        {localizeBoardStatus(entry.statusText, lang)}
+                      </span>
                     </div>
                   ))}
                 </div>
@@ -344,14 +378,14 @@ export function GameHud({ engine }: { engine: GameEngine }) {
                   <div className="guide-text">
                     <div className="guide-main">
                       {waiting
-                        ? `Menunggu ${activeJourney.lineCode} di ${activeJourney.boardStop}`
+                        ? t.guideWait(activeJourney.lineCode, activeJourney.boardStop)
                         : !tappedIn && (activeJourney.lineCode === 'K1' || activeJourney.lineCode === 'M1' || activeJourney.lineCode === 'M2' || activeJourney.lineCode === 'L1')
-                          ? `Tap-In dulu di Gerbang Tiket ${activeJourney.boardStop}`
-                          : `${activeJourney.legIndex > 0 ? 'Pindah ke ' : 'Naik '}${activeJourney.lineCode} di ${activeJourney.boardStop}`}
+                          ? t.guideTapIn(activeJourney.boardStop)
+                          : t.guideBoard(activeJourney.legIndex > 0, activeJourney.lineCode, activeJourney.boardStop)}
                     </div>
                     <div className="guide-sub">
-                      Tujuan {activeJourney.destinationName}
-                      {activeJourney.legCount > 1 ? ` · etape ${activeJourney.legIndex + 1}/${activeJourney.legCount}` : ''}
+                      {t.guideDest(activeJourney.destinationName)}
+                      {activeJourney.legCount > 1 ? t.guideLeg(activeJourney.legIndex, activeJourney.legCount) : ''}
                     </div>
                   </div>
                 </>
@@ -361,15 +395,23 @@ export function GameHud({ engine }: { engine: GameEngine }) {
                   <div className="guide-text">
                     <div className="guide-main">
                       {activeMission
-                        ? activeMission.stage === 'to-pickup'
-                          ? `Misi: Menuju ${activeMission.def.originStopName}`
-                          : `Misi: Antar ke ${activeMission.def.destinationStopName}`
-                        : 'Naik angkutan atau ambil Misi Harian (J)'}
+                        ? t.guideMissionTo(
+                            activeMission.stage,
+                            activeMission.stage === 'to-pickup'
+                              ? activeMission.def.originStopName
+                              : activeMission.def.destinationStopName,
+                          )
+                        : t.guideIdle}
                     </div>
                     <div className="guide-sub">
-                      {activeMission
-                        ? <>{activeMission.def.title} · sisa <MissionRemaining deadline={activeMission.deadlineClock} /> menit</>
-                        : 'Uji hidup tanpa mobil lewat misi harian & Evaluasi Provinsi (K)'}
+                      {activeMission ? (
+                        <>
+                          {missionText(activeMission.def.id, lang).title} · {t.guideMissionSubLeft}{' '}
+                          <MissionRemaining deadline={activeMission.deadlineClock} /> {t.guideMissionSubMin}
+                        </>
+                      ) : (
+                        t.guideIdleSub
+                      )}
                     </div>
                   </div>
                 </>
@@ -378,9 +420,9 @@ export function GameHud({ engine }: { engine: GameEngine }) {
           )}
 
           <div className={`toast-stack ${!riding && !anyModal ? 'toast-stack-below-guide' : ''}`}>
-            {toasts.map((t) => (
-              <div key={t.id} className={`toast toast-${t.kind}`} onClick={() => dismissToast(t.id)}>
-                {t.text}
+            {toasts.map((toast) => (
+              <div key={toast.id} className={`toast toast-${toast.kind}`} onClick={() => dismissToast(toast.id)}>
+                {toast.text}
               </div>
             ))}
           </div>
@@ -388,7 +430,9 @@ export function GameHud({ engine }: { engine: GameEngine }) {
           {ghostCarLast && !anyModal && (
             <div className="ghost-card" onClick={() => dismissGhostCar()}>
               <div className="ghost-head">
-                <span>VS MOBIL PRIBADI · {ghostCarLast.destinationName}</span>
+                <span>
+                  {t.ghostVsCar} · {ghostCarLast.destinationName}
+                </span>
                 <div className="ghost-head-btns">
                   <button
                     className="ghost-assump-btn"
@@ -396,9 +440,9 @@ export function GameHud({ engine }: { engine: GameEngine }) {
                       e.stopPropagation();
                       setShowGhostAssumptions((v) => !v);
                     }}
-                    title="Lihat cara perhitungan mobil vs transit"
+                    title={t.ghostHowTitle}
                   >
-                    Cara Hitung
+                    {t.ghostHowBtn}
                   </button>
                   <button
                     className="ghost-close"
@@ -413,35 +457,47 @@ export function GameHud({ engine }: { engine: GameEngine }) {
               </div>
               <div className="ghost-grid">
                 <div>
-                  <small>Transit ({ghostCarLast.transitDistanceKm} km)</small>
-                  <b>{ghostCarLast.transitDurationMin} mnt · {ghostCarLast.transitFareRp === 0 ? 'Terusan' : formatRupiah(ghostCarLast.transitFareRp)}</b>
+                  <small>
+                    {t.ghostTransit} ({ghostCarLast.transitDistanceKm} km)
+                  </small>
+                  <b>
+                    {ghostCarLast.transitDurationMin} {t.missionMin} ·{' '}
+                    {ghostCarLast.transitFareRp === 0 ? t.ghostPass : formatRupiah(ghostCarLast.transitFareRp, lang)}
+                  </b>
                   <span>{ghostCarLast.transitCo2Kg} kg CO₂</span>
                 </div>
                 <div>
-                  <small>Mobil Langsung ({ghostCarLast.carDistanceKm} km)</small>
-                  <b>{ghostCarLast.carDurationMin} mnt · {formatRupiah(ghostCarLast.carCostRp)}</b>
-                  <span>{ghostCarLast.carCo2Kg} kg CO₂ · parkir {formatRupiah(ghostCarLast.parkingCostRp)}</span>
+                  <small>
+                    {t.ghostCar} ({ghostCarLast.carDistanceKm} km)
+                  </small>
+                  <b>
+                    {ghostCarLast.carDurationMin} {t.missionMin} · {formatRupiah(ghostCarLast.carCostRp, lang)}
+                  </b>
+                  <span>
+                    {ghostCarLast.carCo2Kg} kg CO₂ · {t.ghostParking} {formatRupiah(ghostCarLast.parkingCostRp, lang)}
+                  </span>
                 </div>
               </div>
               <div className="ghost-verdict">
                 {ghostCarLast.savedRp >= 0
-                  ? `Hemat ${formatRupiah(ghostCarLast.savedRp)}`
-                  : `Lebih mahal ${formatRupiah(Math.abs(ghostCarLast.savedRp))}`}
+                  ? `${t.ghostSave} ${formatRupiah(ghostCarLast.savedRp, lang)}`
+                  : `${t.ghostMore} ${formatRupiah(Math.abs(ghostCarLast.savedRp), lang)}`}
                 {ghostCarLast.savedCo2Kg >= 0
-                  ? ` · cegah ${ghostCarLast.savedCo2Kg} kg CO₂`
+                  ? ` · ${t.ghostPrevent} ${ghostCarLast.savedCo2Kg} kg CO₂`
                   : ` · +${Math.abs(ghostCarLast.savedCo2Kg)} kg CO₂`}
                 {ghostCarLast.timeDiffMin >= 0
-                  ? ` · ${ghostCarLast.timeDiffMin} mnt lebih cepat`
-                  : ` · +${Math.abs(ghostCarLast.timeDiffMin)} mnt lebih lama`}
+                  ? ` · ${ghostCarLast.timeDiffMin} ${t.missionMin} ${t.ghostFaster}`
+                  : ` · +${Math.abs(ghostCarLast.timeDiffMin)} ${t.missionMin} ${t.ghostSlower}`}
               </div>
               {ghostCarLast.messyDelayMin > 0 && (
                 <div className="ghost-messy-note">
-                  Keterlambatan hari ini: +{ghostCarLast.messyDelayMin} mnt dibanding hari normal ({ghostCarLast.expectedNormalMin} mnt).
+                  {t.ghostDelayPrefix} +{ghostCarLast.messyDelayMin} {t.missionMin} {t.ghostDelayMid} (
+                  {ghostCarLast.expectedNormalMin} {t.missionMin}).
                 </div>
               )}
               {showGhostAssumptions && (
                 <ul className="ghost-assumptions" onClick={(e) => e.stopPropagation()}>
-                  {GHOST_CAR_ASSUMPTIONS.map((item) => (
+                  {ghostAssumptions.map((item) => (
                     <li key={item}>{item}</li>
                   ))}
                 </ul>
@@ -450,11 +506,11 @@ export function GameHud({ engine }: { engine: GameEngine }) {
           )}
 
           <div className="hud-bottom-center">
-            {!locked && !anyModal && <div className="lock-hint">Klik di layar untuk mengunci kursor &amp; melanjutkan</div>}
+            {!locked && !anyModal && <div className="lock-hint">{t.lockHint}</div>}
             {waiting && (
               <div className="waiting-pill">
                 <span className="spinner" />
-                {waiting}… <kbd>T</kbd> percepat
+                {waiting}… <kbd>T</kbd> {t.speedUp}
               </div>
             )}
             {riding && (
@@ -464,21 +520,21 @@ export function GameHud({ engine }: { engine: GameEngine }) {
                 </span>
                 <div className="ride-info">
                   <div className="ride-head-row">
-                    <span className="ride-name">{riding.name}</span>
+                    <span className="ride-name">{localizeLineName(riding.code, riding.name, lang)}</span>
                     <span className={`ride-eta ${riding.atStop ? 'is-here' : riding.approaching ? 'is-near' : ''}`}>
-                      {riding.atStop ? 'Tiba' : `${riding.etaSec} dtk`}
+                      {riding.atStop ? t.arrived : `${riding.etaSec} ${t.secShort}`}
                     </span>
                   </div>
                   <div className="ride-next">
                     {riding.atStop
                       ? riding.atDestination
-                        ? `Tiba di tujuan: ${riding.atStop}`
+                        ? t.arrivedDest(riding.atStop)
                         : riding.isTransferStop
-                          ? `Tiba di ${riding.atStop} · Transit ke ${riding.transferToCode}`
-                          : `Berhenti di ${riding.atStop}`
+                          ? t.arrivedXfer(riding.atStop, riding.transferToCode ?? '')
+                          : t.stoppedAt(riding.atStop)
                       : riding.approaching
-                        ? `Segera tiba: ${riding.nextStop}`
-                        : `Berikutnya: ${riding.nextStop}`}
+                        ? t.approaching(riding.nextStop)
+                        : t.nextStop(riding.nextStop)}
                   </div>
                   {riding.upcomingStops.length > 0 && (
                     <div className="ride-strip">
@@ -494,8 +550,8 @@ export function GameHud({ engine }: { engine: GameEngine }) {
                     </div>
                   )}
                   <div className="ride-destination">
-                    Tujuan {riding.destinationName}
-                    {riding.legCount > 1 ? ` · Etape ${riding.legIndex + 1}/${riding.legCount}` : ''}
+                    {t.guideDest(riding.destinationName)}
+                    {riding.legCount > 1 ? t.legLabel(riding.legIndex, riding.legCount) : ''}
                   </div>
                 </div>
               </div>
@@ -513,10 +569,10 @@ export function GameHud({ engine }: { engine: GameEngine }) {
 
           <div className={`task-panel ${tasksOpen ? '' : 'collapsed'}`}>
             <button className="task-head" onClick={() => setTasksOpen((v) => !v)} aria-expanded={tasksOpen}>
-              <span className="task-head-title">Tugas Eksplorasi</span>
+              <span className="task-head-title">{t.tasksTitle}</span>
               <span className="task-head-right">
                 <span className="task-score">
-                  {points}/{TOTAL_POINTS} poin · {doneCount}/{TASKS.length}
+                  {points}/{TOTAL_POINTS} {t.pointsUnit} · {doneCount}/{TASKS.length}
                 </span>
                 <span className="task-caret">{tasksOpen ? '▾' : '▸'}</span>
               </span>
@@ -525,35 +581,41 @@ export function GameHud({ engine }: { engine: GameEngine }) {
               <div className="task-progress-fill" style={{ width: `${Math.min(100, (points / TOTAL_POINTS) * 100)}%` }} />
             </div>
             <div className="task-meta">
-              <span>{rankFor(points)}</span>
-              <span>{journeyCount} perjalanan · {distanceKm.toFixed(1)} km</span>
+              <span>{rankLabel(points, lang)}</span>
+              <span>
+                {journeyCount} {t.tripsWord} · {distanceKm.toFixed(1)} km
+              </span>
             </div>
             {tasksOpen && (
               <ul className="task-list">
-                {TASKS.map((t) => (
-                  <li key={t.id} className={tasks[t.id] ? 'done' : ''}>
-                    <span className="task-check">{tasks[t.id] ? '✓' : ''}</span>
-                    <div>
-                      <div className="task-title">{t.title}</div>
-                      <div className="task-hint">
-                        {t.hint} · +{t.points} poin{t.reward > 0 ? ` · ${formatRupiah(t.reward)}` : ''}
+                {TASKS.map((task) => {
+                  const tx = taskText(task.id, lang);
+                  return (
+                    <li key={task.id} className={tasks[task.id] ? 'done' : ''}>
+                      <span className="task-check">{tasks[task.id] ? '✓' : ''}</span>
+                      <div>
+                        <div className="task-title">{tx.title}</div>
+                        <div className="task-hint">
+                          {tx.hint} · +{task.points} {t.pointsUnit}
+                          {task.reward > 0 ? ` · ${formatRupiah(task.reward, lang)}` : ''}
+                        </div>
                       </div>
-                    </div>
-                  </li>
-                ))}
+                    </li>
+                  );
+                })}
               </ul>
             )}
           </div>
 
           <div className="hud-bottom-right">
             <div className="hint-row">
-              <kbd>E</kbd> aksi
-              <kbd>J</kbd> misi
-              <kbd>K</kbd> evaluasi
-              <kbd>V</kbd> {perspective === 'third' ? 'orang ke-1' : 'orang ke-3'}
-              <kbd>M</kbd> peta
-              <kbd>H</kbd> bantuan
-              <kbd>N</kbd> {ambientMuted ? 'suara mati' : 'suara'}
+              <kbd>E</kbd> {t.hintAction}
+              <kbd>J</kbd> {t.hintMissions}
+              <kbd>K</kbd> {t.hintScore}
+              <kbd>V</kbd> {perspective === 'third' ? t.hintFirst : t.hintThird}
+              <kbd>M</kbd> {t.hintMap}
+              <kbd>H</kbd> {t.hintHelp}
+              <kbd>N</kbd> {ambientMuted ? t.hintSoundOff : t.hintSound}
             </div>
           </div>
         </div>
@@ -577,8 +639,10 @@ function JourneyOverlay({ engine, onClose }: { engine: GameEngine; onClose: () =
   const disruptions = useGame((s) => s.disruptions);
   const infra = useGame((s) => s.infra);
   const persona = useGame((s) => s.persona);
+  const lang = useGame((s) => s.lang);
   const topUp = useGame((s) => s.topUp);
   const buyDayPass = useGame((s) => s.buyDayPass);
+  const t = UI[lang];
   const [, refresh] = useState(0);
   useEffect(() => {
     const timer = window.setInterval(() => refresh((value) => value + 1), 1000);
@@ -588,24 +652,28 @@ function JourneyOverlay({ engine, onClose }: { engine: GameEngine; onClose: () =
   const options = engine.getJourneyOptions(picker.stopId);
   const isRailStation = picker.lineCode === 'K1' || picker.lineCode === 'M1' || picker.lineCode === 'M2' || picker.lineCode === 'L1';
   const personaDef = getPersona(persona);
+  const pText = personaText(persona, lang, personaDef);
+
   return (
     <div className="overlay-backdrop" onClick={onClose}>
       <div className="overlay-card journey-card" onClick={(event) => event.stopPropagation()}>
         <div className="overlay-head">
           <div>
-            <div className="journey-eyebrow">
-              {picker.fromKiosk ? 'Mesin Tiket & Kartu Sambung · Loket KMT' : 'Rencana perjalanan'}
-            </div>
-            <h2>{picker.fromKiosk ? 'Tiket, Terusan Harian & Isi Saldo' : 'Mau ke mana?'}</h2>
+            <div className="journey-eyebrow">{picker.fromKiosk ? t.kioskEyebrow : t.plannerEyebrow}</div>
+            <h2>{picker.fromKiosk ? t.kioskTitle : t.plannerTitle}</h2>
             <p>
-              Berangkat dari {picker.stopName} · lin {picker.lineCode}
-              {policies.integratedFare ? ' · Tarif Terintegrasi aktif (maks Rp10.000)' : ''}
-              {personaDef.fareMult < 1 ? ` · Subsidi ${personaDef.badge} 50%` : ''}
+              {t.departFrom} {picker.stopName} · {t.lineWord} {picker.lineCode}
+              {policies.integratedFare ? t.integratedActive : ''}
+              {personaDef.fareMult < 1 ? t.subsidyLabel(pText.badge) : ''}
             </p>
           </div>
           <div className="journey-head-actions">
-            <div className="journey-wallet">Saldo <b>{formatRupiah(wallet)}</b></div>
-            <button className="overlay-close" onClick={onClose}>Tutup <kbd>Esc</kbd></button>
+            <div className="journey-wallet">
+              {t.wallet} <b>{formatRupiah(wallet, lang)}</b>
+            </div>
+            <button className="overlay-close" onClick={onClose}>
+              {t.close} <kbd>Esc</kbd>
+            </button>
           </div>
         </div>
         {(picker.fromKiosk || wallet < 10000 || isRailStation || !dayPassActive) && (
@@ -613,13 +681,9 @@ function JourneyOverlay({ engine, onClose }: { engine: GameEngine; onClose: () =
             <div className="kiosk-card">
               <span className="kiosk-card-badge">KMT</span>
               <div>
-                <div className="kiosk-card-title">Kartu Multi Trip · Sambung</div>
+                <div className="kiosk-card-title">{t.kmtTitle}</div>
                 <div className="kiosk-card-sub">
-                  {dayPassActive
-                    ? 'Tiket Terusan Harian AKTIF (semua perjalanan gratis hari ini)'
-                    : tappedIn
-                      ? `Status: Sudah Tap-In (${tappedIn})`
-                      : 'Status: Siap Tap-In di Gerbang Tiket'}
+                  {dayPassActive ? t.kmtDayPass : tappedIn ? t.kmtTappedIn(tappedIn) : t.kmtReady}
                 </div>
               </div>
             </div>
@@ -631,7 +695,7 @@ function JourneyOverlay({ engine, onClose }: { engine: GameEngine; onClose: () =
                     if (buyDayPass()) playTicketChime();
                   }}
                 >
-                  Tiket Terusan ({formatRupiah(DAY_PASS_PRICE)})
+                  {t.buyDayPassBtn(formatRupiah(DAY_PASS_PRICE, lang))}
                 </button>
               )}
               <button
@@ -641,7 +705,7 @@ function JourneyOverlay({ engine, onClose }: { engine: GameEngine; onClose: () =
                   topUp(25000);
                 }}
               >
-                + Isi Saldo Rp25.000
+                {t.topUpBtn}
               </button>
             </div>
           </div>
@@ -671,26 +735,24 @@ function JourneyOverlay({ engine, onClose }: { engine: GameEngine; onClose: () =
                 <span className="journey-option-main">
                   <span className="journey-option-top">
                     <b>{option.destinationName}</b>
-                    <span className="journey-fare">{dayPassActive ? 'Terusan' : formatRupiah(effectiveFare)}</span>
+                    <span className="journey-fare">{dayPassActive ? t.ghostPass : formatRupiah(effectiveFare, lang)}</span>
                   </span>
                   <span className="journey-option-route">
-                    {route}{option.plan.transfers > 0 ? ` · ${option.plan.transfers} transfer` : ' · langsung'}
+                    {route}
+                    {option.plan.transfers > 0 ? ` · ${option.plan.transfers} ${t.transferWord}` : ` · ${t.directWord}`}
                   </span>
                   <span className="journey-option-meta">
-                    {formatDuration(option.plan.totalDuration)} ·{' '}
-                    {noService ? 'Tutup / terputus' : `Kendaraan ${formatEta(option.eta)}`}
-                    {' · '}Hemat {formatRupiah(ghost.savedRp)} vs mobil
+                    {formatDuration(option.plan.totalDuration, lang)} ·{' '}
+                    {noService ? t.noService : t.vehicleEta(formatEta(option.eta, lang))}
+                    {' · '}
+                    {t.saveVsCar(formatRupiah(ghost.savedRp, lang))}
                   </span>
                 </span>
               </button>
             );
           })}
         </div>
-        <div className="journey-footer">
-          {isRailStation
-            ? 'Jangan lupa Tap-In Kartu Sambung di turnstile gerbang stasiun sebelum naik Kereta, MRT, atau LRT.'
-            : 'Tarif dibayar saat naik. Gunakan Evaluasi (K) untuk mengaktifkan tarif terintegrasi atau angkot malam.'}
-        </div>
+        <div className="journey-footer">{isRailStation ? t.journeyFooterRail : t.journeyFooterBus}</div>
       </div>
     </div>
   );
@@ -706,32 +768,33 @@ function MissionsOverlay({ onClose }: { onClose: () => void }) {
   const jumpToEvening = useGame((s) => s.jumpToEvening);
   const startMission = useGame((s) => s.startMission);
   const cancelMission = useGame((s) => s.cancelMission);
+  const lang = useGame((s) => s.lang);
+  const t = UI[lang];
   const curPersona = getPersona(persona);
+  const curPText = personaText(persona, lang, curPersona);
 
   return (
     <div className="overlay-backdrop" onClick={onClose}>
       <div className="overlay-card mission-modal" onClick={(e) => e.stopPropagation()}>
         <div className="overlay-head">
           <div>
-            <div className="journey-eyebrow">KEHIDUPAN SEHARI-HARI TANPA MOBIL</div>
-            <h2>Misi Harian Warga</h2>
-            <p>
-              Selesai: {missionsCompleted} · Gagal tepat waktu: {missionsFailed} · Jam {formatClock(clockMinutes)}
-            </p>
+            <div className="journey-eyebrow">{t.missionsEyebrow}</div>
+            <h2>{t.missionsTitle}</h2>
+            <p>{t.missionsStats(missionsCompleted, missionsFailed, formatClock(clockMinutes))}</p>
           </div>
           <div className="overlay-head-actions">
-            <button className="policy-toggle" onClick={() => jumpToEvening()} title="Uji jam sibuk sore sebelum pkl 19:00">
-              Uji 18:45
+            <button className="policy-toggle" onClick={() => jumpToEvening()} title={t.test1845Title}>
+              {t.test1845}
             </button>
             <button className="overlay-close" onClick={onClose}>
-              Tutup <kbd>J</kbd>
+              {t.close} <kbd>J</kbd>
             </button>
           </div>
         </div>
 
         <div className="persona-strip">
           <div className="persona-strip-label">
-            <b>Profil Warga:</b> {curPersona.summary}
+            <b>{t.personaLabel}</b> {curPText.summary}
           </div>
           <div className="persona-pills">
             {PERSONAS.map((p) => (
@@ -740,7 +803,7 @@ function MissionsOverlay({ onClose }: { onClose: () => void }) {
                 className={`persona-pill ${persona === p.id ? 'active' : ''}`}
                 onClick={() => setPersona(p.id)}
               >
-                {p.badge}
+                {personaText(p.id, lang, p).badge}
               </button>
             ))}
           </div>
@@ -748,29 +811,32 @@ function MissionsOverlay({ onClose }: { onClose: () => void }) {
 
         <div className="mission-grid">
           {DAILY_MISSIONS.map((m) => {
+            const mt = missionText(m.id, lang);
             const isCurrent = activeMission?.def.id === m.id;
             const totalReward = m.rewardRp + curPersona.missionBonusRp;
             return (
               <div key={m.id} className={`mission-card ${isCurrent ? 'mission-card-active' : ''}`}>
                 <div className="mission-card-top">
-                  <b>{m.title}</b>
-                  <span className="mission-reward">+{formatRupiah(totalReward)}</span>
+                  <b>{mt.title}</b>
+                  <span className="mission-reward">+{formatRupiah(totalReward, lang)}</span>
                 </div>
-                <p className="mission-story">{m.story}</p>
+                <p className="mission-story">{mt.story}</p>
                 <div className="mission-tags">
-                  <span>{m.originStopName} → {m.destinationStopName}</span>
-                  <span>Batas {m.budgetMinutes} mnt</span>
-                  {m.heavyCargo && <span className="tag-heavy">Muatan berat (wajib transit)</span>}
-                  {m.recommendedHour && <span className="tag-time">{m.recommendedHour}</span>}
+                  <span>
+                    {m.originStopName} → {m.destinationStopName}
+                  </span>
+                  <span>{t.limitLabel(m.budgetMinutes)}</span>
+                  {m.heavyCargo && <span className="tag-heavy">{t.heavyTag}</span>}
+                  {mt.recommendedHour && <span className="tag-time">{mt.recommendedHour}</span>}
                 </div>
                 <div className="mission-card-actions">
                   {isCurrent ? (
                     <button className="mission-btn-cancel" onClick={() => cancelMission()}>
-                      Batalkan Misi Ini
+                      {t.cancelMissionBtn}
                     </button>
                   ) : (
                     <button className="mission-btn" onClick={() => startMission(m.id)}>
-                      Ambil Misi (+{m.points} poin)
+                      {t.takeMissionBtn(m.points)}
                     </button>
                   )}
                 </div>
@@ -803,6 +869,8 @@ function ScorecardOverlay({ engine, onClose }: { engine: GameEngine; onClose: ()
   const missionsCompleted = useGame((s) => s.missionsCompleted);
   const missionsFailed = useGame((s) => s.missionsFailed);
   const comfort = useGame((s) => s.comfort);
+  const lang = useGame((s) => s.lang);
+  const t = UI[lang];
 
   const card = computeProvinceScorecard(policies, clockMinutes, missionsCompleted, missionsFailed, disruptions, persona, infra, weather);
   const shadeHourBucket = Math.floor((((clockMinutes % 1440) + 1440) % 1440) / 30);
@@ -812,6 +880,7 @@ function ScorecardOverlay({ engine, onClose }: { engine: GameEngine; onClose: ()
     [engine, shadeHourBucket, infra, policies],
   );
   const curPersona = getPersona(persona);
+  const curPText = personaText(persona, lang, curPersona);
   const badDayActive =
     disruptions.floodCisambung && disruptions.lrtSignalFault && disruptions.rushHourGridlock && weather === 'rain';
   const budgetBalance = card.budget.balanceRp;
@@ -821,12 +890,12 @@ function ScorecardOverlay({ engine, onClose }: { engine: GameEngine; onClose: ()
       <div className="overlay-card scorecard-modal" onClick={(e) => e.stopPropagation()}>
         <div className="overlay-head">
           <div>
-            <div className="journey-eyebrow">EKSPERIMEN "BAGAIMANA JIKA?" · SKOR &amp; APBD PROVINSI</div>
-            <h2>Evaluasi &amp; Kebijakan Jaringan</h2>
-            <p>Nilai dihitung dari keberhasilan 12 perjalanan warga lintas profil dan keseimbangan anggaran APBD harian.</p>
+            <div className="journey-eyebrow">{t.scoreEyebrow}</div>
+            <h2>{t.scoreTitle}</h2>
+            <p>{t.scoreSub}</p>
           </div>
           <button className="overlay-close" onClick={onClose}>
-            Tutup <kbd>K</kbd>
+            {t.close} <kbd>K</kbd>
           </button>
         </div>
 
@@ -834,19 +903,19 @@ function ScorecardOverlay({ engine, onClose }: { engine: GameEngine; onClose: ()
           <div className={`score-grade grade-${card.carFreeGrade[0].toLowerCase()}`}>{card.carFreeGrade}</div>
           <div className="score-banner-main">
             <div className="score-banner-toprow">
-              <div className="score-banner-title">Kelayakan Hidup Tanpa Mobil Pribadi</div>
+              <div className="score-banner-title">{t.scoreBannerTitle}</div>
               <div className={`budget-pill ${card.budget.overBudget ? 'budget-deficit' : 'budget-surplus'}`}>
-                APBD Harian: {budgetBalance < 0 ? '−' : '+'}
-                {formatRupiah(Math.abs(budgetBalance))}
+                {t.dailyBudget} {budgetBalance < 0 ? '−' : '+'}
+                {formatRupiah(Math.abs(budgetBalance), lang)}
               </div>
             </div>
-            <p className="score-banner-desc">{card.verdictSummary}</p>
+            <p className="score-banner-desc">{localizeVerdict(card, lang)}</p>
           </div>
         </div>
 
         <div className="persona-strip">
           <div className="persona-strip-label">
-            <b>Profil Bermain ({curPersona.name}):</b> {curPersona.tag}
+            <b>{t.playingProfile(curPText.name)}</b> {curPText.tag}
           </div>
           <div className="persona-pills">
             {PERSONAS.map((p) => (
@@ -855,7 +924,7 @@ function ScorecardOverlay({ engine, onClose }: { engine: GameEngine; onClose: ()
                 className={`persona-pill ${persona === p.id ? 'active' : ''}`}
                 onClick={() => setPersona(p.id)}
               >
-                {p.badge}
+                {personaText(p.id, lang, p).badge}
               </button>
             ))}
           </div>
@@ -863,39 +932,48 @@ function ScorecardOverlay({ engine, onClose }: { engine: GameEngine; onClose: ()
 
         <div className="score-metrics">
           <div className="score-stat">
-            <span>Keberhasilan Uji Warga</span>
+            <span>{t.metricPassRate}</span>
             <b>{card.outcomePassRatePct}%</b>
-            <small>{card.passedBenchmarkCount}/{card.totalBenchmarkCount} perjalanan tepat waktu &amp; biaya</small>
+            <small>{t.metricPassSub(card.passedBenchmarkCount, card.totalBenchmarkCount)}</small>
           </div>
           <div className="score-stat">
-            <span>Jangkauan &lt; 30 Mnt</span>
+            <span>{t.metricReach}</span>
             <b>{card.reachableWithin30Pct}%</b>
-            <small>bobot populasi 4 simpul utama</small>
+            <small>{t.metricReachSub}</small>
           </div>
           <div className="score-stat">
-            <span>Tunggu Kota / Desa</span>
-            <b>{card.avgUrbanWaitMin} / {card.avgRuralWaitMin} mnt</b>
+            <span>{t.metricWait}</span>
+            <b>
+              {card.avgUrbanWaitMin} / {card.avgRuralWaitMin} {t.missionMin}
+            </b>
             <small>
               {card.crowdedLines.length > 0
-                ? `Padat: ${card.crowdedLines.join(', ')}`
+                ? t.metricWaitCrowded(card.crowdedLines.join(', '))
                 : card.ruralEveningActive
-                  ? 'Desa aktif s.d. 23:30'
-                  : 'Desa tutup pkl 19:00'}
+                  ? t.metricWaitNight
+                  : t.metricWaitClose}
             </small>
           </div>
           <div className="score-stat">
-            <span>Pemulihan Tarif APBD</span>
+            <span>{t.metricFarebox}</span>
             <b>{card.fareboxRecoveryPct}%</b>
-            <small>Tiket {formatRupiah(card.budget.fareRevenueRp)} / Biaya {formatRupiah(card.budget.operatingCostRp)}</small>
+            <small>{t.metricFareboxSub(formatRupiah(card.budget.fareRevenueRp, lang), formatRupiah(card.budget.operatingCostRp, lang))}</small>
           </div>
         </div>
 
         {shadeStats && (
           <div className="shade-audit-strip">
             <div className="shade-audit-main">
-              <b>Peneduh &amp; Kenyamanan Trotoar Menuju Halte</b>
+              <b>{t.shadeTitle}</b>
               <span>
-                Rata-rata teduh akses halte <b>{shadeStats.avgStopShadePct}%</b> · {shadeStats.exposedStopsCount}/{shadeStats.totalSampledStops} halte minim peneduh · Saat ini <b>{comfort.feelsLikeC}°C</b> ({comfort.surfaceLabel}, {comfort.coverLabel})
+                {t.shadeSummary(
+                  shadeStats.avgStopShadePct,
+                  shadeStats.exposedStopsCount,
+                  shadeStats.totalSampledStops,
+                  comfort.feelsLikeC,
+                  localizeSurface(comfort.surfaceLabel, lang),
+                  localizeCover(comfort.coverLabel, lang),
+                )}
               </span>
             </div>
             <span className={`comfort-badge tone-${comfort.tone}`}>{comfort.level}%</span>
@@ -904,47 +982,61 @@ function ScorecardOverlay({ engine, onClose }: { engine: GameEngine; onClose: ()
 
         <div className={`budget-panel ${card.budget.overBudget ? 'over' : ''}`}>
           <div className="budget-panel-head">
-            <b>Anggaran Publik Harian (APBD Mobilitas)</b>
+            <b>{t.budgetHead}</b>
             <span>
-              Dana Masuk {formatRupiah(card.budget.totalRevenueRp)} (Subsidi {formatRupiah(card.budget.subsidyPoolRp)} + Tiket{' '}
-              {formatRupiah(card.budget.fareRevenueRp)}) vs Biaya {formatRupiah(card.budget.operatingCostRp)}
+              {t.budgetSub(
+                formatRupiah(card.budget.totalRevenueRp, lang),
+                formatRupiah(card.budget.subsidyPoolRp, lang),
+                formatRupiah(card.budget.fareRevenueRp, lang),
+                formatRupiah(card.budget.operatingCostRp, lang),
+              )}
             </span>
           </div>
           <div className="budget-breakdown">
             {card.budget.costBreakdown.map((item) => (
               <span key={item.label} className="budget-chip">
-                {item.label}: <b>{formatRupiah(item.amountRp)}</b>
+                {localizeBudgetLabel(item.label, lang)}: <b>{formatRupiah(item.amountRp, lang)}</b>
               </span>
             ))}
           </div>
         </div>
 
         <div className="policy-section">
-          <h3>Siapa yang Tertinggal? · Hasil Uji Nyata Kelompok Warga</h3>
+          <h3>{t.impactHeading}</h3>
           <div className="impact-grid">
             {card.personaImpacts.map((imp) => (
               <div key={imp.id} className={`impact-card impact-${imp.status.toLowerCase()}`}>
                 <div className="impact-top">
-                  <b>{imp.name}</b>
-                  <span className={`impact-badge badge-${imp.status.toLowerCase()}`}>{imp.status}</span>
+                  <b>{personaText(imp.id, lang, getPersona(imp.id)).name}</b>
+                  <span className={`impact-badge badge-${imp.status.toLowerCase()}`}>
+                    {localizeImpactStatus(imp.status, lang)}
+                  </span>
                 </div>
-                <p>{imp.note}</p>
+                <p>{localizeImpactNote(imp, lang)}</p>
               </div>
             ))}
           </div>
         </div>
 
         <div className="policy-section">
-          <h3>Tipe Infrastruktur Koridor (Terlihat di 3D · Pengaruh Kecepatan, Macet &amp; APBD)</h3>
+          <h3>{t.infraHeading}</h3>
           <div className="policy-list">
             {CONFIGURABLE_INFRA_LINES.map((cfg) => {
               const current = infra[cfg.lineId] ?? 'at-grade';
+              const meta = infraText(current, lang, INFRA_META[current]);
               return (
                 <div key={cfg.lineId} className="policy-row">
                   <div>
-                    <b>{cfg.code} · {cfg.name}</b>
+                    <b>
+                      {cfg.code} · {localizeLineName(cfg.code, cfg.name, lang)}
+                    </b>
                     <p>
-                      {INFRA_META[current].desc} · Biaya: <b>{INFRA_META[current].dailyCostRp === 0 ? 'Rp0/hari' : `${formatRupiah(INFRA_META[current].dailyCostRp)}/hari`}</b>
+                      {meta.desc} · {t.costWord}:{' '}
+                      <b>
+                        {INFRA_META[current].dailyCostRp === 0
+                          ? `Rp0${t.perDay}`
+                          : `${formatRupiah(INFRA_META[current].dailyCostRp, lang)}${t.perDay}`}
+                      </b>
                     </p>
                   </div>
                   <div className="policy-seg">
@@ -954,7 +1046,7 @@ function ScorecardOverlay({ engine, onClose }: { engine: GameEngine; onClose: ()
                         className={current === opt ? 'active' : ''}
                         onClick={() => setInfra(cfg.lineId, opt)}
                       >
-                        {INFRA_META[opt].short}
+                        {infraText(opt, lang, INFRA_META[opt]).short}
                       </button>
                     ))}
                   </div>
@@ -965,12 +1057,12 @@ function ScorecardOverlay({ engine, onClose }: { engine: GameEngine; onClose: ()
         </div>
 
         <div className="policy-section">
-          <h3>Ubah Kebijakan Operasi &amp; Tarif</h3>
+          <h3>{t.policyHeading}</h3>
           <div className="policy-list">
             <div className="policy-row">
               <div>
-                <b>Armada Angkot Pedesaan (D1–D3)</b>
-                <p>Tambah unit dari 1 → 3 angkot per lin untuk memangkas tunggu &amp; kepadatan (+Rp950rb/tingkat).</p>
+                <b>{t.fleetTitle}</b>
+                <p>{t.fleetDesc}</p>
               </div>
               <div className="policy-seg">
                 {([0, 1, 2] as const).map((level) => (
@@ -979,7 +1071,7 @@ function ScorecardOverlay({ engine, onClose }: { engine: GameEngine; onClose: ()
                     className={policies.ruralFleetBoost === level ? 'active' : ''}
                     onClick={() => setPolicy('ruralFleetBoost', level)}
                   >
-                    {level + 1} unit
+                    {level + 1} {t.unitWord}
                   </button>
                 ))}
               </div>
@@ -987,57 +1079,57 @@ function ScorecardOverlay({ engine, onClose }: { engine: GameEngine; onClose: ()
 
             <div className="policy-row">
               <div>
-                <b>Perpanjang Angkot Desa s.d. 23:30 (+Rp1,35jt/hari)</b>
-                <p>Mencegah warga &amp; pekerja shift malam terdampar setelah pkl 19:00.</p>
+                <b>{t.nightTitle}</b>
+                <p>{t.nightDesc}</p>
               </div>
               <button
                 className={`policy-toggle ${policies.ruralNightService ? 'on' : ''}`}
                 onClick={() => setPolicy('ruralNightService', !policies.ruralNightService)}
               >
-                {policies.ruralNightService ? 'Aktif (23:30)' : 'Tutup 19:00'}
+                {policies.ruralNightService ? t.nightOn : t.nightOff}
               </button>
             </div>
 
             <div className="policy-row">
               <div>
-                <b>Tarif Terintegrasi &amp; Batas Rp10.000 (+Rp1,4jt kompensasi)</b>
-                <p>Diskon 50% etape transfer agar perjalanan kota–desa tetap terjangkau warga.</p>
+                <b>{t.fareTitle}</b>
+                <p>{t.fareDesc}</p>
               </div>
               <button
                 className={`policy-toggle ${policies.integratedFare ? 'on' : ''}`}
                 onClick={() => setPolicy('integratedFare', !policies.integratedFare)}
               >
-                {policies.integratedFare ? 'Aktif' : 'Tarif Normal'}
+                {policies.integratedFare ? t.fareOn : t.fareOff}
               </button>
             </div>
 
             <div className="policy-row">
               <div>
-                <b>Jalur Khusus Semua Bus/Trem (+Rp1,35jt/hari)</b>
-                <p>Mengaktifkan lajur merah khusus pada B1, B2, dan T1 sekaligus (+22% kecepatan &amp; bebas macet).</p>
+                <b>{t.brtTitle}</b>
+                <p>{t.brtDesc}</p>
               </div>
               <button
                 className={`policy-toggle ${policies.urbanPriority ? 'on' : ''}`}
                 onClick={() => setPolicy('urbanPriority', !policies.urbanPriority)}
               >
-                {policies.urbanPriority ? 'Aktif (BRT)' : 'Nonaktif'}
+                {policies.urbanPriority ? t.brtOn : t.brtOff}
               </button>
             </div>
 
             <div className="policy-row">
               <div>
-                <b>Cuaca &amp; Simulasi Jam (Kini {formatClock(clockMinutes)})</b>
-                <p>Uji panas terik siang (12:30), hujan 3D, atau lompat ke 18:45 menjelang batas angkot desa.</p>
+                <b>{t.weatherTitle(formatClock(clockMinutes))}</b>
+                <p>{t.weatherDesc}</p>
               </div>
               <div className="policy-actions-inline">
                 <button className="policy-toggle" onClick={() => jumpToMidday()}>
-                  Uji 12:30
+                  {t.test1230}
                 </button>
                 <button className="policy-toggle" onClick={() => jumpToEvening()}>
-                  Uji 18:45
+                  {t.test1845}
                 </button>
                 <button className={`policy-toggle ${weather === 'rain' ? 'on' : ''}`} onClick={() => toggleWeather()}>
-                  {weather === 'rain' ? 'Hujan 3D' : 'Cerah'}
+                  {weather === 'rain' ? t.rain3d : t.clearSky}
                 </button>
               </div>
             </div>
@@ -1045,59 +1137,59 @@ function ScorecardOverlay({ engine, onClose }: { engine: GameEngine; onClose: ()
         </div>
 
         <div className="policy-section">
-          <h3>Uji Gangguan &amp; Mode Dunia Nyata (Messy Mode)</h3>
+          <h3>{t.disruptHeading}</h3>
           <div className="policy-list">
             <div className="policy-row policy-row-messy">
               <div>
-                <b>Preset Cepat: Hari Buruk &amp; Gangguan Acak Selama Bermain</b>
-                <p>Aktifkan semua krisis sekaligus untuk uji ketahanan, atau nyalakan Mode Acak agar banjir, sinyal, kepadatan &amp; macet muncul tak terduga saat bermain.</p>
+                <b>{t.badDayTitle}</b>
+                <p>{t.badDayDesc}</p>
               </div>
               <div className="policy-actions-inline">
                 <button className={`policy-toggle ${badDayActive ? 'danger' : ''}`} onClick={() => toggleBadDay()}>
-                  {badDayActive ? 'Reset Hari Buruk' : 'Hari Buruk!'}
+                  {badDayActive ? t.badDayReset : t.badDayGo}
                 </button>
                 <button className={`policy-toggle ${messyMode ? 'on' : ''}`} onClick={() => setMessyMode(!messyMode)}>
-                  {messyMode ? 'Mode Acak: ON' : 'Mode Acak: OFF'}
+                  {messyMode ? t.messyOn : t.messyOff}
                 </button>
               </div>
             </div>
 
             <div className="policy-row">
               <div>
-                <b>Banjir Sungai Cisambung (Putus Angkot D2)</b>
-                <p>Menangguhkan rute timur D2 sehingga warga timur wajib memutar lewat Kereta K1.</p>
+                <b>{t.floodTitle}</b>
+                <p>{t.floodDesc}</p>
               </div>
               <button
                 className={`policy-toggle ${disruptions.floodCisambung ? 'danger' : ''}`}
                 onClick={() => setDisruption('floodCisambung', !disruptions.floodCisambung)}
               >
-                {disruptions.floodCisambung ? 'Banjir Aktif' : 'Normal'}
+                {disruptions.floodCisambung ? t.floodOn : t.floodOff}
               </button>
             </div>
 
             <div className="policy-row">
               <div>
-                <b>Gangguan Sinyal LRT L1</b>
-                <p>Memperlambat LRT L1 secara langsung di peta &amp; 3D (terowongan bawah tanah lebih kebal gangguan).</p>
+                <b>{t.signalTitle}</b>
+                <p>{t.signalDesc}</p>
               </div>
               <button
                 className={`policy-toggle ${disruptions.lrtSignalFault ? 'danger' : ''}`}
                 onClick={() => setDisruption('lrtSignalFault', !disruptions.lrtSignalFault)}
               >
-                {disruptions.lrtSignalFault ? 'Gangguan L1' : 'Normal'}
+                {disruptions.lrtSignalFault ? t.signalOn : t.signalOff}
               </button>
             </div>
 
             <div className="policy-row">
               <div>
-                <b>Macet Total Jam Sibuk Jalan Raya</b>
-                <p>Memperlambat mobil pribadi (14 km/jam) dan lin sebidang — lin BRT, Layang, dan Bawah Tanah tetap lancar.</p>
+                <b>{t.jamTitle}</b>
+                <p>{t.jamDesc}</p>
               </div>
               <button
                 className={`policy-toggle ${disruptions.rushHourGridlock ? 'danger' : ''}`}
                 onClick={() => setDisruption('rushHourGridlock', !disruptions.rushHourGridlock)}
               >
-                {disruptions.rushHourGridlock ? 'Macet Total' : 'Lancar'}
+                {disruptions.rushHourGridlock ? t.jamOn : t.jamOff}
               </button>
             </div>
           </div>
@@ -1109,6 +1201,8 @@ function ScorecardOverlay({ engine, onClose }: { engine: GameEngine; onClose: ()
 
 function MapOverlay({ engine, onClose }: { engine: GameEngine; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
+  const lang = useGame((s) => s.lang);
+  const t = UI[lang];
   const [size] = useState(() =>
     Math.max(300, Math.min(540, Math.floor(Math.min(window.innerWidth * 0.72, window.innerHeight * 0.54)))),
   );
@@ -1138,22 +1232,20 @@ function MapOverlay({ engine, onClose }: { engine: GameEngine; onClose: () => vo
       <div className="overlay-card map-card" onClick={(e) => e.stopPropagation()}>
         <div className="overlay-head">
           <div>
-            <h2>Peta Jaringan</h2>
-            <p>
-              Model Provinsi Banten · Skala {WORLD.loreAreaKm2.toLocaleString('id-ID')} km² · {LINES.length} lin transit
-            </p>
+            <h2>{t.mapTitle}</h2>
+            <p>{t.mapSub(WORLD.loreAreaKm2.toLocaleString(localeFor(lang)), LINES.length)}</p>
           </div>
           <button className="overlay-close" onClick={onClose}>
-            Tutup <kbd>M</kbd>
+            {t.close} <kbd>M</kbd>
           </button>
         </div>
         <div className="map-canvas" ref={ref} />
-        <div className="map-tip">Klik stasiun pada peta untuk membuat rute dari halte terdekat.</div>
+        <div className="map-tip">{t.mapTip}</div>
         <div className="map-legend">
           {LINES.map((l) => (
             <div key={l.id} className="legend-item">
               <span className="legend-dot" style={{ background: l.color }} />
-              <b>{l.code}</b> {l.name}
+              <b>{l.code}</b> {localizeLineName(l.code, l.name, lang)}
             </div>
           ))}
         </div>
@@ -1164,21 +1256,34 @@ function MapOverlay({ engine, onClose }: { engine: GameEngine; onClose: () => vo
 
 function HelpOverlay({ onClose }: { onClose: () => void }) {
   const resetProgress = useGame((s) => s.resetProgress);
+  const lang = useGame((s) => s.lang);
+  const setLang = useGame((s) => s.setLang);
+  const t = UI[lang];
+
   return (
     <div className="overlay-backdrop" onClick={onClose}>
       <div className="overlay-card help-card" onClick={(e) => e.stopPropagation()}>
         <div className="overlay-head">
           <div>
-            <h2>Bantuan &amp; Kontrol</h2>
-            <p>Sambung — Kota, Desa &amp; Pedalaman</p>
+            <h2>{t.helpTitle}</h2>
+            <p>{t.helpSub}</p>
           </div>
-          <button className="overlay-close" onClick={onClose}>
-            Tutup <kbd>H</kbd>
-          </button>
+          <div className="overlay-head-actions">
+            <button
+              className="policy-toggle"
+              onClick={() => setLang(lang === 'id' ? 'en' : 'id')}
+              title={t.langSwitchTitle}
+            >
+              {lang === 'id' ? 'ID → EN' : 'EN → ID'}
+            </button>
+            <button className="overlay-close" onClick={onClose}>
+              {t.close} <kbd>H</kbd>
+            </button>
+          </div>
         </div>
         <div className="help-grid">
           <section>
-            <h3>Kontrol</h3>
+            <h3>{t.helpControls}</h3>
             <ul className="key-table">
               <li>
                 <span>
@@ -1187,107 +1292,100 @@ function HelpOverlay({ onClose }: { onClose: () => void }) {
                   <kbd>S</kbd>
                   <kbd>D</kbd>
                 </span>
-                Jalan kaki / mengayuh sepeda
+                {t.helpCtrlWalk}
               </li>
               <li>
                 <span>
                   <kbd>Shift</kbd>
                 </span>
-                Berlari (nonaktif saat membawa muatan berat)
+                {t.helpCtrlSprint}
               </li>
               <li>
                 <span>
                   <kbd>Space</kbd>
                 </span>
-                Melompat
+                {t.helpCtrlJump}
               </li>
               <li>
                 <span>
                   <kbd>Mouse</kbd>
                 </span>
-                Memutar kamera / melihat sekitar
+                {t.helpCtrlLook}
               </li>
               <li>
                 <span>
                   <kbd>Scroll</kbd>
                 </span>
-                Zoom kamera orang ke-3
+                {t.helpCtrlZoom}
               </li>
               <li>
                 <span>
                   <kbd>E</kbd>
                 </span>
-                Naik / turun transit, pinjam sepeda, beli kopi (Rp5.000)
+                {t.helpCtrlE}
               </li>
               <li>
                 <span>
                   <kbd>T</kbd>
                 </span>
-                Percepat waktu tunggu di halte (×5)
+                {t.helpCtrlT}
               </li>
               <li>
                 <span>
                   <kbd>X</kbd>
                 </span>
-                Batalkan rencana perjalanan atau menunggu
+                {t.helpCtrlX}
               </li>
               <li>
                 <span>
                   <kbd>J</kbd> / <kbd>K</kbd>
                 </span>
-                Misi Harian / Evaluasi &amp; Kebijakan Provinsi
+                {t.helpCtrlJK}
               </li>
               <li>
                 <span>
                   <kbd>V</kbd> / <kbd>M</kbd>
                 </span>
-                Ganti kamera / Peta jaringan lengkap
+                {t.helpCtrlVM}
               </li>
               <li>
                 <span>
                   <kbd>H</kbd> / <kbd>N</kbd>
                 </span>
-                Bantuan / Bisukan suara ambient
+                {t.helpCtrlHN}
               </li>
               <li>
                 <span>
                   <kbd>Esc</kbd>
                 </span>
-                Tutup jendela / lepas kunci kursor
+                {t.helpCtrlEsc}
               </li>
             </ul>
           </section>
           <section>
-            <h3>Naik Transportasi &amp; Ekonomi</h3>
+            <h3>{t.helpTransitTitle}</h3>
             <ol className="help-steps">
-              <li>Dekati halte, Mesin Tiket, atau Gerbang Tiket stasiun sesuai lingkaran berwarna di lantai.</li>
-              <li>
-                Untuk Kereta (K1), MRT (M1/M2), dan LRT (L1), masuk lewat gedung stasiun → ruang tunggu → Mesin Tiket
-                (Tiket Terusan Harian Rp18.000 atau isi saldo) → Tap-In di Gerbang Tiket (<kbd>E</kbd>). Palang gerbang
-                benar-benar terkunci bila belum Tap-In, dan Tap-Out otomatis saat keluar.
-              </li>
-              <li>
-                Angkot desa (D1–D3) berfrekuensi jarang dan berhenti beroperasi pkl 19:00 kecuali diubah di menu Evaluasi (<kbd>K</kbd>).
-              </li>
-              <li>
-                Kerjakan Misi Harian (<kbd>J</kbd>) untuk penghasilan tambahan dan lihat perbandingan biaya vs mobil pribadi.
-              </li>
+              <li>{t.helpStep1}</li>
+              <li>{t.helpStep2}</li>
+              <li>{t.helpStep3}</li>
+              <li>{t.helpStep4}</li>
             </ol>
-            <h3>Sepeda Bersama</h3>
+            <h3>{t.helpBikeTitle}</h3>
             <p className="help-p">
-              Di dock hijau (<span className="inline-dot" style={{ background: '#22c55e' }} />) tekan <kbd>E</kbd>{' '}
-              untuk meminjam sepeda. Cocok untuk jarak awal/akhir (lebih lambat dari bus/trem, dan tidak bisa dipakai saat membawa muatan berat).
+              {t.helpBikePrefix}
+              <span className="inline-dot" style={{ background: '#22c55e' }} />
+              {t.helpBikeMid} <kbd>E</kbd> {t.helpBikeSuffix}
             </p>
-            <h3>Lin Transit</h3>
+            <h3>{t.helpLinesTitle}</h3>
             <ul className="line-list">
               {LINES.map((l) => (
                 <li key={l.id}>
                   <span className="legend-dot" style={{ background: l.color }} />
                   <b>{l.code}</b>
-                  <span>{l.name}</span>
+                  <span>{localizeLineName(l.code, l.name, lang)}</span>
                   <em>
-                    {MODE_TEXT[l.mode] ?? l.mode}
-                    {l.isLoop ? ' · lingkar' : ''}
+                    {modeLabel(l.mode, lang)}
+                    {l.isLoop ? t.helpLoop : ''}
                   </em>
                 </li>
               ))}
@@ -1295,14 +1393,12 @@ function HelpOverlay({ onClose }: { onClose: () => void }) {
           </section>
         </div>
         <div className="help-footer">
-          <span>Progres, saldo, kebijakan, dan posisi terakhir tersimpan otomatis di peramban ini.</span>
+          <span>{t.helpFooter}</span>
           <button className="help-reset" onClick={() => resetProgress()}>
-            Reset progres
+            {t.helpReset}
           </button>
         </div>
       </div>
     </div>
   );
 }
-
-

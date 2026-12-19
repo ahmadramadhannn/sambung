@@ -1422,7 +1422,7 @@ export function decalMesh(gfx: Gfx, raw: RawGeo, fadeNear = 320, fadeFar = 520):
 export function canvasTexture(gl: GL, canvas: HTMLCanvasElement): Texture {
   // Uploading a canvas straight to the GPU can pick up garbled pixels while the GPU process is busy,
   // so read the raster back synchronously and upload it as a plain data texture instead.
-  const ctx = canvas.getContext('2d')!;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
   const w = canvas.width;
   const h = canvas.height;
   const src = ctx.getImageData(0, 0, w, h).data;

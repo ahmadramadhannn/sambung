@@ -312,6 +312,7 @@ export class GameEngine {
       height: window.innerHeight,
       dpr: Math.min(window.devicePixelRatio || 1, 1.5),
       antialias: true,
+      alpha: false,
       powerPreference: 'high-performance',
     });
     this.gl = this.renderer.gl;

@@ -31,23 +31,39 @@ const ZONE_COLORS: Record<ZoneKind, [number, number]> = {
   lake: [0x1c3f56, 0.45],
 };
 
+const COLOR_CACHE = new Map<number, string>();
+const MIN_FRAME_MS = 1000 / 30;
+const TWO_PI = Math.PI * 2;
+const ARROW_LOGICAL_SIZE = 20;
+
 function css(hex: number, alpha = 1): string {
-  const r = (hex >> 16) & 255;
-  const g = (hex >> 8) & 255;
-  const b = hex & 255;
-  return alpha >= 1 ? `rgb(${r},${g},${b})` : `rgba(${r},${g},${b},${alpha})`;
+  if (alpha >= 1) {
+    let cached = COLOR_CACHE.get(hex);
+    if (!cached) {
+      cached = `rgb(${(hex >> 16) & 255},${(hex >> 8) & 255},${hex & 255})`;
+      COLOR_CACHE.set(hex, cached);
+    }
+    return cached;
+  }
+  return `rgba(${(hex >> 16) & 255},${(hex >> 8) & 255},${hex & 255},${alpha})`;
 }
 
 /**
- * Canvas2D minimap. The static layer (background, zones, water, roads, blocks, lines,
- * stops, labels) is pre-rendered once to an offscreen canvas; each frame only the route,
- * vehicles and player arrow are redrawn on top.
+ * Optimized Canvas2D minimap following MDN canvas best practices:
+ * - Opaque `{ alpha: false }` contexts (rounded corners handled by CSS)
+ * - Pre-rendered static base layer with cached `Path2D` line geometry
+ * - Pre-rendered player arrow sprite positioned via `setTransform` (no `save`/`restore` in hot loop)
+ * - Zero `clearRect` before full opaque base blit, cached color strings, batched strokes
+ * - Dirty-state check + 30fps cap + visibility pause; backing stores released on `destroy()`
  */
 export class Minimap {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
   private readonly base: HTMLCanvasElement;
+  private readonly arrow: HTMLCanvasElement;
+  private readonly arrowHalfPx: number;
   private readonly size: number;
+  private readonly dpr: number;
   private readonly detailed: boolean;
   private readonly scale: number;
   private readonly vehR: number;
@@ -56,13 +72,18 @@ export class Minimap {
   private readonly stopHits: { id: string; x: number; y: number }[] = [];
   private readonly world: WorldData;
   private readonly onClick: (e: MouseEvent) => void;
+  private readonly vehicleGroups = new Map<number, number[]>();
   private raf = 0;
   private destroyed = false;
+  private lastDrawMs = -Infinity;
+  private lastSig = '';
 
   private constructor(
     canvas: HTMLCanvasElement,
     base: HTMLCanvasElement,
+    arrow: HTMLCanvasElement,
     size: number,
+    dpr: number,
     detailed: boolean,
     world: WorldData,
     getSource: () => MapSource,
@@ -70,10 +91,13 @@ export class Minimap {
   ) {
     this.canvas = canvas;
     this.base = base;
+    this.arrow = arrow;
     this.size = size;
+    this.dpr = dpr;
+    this.arrowHalfPx = arrow.width * 0.5;
     this.detailed = detailed;
     this.getSource = getSource;
-    this.ctx = canvas.getContext('2d')!;
+    this.ctx = canvas.getContext('2d', { alpha: false })!;
     this.world = world;
     this.scale = (size - this.pad * 2) / (WORLD.half * 2);
     this.vehR = detailed ? 4.5 : 3;
@@ -84,8 +108,7 @@ export class Minimap {
         for (const st of line.stops) {
           if (seen.has(st.name)) continue;
           seen.add(st.name);
-          const [sx, sy] = this.toMap(st.x, st.z);
-          this.stopHits.push({ id: st.id, x: sx, y: sy });
+          this.stopHits.push({ id: st.id, x: this.mapX(st.x), y: this.mapY(st.z) });
         }
       }
     }
@@ -111,12 +134,35 @@ export class Minimap {
       this.canvas.style.cursor = 'crosshair';
     }
 
-    const tick = () => {
+    const tick = (now: number) => {
       if (this.destroyed) return;
-      this.drawDynamic();
       this.raf = requestAnimationFrame(tick);
+      if (document.hidden || now - this.lastDrawMs < MIN_FRAME_MS) return;
+      this.drawDynamic(now);
     };
     this.raf = requestAnimationFrame(tick);
+  }
+
+  private static createArrowSprite(dpr: number): HTMLCanvasElement {
+    const px = Math.ceil(ARROW_LOGICAL_SIZE * dpr);
+    const arrow = document.createElement('canvas');
+    arrow.width = px;
+    arrow.height = px;
+    const actx = arrow.getContext('2d')!;
+    actx.setTransform(dpr, 0, 0, dpr, px * 0.5, px * 0.5);
+    actx.beginPath();
+    actx.moveTo(0, -8);
+    actx.lineTo(5.5, 6);
+    actx.lineTo(0, 3);
+    actx.lineTo(-5.5, 6);
+    actx.closePath();
+    actx.fillStyle = css(0x38bdf8);
+    actx.fill();
+    actx.strokeStyle = css(0xffffff);
+    actx.lineWidth = 1.5;
+    actx.lineJoin = 'round';
+    actx.stroke();
+    return arrow;
   }
 
   static async create(
@@ -128,139 +174,155 @@ export class Minimap {
     onStopPick?: (stopId: string) => void,
   ): Promise<Minimap> {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.round(size * dpr);
+    const h = Math.round(size * dpr);
+
     const canvas = document.createElement('canvas');
-    canvas.width = Math.round(size * dpr);
-    canvas.height = Math.round(size * dpr);
+    canvas.width = w;
+    canvas.height = h;
     canvas.style.width = `${size}px`;
     canvas.style.height = `${size}px`;
 
     const base = document.createElement('canvas');
-    base.width = canvas.width;
-    base.height = canvas.height;
-    const bctx = base.getContext('2d')!;
-    bctx.scale(dpr, dpr);
-    const mm = new Minimap(canvas, base, size, detailed, world, getSource, onStopPick);
+    base.width = w;
+    base.height = h;
+    const bctx = base.getContext('2d', { alpha: false })!;
+    bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const arrow = Minimap.createArrowSprite(dpr);
+    const mm = new Minimap(canvas, base, arrow, size, dpr, detailed, world, getSource, onStopPick);
     mm.paintBase(bctx, size);
+    mm.drawDynamic(performance.now(), true);
     mount.appendChild(canvas);
     return mm;
   }
 
-  private toMap(x: number, z: number): [number, number] {
-    return [this.pad + (x + WORLD.half) * this.scale, this.pad + (z + WORLD.half) * this.scale];
+  private mapX(x: number): number {
+    return this.pad + (x + WORLD.half) * this.scale;
+  }
+
+  private mapY(z: number): number {
+    return this.pad + (z + WORLD.half) * this.scale;
   }
 
   private paintBase(ctx: CanvasRenderingContext2D, size: number) {
     const detailed = this.detailed;
-    ctx.beginPath();
-    ctx.roundRect(0, 0, size, size, 14);
-    ctx.fillStyle = css(0x0b1220, 0.9);
-    ctx.fill();
-    ctx.strokeStyle = css(0x334155, 0.9);
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
+    // Fully opaque fill so { alpha: false } skips outer alpha blending; CSS handles rounded corners.
+    ctx.fillStyle = '#0b1220';
+    ctx.fillRect(0, 0, size, size);
 
     // countryside & remote zones
     for (const z of this.world.zones) {
-      const [x0, y0] = this.toMap(z.x0, z.z0);
-      const [x1, y1] = this.toMap(z.x1, z.z1);
+      const x0 = Math.round(this.mapX(z.x0)) + 1;
+      const y0 = Math.round(this.mapY(z.z0)) + 1;
+      const x1 = Math.round(this.mapX(z.x1)) - 1;
+      const y1 = Math.round(this.mapY(z.z1)) - 1;
       const [col, alpha] = ZONE_COLORS[z.kind];
       ctx.fillStyle = css(col, alpha);
       ctx.beginPath();
-      ctx.roundRect(x0 + 1, y0 + 1, x1 - x0 - 2, y1 - y0 - 2, detailed ? 6 : 3);
+      ctx.roundRect(x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0), detailed ? 6 : 3);
       ctx.fill();
     }
 
     // river & lake
     if (this.world.river.length >= 2) {
-      ctx.beginPath();
+      const riverPath = new Path2D();
       this.world.river.forEach(([rx, rz], i) => {
-        const [mx, my] = this.toMap(rx, rz);
-        if (i === 0) ctx.moveTo(mx, my);
-        else ctx.lineTo(mx, my);
+        const mx = this.mapX(rx);
+        const my = this.mapY(rz);
+        if (i === 0) riverPath.moveTo(mx, my);
+        else riverPath.lineTo(mx, my);
       });
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.strokeStyle = css(0x1e6b8c, 0.9);
       ctx.lineWidth = Math.max(3, 34 * this.scale);
-      ctx.stroke();
+      ctx.stroke(riverPath);
     }
     {
       const lk = this.world.lake;
-      const [lx, ly] = this.toMap(lk.x, lk.z);
       ctx.beginPath();
-      ctx.ellipse(lx, ly, lk.rx * this.scale, lk.rz * this.scale, 0, 0, Math.PI * 2);
+      ctx.ellipse(this.mapX(lk.x), this.mapY(lk.z), lk.rx * this.scale, lk.rz * this.scale, 0, 0, TWO_PI);
       ctx.fillStyle = css(0x1e6b8c, 0.92);
       ctx.fill();
       if (lk.island) {
-        const [ix, iy] = this.toMap(lk.island.x, lk.island.z);
         ctx.beginPath();
-        ctx.arc(ix, iy, Math.max(2, lk.island.r * this.scale), 0, Math.PI * 2);
+        ctx.arc(this.mapX(lk.island.x), this.mapY(lk.island.z), Math.max(2, lk.island.r * this.scale), 0, TWO_PI);
         ctx.fillStyle = css(0x3a6b4f);
         ctx.fill();
       }
     }
 
-    // rural roads & dirt trails
+    // rural roads & dirt trails (integer snapped for crisp thin lines)
     for (const rd of this.world.ruralRoads) {
-      const [x0, y0] = this.toMap(rd.x0, rd.z0);
-      const [x1, y1] = this.toMap(rd.x1, rd.z1);
+      const x0 = Math.round(this.mapX(rd.x0));
+      const y0 = Math.round(this.mapY(rd.z0));
+      const x1 = Math.round(this.mapX(rd.x1));
+      const y1 = Math.round(this.mapY(rd.z1));
       ctx.fillStyle = rd.kind === 'paved' ? css(0x475569, 0.8) : css(0x786246, 0.75);
       ctx.fillRect(x0, y0, Math.max(1.2, x1 - x0), Math.max(1.2, y1 - y0));
     }
 
-    // urban blocks
+    // urban blocks (integer snapped)
     for (const b of this.world.blocks) {
-      const [x0, y0] = this.toMap(b.x0, b.z0);
-      const [x1, y1] = this.toMap(b.x1, b.z1);
+      const x0 = Math.round(this.mapX(b.x0));
+      const y0 = Math.round(this.mapY(b.z0));
+      const x1 = Math.round(this.mapX(b.x1));
+      const y1 = Math.round(this.mapY(b.z1));
       ctx.fillStyle = css(BLOCK_COLORS[b.kind], 0.95);
-      ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+      ctx.fillRect(x0, y0, Math.max(1, x1 - x0), Math.max(1, y1 - y0));
     }
 
+    // Cache Path2D per transit line so rail casing, main line, and dashes reuse the path
     ctx.lineJoin = 'round';
     for (const line of LINES) {
       const isRail = line.mode === 'mrt' || line.mode === 'lrt' || line.mode === 'train';
-      const drawPath = () => {
-        ctx.beginPath();
-        line.pts.forEach(([px, pz], i) => {
-          const [mx, my] = this.toMap(px, pz);
-          if (i === 0) ctx.moveTo(mx, my);
-          else ctx.lineTo(mx, my);
-        });
-        if (line.isLoop) ctx.closePath();
-      };
+      const path = new Path2D();
+      for (let i = 0; i < line.pts.length; i++) {
+        const [px, pz] = line.pts[i];
+        const mx = this.mapX(px);
+        const my = this.mapY(pz);
+        if (i === 0) path.moveTo(mx, my);
+        else path.lineTo(mx, my);
+      }
+      if (line.isLoop) path.closePath();
+
       if (isRail) {
-        drawPath();
         ctx.strokeStyle = css(0x0f172a, 0.85);
         ctx.lineWidth = detailed ? 5.0 : 3.4;
-        ctx.stroke();
+        ctx.stroke(path);
       }
-      drawPath();
       ctx.strokeStyle = css(line.colorHex, 0.95);
       ctx.lineWidth = detailed ? (isRail ? 3.2 : 2.6) : isRail ? 2.2 : 1.8;
-      ctx.stroke();
+      ctx.stroke(path);
       if (isRail && detailed) {
-        drawPath();
-        ctx.save();
         ctx.setLineDash([2, 5]);
         ctx.strokeStyle = css(0xffffff, 0.55);
         ctx.lineWidth = 1.6;
-        ctx.stroke();
-        ctx.restore();
+        ctx.stroke(path);
+        ctx.setLineDash([]);
       }
     }
 
+    // Batch stop white outline strokes in a single pass
+    const stopR = detailed ? 2.8 : 1.7;
+    const stopRingPath = new Path2D();
     for (const line of LINES) {
+      ctx.fillStyle = css(line.colorHex);
+      ctx.beginPath();
       for (const st of line.stops) {
-        const [sx, sy] = this.toMap(st.x, st.z);
-        ctx.beginPath();
-        ctx.arc(sx, sy, detailed ? 2.8 : 1.7, 0, Math.PI * 2);
-        ctx.fillStyle = css(line.colorHex);
-        ctx.fill();
-        ctx.strokeStyle = css(0xffffff, 0.9);
-        ctx.lineWidth = 1;
-        ctx.stroke();
+        const sx = this.mapX(st.x);
+        const sy = this.mapY(st.z);
+        ctx.moveTo(sx + stopR, sy);
+        ctx.arc(sx, sy, stopR, 0, TWO_PI);
+        stopRingPath.moveTo(sx + stopR, sy);
+        stopRingPath.arc(sx, sy, stopR, 0, TWO_PI);
       }
+      ctx.fill();
     }
+    ctx.strokeStyle = css(0xffffff, 0.9);
+    ctx.lineWidth = 1;
+    ctx.stroke(stopRingPath);
 
     if (detailed) {
       const boxes: { x0: number; y0: number; x1: number; y1: number }[] = [];
@@ -285,9 +347,9 @@ export class Minimap {
         ctx.lineJoin = 'round';
         ctx.strokeStyle = css(0x0b1220, 0.92);
         ctx.lineWidth = 3.2;
-        ctx.strokeText(text, pick.x, pick.y);
+        ctx.strokeText(text, Math.round(pick.x), Math.round(pick.y));
         ctx.fillStyle = fill;
-        ctx.fillText(text, pick.x, pick.y);
+        ctx.fillText(text, Math.round(pick.x), Math.round(pick.y));
         return true;
       };
 
@@ -297,13 +359,11 @@ export class Minimap {
           const key = st.name.toLowerCase();
           if (seen.has(key)) continue;
           seen.add(key);
-          const [sx, sy] = this.toMap(st.x, st.z);
-          drawLabel(st.name, sx, sy, '600 9.5px Inter, system-ui, sans-serif', css(0xf8fafc));
+          drawLabel(st.name, this.mapX(st.x), this.mapY(st.z), '600 9.5px Inter, system-ui, sans-serif', css(0xf8fafc));
         }
       }
       for (const lm of this.world.landmarks) {
         if (seen.has(lm.name.toLowerCase())) continue;
-        const [lx, ly] = this.toMap(lm.x, lm.z);
         const col =
           lm.kind === 'tower'
             ? 0x7dd3fc
@@ -312,67 +372,122 @@ export class Minimap {
               : lm.kind === 'remote' || lm.kind === 'forest' || lm.kind === 'lake' || lm.kind === 'plantation'
                 ? 0x5eead4
                 : 0xfde68a;
-        drawLabel(lm.name, lx, ly, '800 10px Inter, system-ui, sans-serif', css(col));
+        drawLabel(lm.name, this.mapX(lm.x), this.mapY(lm.z), '800 10px Inter, system-ui, sans-serif', css(col));
       }
     }
+
+    // Subtle crisp inset border inside the opaque backing
+    ctx.strokeStyle = css(0x334155, 0.9);
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(0.75, 0.75, size - 1.5, size - 1.5);
   }
 
-  private drawDynamic() {
-    const ctx = this.ctx;
-    const src = this.getSource();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-    ctx.drawImage(this.base, 0, 0);
-    const dpr = this.canvas.width / this.size;
-    ctx.scale(dpr, dpr);
+  private signature(src: MapSource): string {
+    const px = Math.round(this.mapX(src.x) * 2);
+    const py = Math.round(this.mapY(src.z) * 2);
+    const yaw = Math.round(src.yaw * 50);
+    let sig = `${px},${py},${yaw}|${src.route.length}`;
+    if (src.route.length > 0) {
+      sig += `,${src.route[0].color},${Math.round(src.route[0].x)},${Math.round(src.route[src.route.length - 1].z)}`;
+    }
+    for (let i = 0; i < src.vehicles.length; i++) {
+      const v = src.vehicles[i];
+      sig += `;${Math.round(this.mapX(v.x) * 2)},${Math.round(this.mapY(v.z) * 2)}`;
+    }
+    return sig;
+  }
 
-    ctx.lineCap = 'round';
-    for (let i = 0; i + 1 < src.route.length; i += 2) {
-      const a = src.route[i];
-      const b = src.route[i + 1];
-      const [ax, ay] = this.toMap(a.x, a.z);
-      const [bx, by] = this.toMap(b.x, b.z);
+  private drawDynamic(now: number, force = false) {
+    const src = this.getSource();
+    const sig = this.signature(src);
+    if (!force && sig === this.lastSig) {
+      this.lastDrawMs = now;
+      return;
+    }
+    this.lastSig = sig;
+    this.lastDrawMs = now;
+
+    const ctx = this.ctx;
+    const dpr = this.dpr;
+    // Direct opaque blit — no clearRect needed
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.drawImage(this.base, 0, 0);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    // Batched route glow & colored strokes
+    if (src.route.length >= 2) {
+      ctx.lineCap = 'round';
       ctx.beginPath();
-      ctx.moveTo(ax, ay);
-      ctx.lineTo(bx, by);
+      for (let i = 0; i + 1 < src.route.length; i += 2) {
+        const a = src.route[i];
+        const b = src.route[i + 1];
+        ctx.moveTo(this.mapX(a.x), this.mapY(a.z));
+        ctx.lineTo(this.mapX(b.x), this.mapY(b.z));
+      }
       ctx.strokeStyle = css(0xffffff, 0.22);
       ctx.lineWidth = 7;
       ctx.stroke();
-      ctx.beginPath();
-      ctx.moveTo(ax, ay);
-      ctx.lineTo(bx, by);
-      ctx.strokeStyle = css(a.color);
+
       ctx.lineWidth = 3;
-      ctx.stroke();
+      for (let i = 0; i + 1 < src.route.length; i += 2) {
+        const a = src.route[i];
+        const b = src.route[i + 1];
+        ctx.beginPath();
+        ctx.moveTo(this.mapX(a.x), this.mapY(a.z));
+        ctx.lineTo(this.mapX(b.x), this.mapY(b.z));
+        ctx.strokeStyle = css(a.color);
+        ctx.stroke();
+      }
     }
 
-    for (const v of src.vehicles) {
-      const [mx, my] = this.toMap(v.x, v.z);
-      ctx.beginPath();
-      ctx.arc(mx, my, this.vehR, 0, Math.PI * 2);
-      ctx.fillStyle = css(v.color);
-      ctx.fill();
+    // Group vehicles by color to minimize fillStyle swaps and batch white outline stroke
+    const vCount = src.vehicles.length;
+    if (vCount > 0) {
+      const r = this.vehR;
+      for (const arr of this.vehicleGroups.values()) arr.length = 0;
+      for (let i = 0; i < vCount; i++) {
+        const v = src.vehicles[i];
+        let bucket = this.vehicleGroups.get(v.color);
+        if (!bucket) {
+          bucket = [];
+          this.vehicleGroups.set(v.color, bucket);
+        }
+        bucket.push(this.mapX(v.x), this.mapY(v.z));
+      }
+      for (const [color, coords] of this.vehicleGroups) {
+        if (coords.length === 0) continue;
+        ctx.fillStyle = css(color);
+        ctx.beginPath();
+        for (let i = 0; i < coords.length; i += 2) {
+          const mx = coords[i];
+          const my = coords[i + 1];
+          ctx.moveTo(mx + r, my);
+          ctx.arc(mx, my, r, 0, TWO_PI);
+        }
+        ctx.fill();
+      }
       ctx.strokeStyle = css(0xffffff, 0.9);
       ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (const coords of this.vehicleGroups.values()) {
+        for (let i = 0; i < coords.length; i += 2) {
+          const mx = coords[i];
+          const my = coords[i + 1];
+          ctx.moveTo(mx + r, my);
+          ctx.arc(mx, my, r, 0, TWO_PI);
+        }
+      }
       ctx.stroke();
     }
 
-    const [px, py] = this.toMap(src.x, src.z);
-    ctx.save();
-    ctx.translate(px, py);
-    ctx.rotate(Math.PI - src.yaw);
-    ctx.beginPath();
-    ctx.moveTo(0, -8);
-    ctx.lineTo(5.5, 6);
-    ctx.lineTo(0, 3);
-    ctx.lineTo(-5.5, 6);
-    ctx.closePath();
-    ctx.fillStyle = css(0x38bdf8);
-    ctx.fill();
-    ctx.strokeStyle = css(0xffffff);
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
-    ctx.restore();
+    // Pre-rendered player arrow placed with setTransform (no save/restore or path rebuild)
+    const px = this.mapX(src.x);
+    const py = this.mapY(src.z);
+    const angle = Math.PI - src.yaw;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    ctx.setTransform(cos, sin, -sin, cos, px * dpr, py * dpr);
+    ctx.drawImage(this.arrow, -this.arrowHalfPx, -this.arrowHalfPx);
   }
 
   destroy() {
@@ -380,5 +495,12 @@ export class Minimap {
     cancelAnimationFrame(this.raf);
     this.canvas.removeEventListener('click', this.onClick);
     this.canvas.remove();
+    // Immediately release backing store memory per MDN canvas optimization guidelines
+    this.base.width = 0;
+    this.base.height = 0;
+    this.arrow.width = 0;
+    this.arrow.height = 0;
+    this.canvas.width = 0;
+    this.canvas.height = 0;
   }
 }

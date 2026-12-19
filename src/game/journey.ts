@@ -238,20 +238,20 @@ export function destinationOptions(fromId: string, opts?: PlanOptions): { id: st
   });
 }
 
-export function formatDuration(seconds: number): string {
+export function formatDuration(seconds: number, lang: 'id' | 'en' = 'id'): string {
   if (!Number.isFinite(seconds)) return '—';
-  if (seconds < 60) return `${Math.max(1, Math.round(seconds))} dtk`;
-  return `${Math.round(seconds / 60)} mnt`;
+  if (seconds < 60) return `${Math.max(1, Math.round(seconds))} ${lang === 'en' ? 'sec' : 'dtk'}`;
+  return `${Math.round(seconds / 60)} ${lang === 'en' ? 'min' : 'mnt'}`;
 }
 
 /** Short wait estimate including the ± prefix, e.g. "sebentar lagi", "±25 dtk", "±2 mnt". */
-export function formatEta(seconds: number): string {
+export function formatEta(seconds: number, lang: 'id' | 'en' = 'id'): string {
   if (!Number.isFinite(seconds)) return '—';
-  if (seconds < 10) return 'sebentar lagi';
-  if (seconds < 60) return `±${Math.round(seconds)} dtk`;
-  return `±${formatDuration(seconds)}`;
+  if (seconds < 10) return lang === 'en' ? 'arriving soon' : 'sebentar lagi';
+  if (seconds < 60) return `±${Math.round(seconds)} ${lang === 'en' ? 'sec' : 'dtk'}`;
+  return `±${formatDuration(seconds, lang)}`;
 }
 
-export function formatRupiah(value: number): string {
-  return `Rp${value.toLocaleString('id-ID')}`;
+export function formatRupiah(value: number, lang: 'id' | 'en' = 'id'): string {
+  return `Rp${value.toLocaleString(lang === 'en' ? 'en-US' : 'id-ID')}`;
 }
