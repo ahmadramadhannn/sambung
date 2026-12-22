@@ -306,7 +306,7 @@ export function createComfortSampler(world: WorldData, lines: readonly LineDef[]
   for (const sp of world.streetProps) {
     if (sp.kind === 'canopy' || sp.kind === 'village-shelter') {
       const overhangW =
-        sp.kind === 'village-shelter' ? (sp.style === 'trail' || sp.w <= 2.95 ? 3.85 : 4.75) : sp.w;
+        sp.kind === 'village-shelter' ? (sp.style === 'trail' || sp.w <= 2.95 ? sp.w + 0.95 : sp.w + 0.69) : sp.w;
       pushCover({
         x: sp.x,
         z: sp.z,

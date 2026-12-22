@@ -3107,14 +3107,15 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         // Raised monopitch corrugated-look steel shelter sloping gently toward the curb
         const roofSpan = w + 0.58;
         const slope = 0.08;
+        const trimDrop = Math.sin(slope) * roofSpan * 0.48;
         c.detail.add(boxGeo(len + 0.42, 0.1, roofSpan), L(0, beamY + 0.28, 0, 0, -slope), 0xcbd5e1);
-        c.detail.add(boxGeo(len + 0.48, 0.06, 0.18), L(0, beamY + 0.49, roofSpan * 0.48), accent);
-        c.detail.add(boxGeo(len + 0.48, 0.06, 0.18), L(0, beamY + 0.09, -roofSpan * 0.48), accent);
+        c.detail.add(boxGeo(len + 0.48, 0.06, 0.18), L(0, beamY + 0.29 + trimDrop, roofSpan * 0.48), accent);
+        c.detail.add(boxGeo(len + 0.48, 0.06, 0.18), L(0, beamY + 0.29 - trimDrop, -roofSpan * 0.48), accent);
         c.detail.add(boxGeo(len - 1.2, 0.04, 0.2), L(0, beamY - 0.05, 0), 0xfff3c9, 0.65);
       } else {
         // Grand double-pitched tropical gable roof raised high above the sidewalk (cool reflective deck + district ridge)
         const halfRun = w * 0.5 + 0.42;
-        const rise = 0.52;
+        const rise = halfRun * 0.193;
         const slope = Math.atan2(rise, halfRun);
         const panelDepth = Math.hypot(halfRun, rise);
         const eaveY = beamY + 0.16;
@@ -3185,7 +3186,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       const len = sp.len;
       const w = sp.w;
       const isTrail = sp.style === 'trail' || w <= 2.95;
-      const roofW = isTrail ? 3.85 : 4.75;
+      const roofW = isTrail ? w + 0.95 : w + 0.69;
       const postH = isTrail ? 4.15 : 4.55;
       const tileCol = sp.accent ?? 0xa8442e;
       const woodPost = 0x6b4a2f;
@@ -3227,7 +3228,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       }
 
       const halfRun = roofW * 0.5 + 0.22;
-      const rise = isTrail ? 0.72 : 0.9;
+      const rise = isTrail ? 0.72 : halfRun * 0.347;
       const slope = Math.atan2(rise, halfRun);
       const panelDepth = Math.hypot(halfRun, rise);
 

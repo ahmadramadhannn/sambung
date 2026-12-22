@@ -4,7 +4,7 @@ export const WORLD = {
   roadHalf: 6,
   roads: [-360, -240, -120, 0, 120, 240, 360],
   slabSize: 108,
-  slabInset: 4,
+  slabInset: 6,
   slabH: 0.14,
   ruralSlabH: 0.1,
   trailLift: 0.07,
