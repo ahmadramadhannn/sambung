@@ -525,6 +525,7 @@ export interface InstancedData {
   count: number;
   setMatrix(i: number, m: Mat4): void;
   setColor(i: number, hex: number): void;
+  setColorRGB(i: number, r: number, g: number, b: number): void;
   setParam(i: number, a: number, b: number, c: number, d: number): void;
   flush(): void;
 }
@@ -570,6 +571,12 @@ export function makeInstanced(gl: GL, raw: RawGeo, count: number, withColor: boo
       colors[i * 3] = c[0];
       colors[i * 3 + 1] = c[1];
       colors[i * 3 + 2] = c[2];
+    },
+    setColorRGB(i, r, g, b) {
+      if (!colors) return;
+      colors[i * 3] = r;
+      colors[i * 3 + 1] = g;
+      colors[i * 3 + 2] = b;
     },
     setParam(i, a, b, c, d) {
       if (!params) return;

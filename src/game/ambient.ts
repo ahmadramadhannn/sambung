@@ -3,7 +3,7 @@ import { WORLD, getGroundY, resolveCircleObb, resolveCirclePoint, type WorldData
 import { LINES, elevatedRailY, type VehicleSim } from './transit';
 import { RIDE_FLOOR_Y, stopPeopleSpots } from './models';
 import { lineInfraGrade, type InfraConfig, type PolicyState } from './simulation';
-import { instancedMesh, makeInstanced, setLitMaterial, type Gfx, type InstancedData, type RawGeo } from './render';
+import { instancedMesh, lin3, makeInstanced, setLitMaterial, type Gfx, type InstancedData, type RawGeo } from './render';
 import { buildCyclistParts, buildPedArm, buildPedHead, buildPedLeg, buildPedTorso, NPC_CYC_RIG } from './npc';
 import { solve2Bone, solveArmTarget } from './rig';
 import { SIGNAL_INTERSECTIONS, getSignalPhase } from './signals';
@@ -19,6 +19,9 @@ const PANTS = [0x27324a, 0x3b4252, 0x4a4e69, 0x5c4033, 0x2d3748, 0x1e293b];
 const HAIR_KINDS = [0, 1, 2, 3, 4, 5];
 const HAIR_COLORS = [0x1f1f24, 0x3b2a20, 0x5a3b22, 0x111111, 0x6b4d32];
 const FRAMES = [0x22c55e, 0x0ea5e9, 0xf59e0b, 0xef4444, 0x64748b, 0x14b8a6];
+
+type RGB = [number, number, number];
+const rgbOf = (hex: number): RGB => lin3(hex).slice(0, 3) as RGB;
 
 const PED_INSET = 1.7;
 // pull paths off the boulevard / MRT-corridor edges so walkers clear the street-tree rows at ±8.1
@@ -151,10 +154,6 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
   const gl = gfx.gl;
   const rng = mulberry32(20261216);
   const pickHex = (palette: number[]) => palette[Math.floor(rng() * palette.length) % palette.length];
-  const zero = new Mat4();
-  zero[0] = 0;
-  zero[5] = 0;
-  zero[10] = 0;
 
   // ---------- pedestrians on block sidewalks ----------
   const makeLoop = (x0: number, z0: number, x1: number, z1: number): PedLoop => {
@@ -393,27 +392,18 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
   const armLD = addLayer(armPart, TOTAL);
   const armRD = addLayer(armPart, TOTAL);
   const pedHead = new Array<number>(TOTAL).fill(0);
-  const pedHeadSlot = new Array<number>(TOTAL).fill(0);
-  const pedHeadCounts = HAIR_KINDS.map(() => 0);
-  for (let i = 0; i < TOTAL; i++) {
-    const variant = i % HAIR_KINDS.length;
-    pedHead[i] = variant;
-    pedHeadSlot[i] = pedHeadCounts[variant]++;
-  }
-  const headDs = headParts.map((p, v) => addLayer(p, pedHeadCounts[v]));
+  for (let i = 0; i < TOTAL; i++) pedHead[i] = i % HAIR_KINDS.length;
+  // every head variant layer is sized for the whole crowd so active people can be packed
+  // densely into the front of each instance buffer, independent of their hair variant
+  const headDs = headParts.map((p) => addLayer(p, TOTAL));
   const pedBodyData: InstancedData[] = [torsoD, legLD, legRD, armLD, armRD];
-
+  const outfits: { jacket: RGB; pants: RGB; hair: RGB }[] = [];
   for (let i = 0; i < TOTAL; i++) {
-    const jacket = pickHex(JACKETS);
-    const pants = pickHex(PANTS);
-    const variant = pedHead[i];
-    const hair = HAIR_COLORS[i % HAIR_COLORS.length];
-    torsoD.setColor(i, jacket);
-    armLD.setColor(i, jacket);
-    armRD.setColor(i, jacket);
-    legLD.setColor(i, pants);
-    legRD.setColor(i, pants);
-    headDs[variant].setColor(pedHeadSlot[i], hair);
+    outfits.push({
+      jacket: rgbOf(pickHex(JACKETS)),
+      pants: rgbOf(pickHex(PANTS)),
+      hair: rgbOf(HAIR_COLORS[i % HAIR_COLORS.length]),
+    });
   }
 
   // ---------- cyclists on the boulevard bike lanes ----------
@@ -428,9 +418,7 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
   const footD = addLayer(cycGeo.foot, CYCLISTS * 2);
   const upperArmD = addLayer(cycGeo.upperArm, CYCLISTS * 2);
   const forearmD = addLayer(cycGeo.forearm, CYCLISTS * 2);
-  const cycHeadCounts = HAIR_KINDS.map(() => 0);
-  for (let i = 0; i < CYCLISTS; i++) cycHeadCounts[(i + 2) % HAIR_KINDS.length]++;
-  const riderHeadDs = HAIR_KINDS.map((v) => addLayer(buildPedHead(v), cycHeadCounts[v]));
+  const riderHeadDs = HAIR_KINDS.map((v) => addLayer(buildPedHead(v), CYCLISTS));
   const bikeSingleData: InstancedData[] = [frameD, crankD, upperD];
   const bikePairedData: InstancedData[] = [wheelD, pedalD, thighD, shinD, footD, upperArmD, forearmD];
 
@@ -448,28 +436,14 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
     });
   }
   const cycHead = new Array<number>(CYCLISTS).fill(0);
-  const cycHeadSlot = new Array<number>(CYCLISTS).fill(0);
-  const cycSlotCounters = HAIR_KINDS.map(() => 0);
+  const cycOutfits: { frame: RGB; jacket: RGB; pants: RGB; hair: RGB }[] = [];
   cyclists.forEach((_, i) => {
-    const variant = (i + 2) % HAIR_KINDS.length;
-    cycHead[i] = variant;
-    cycHeadSlot[i] = cycSlotCounters[variant]++;
+    cycHead[i] = (i + 2) % HAIR_KINDS.length;
     const jacket = pickHex(JACKETS);
     const pants = pickHex(PANTS);
-    frameD.setColor(i, pickHex(FRAMES));
-    crankD.setColor(i, 0xffffff);
-    upperD.setColor(i, jacket);
-    riderHeadDs[variant].setColor(cycHeadSlot[i], pickHex(HAIR_COLORS));
-    for (let s = 0; s < 2; s++) {
-      const slot = i * 2 + s;
-      wheelD.setColor(slot, 0xffffff);
-      pedalD.setColor(slot, 0xffffff);
-      footD.setColor(slot, 0xffffff);
-      thighD.setColor(slot, pants);
-      shinD.setColor(slot, pants);
-      upperArmD.setColor(slot, jacket);
-      forearmD.setColor(slot, jacket);
-    }
+    const frame = pickHex(FRAMES);
+    const hair = pickHex(HAIR_COLORS);
+    cycOutfits.push({ frame: rgbOf(frame), jacket: rgbOf(jacket), pants: rgbOf(pants), hair: rgbOf(hair) });
   });
 
   // ---------- per-frame transforms ----------
@@ -498,6 +472,24 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
   const headLocal = new Mat4();
   const bodyLocal = new Mat4();
 
+  // Instance slots are compacted per frame: only entities inside RANGE get a slot, so the GPU
+  // never transforms hundreds of off-screen crowd matrices. Outfit colours travel with the slot.
+  let bodyCount = 0;
+  const headCounts = HAIR_KINDS.map(() => 0);
+  const allocPed = (idx: number) => {
+    const slot = bodyCount++;
+    const variant = pedHead[idx];
+    const hslot = headCounts[variant]++;
+    const o = outfits[idx];
+    torsoD.setColorRGB(slot, o.jacket[0], o.jacket[1], o.jacket[2]);
+    armLD.setColorRGB(slot, o.jacket[0], o.jacket[1], o.jacket[2]);
+    armRD.setColorRGB(slot, o.jacket[0], o.jacket[1], o.jacket[2]);
+    legLD.setColorRGB(slot, o.pants[0], o.pants[1], o.pants[2]);
+    legRD.setColorRGB(slot, o.pants[0], o.pants[1], o.pants[2]);
+    headDs[variant].setColorRGB(hslot, o.hair[0], o.hair[1], o.hair[2]);
+    return { slot, variant, hslot };
+  };
+
   const updatePeds = (dt: number, camX: number, camZ: number) => {
     for (let i = 0; i < NP; i++) {
       const p = peds[i];
@@ -506,14 +498,11 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
       p.x = pt.x;
       p.z = pt.z;
       if (Math.abs(pt.x - camX) > RANGE || Math.abs(pt.z - camZ) > RANGE) {
-        if (!p.hidden) {
-          p.hidden = true;
-          for (const d of pedBodyData) d.setMatrix(i, zero);
-          headDs[pedHead[i]].setMatrix(pedHeadSlot[i], zero);
-        }
+        p.hidden = true;
         continue;
       }
       p.hidden = false;
+      const { slot, variant, hslot } = allocPed(i);
       const targetYaw = Math.atan2(pt.dx * p.dir, pt.dz * p.dir);
       let d = targetYaw - p.yaw;
       while (d > Math.PI) d -= Math.PI * 2;
@@ -531,25 +520,23 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
       posL.set(0, 0.76 + bob, 0);
       torsoLocal.compose(qLocal, posL, one);
       torsoLocal.multiply(root, torsoLocal);
-      torsoD.setMatrix(i, torsoLocal);
+      torsoD.setMatrix(slot, torsoLocal);
 
       // head carries the same bob plus a subtle stride sway
       qLocal.fromAxisAngle(xAxis, Math.sin(p.phase * 2) * 0.012);
       posL.set(0, bob, 0);
       headLocal.compose(qLocal, posL, one);
       headLocal.multiply(root, headLocal);
-      headDs[pedHead[i]].setMatrix(pedHeadSlot[i], headLocal);
+      headDs[variant].setMatrix(hslot, headLocal);
 
       const swing = Math.sin(p.phase) * 0.62;
       const armSwing = swing * 0.72;
       qLocal.identity();
-      setSwing(legLD, i, -0.105, 0.78, 0, swing);
-      setSwing(legRD, i, 0.105, 0.78, 0, -swing);
-      setSwing(armLD, i, -0.265, 1.38 + bob, 0, -armSwing);
-      setSwing(armRD, i, 0.265, 1.38 + bob, 0, armSwing);
+      setSwing(legLD, slot, -0.105, 0.78, 0, swing);
+      setSwing(legRD, slot, 0.105, 0.78, 0, -swing);
+      setSwing(armLD, slot, -0.265, 1.38 + bob, 0, -armSwing);
+      setSwing(armRD, slot, 0.265, 1.38 + bob, 0, armSwing);
     }
-    for (const d of pedBodyData) d.flush();
-    for (const d of headDs) d.flush();
   };
 
   const cycEuler = new Euler(0, 0, 0, 'YXZ');
@@ -560,24 +547,36 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
   const partMat2 = new Mat4();
 
   const updateCyclists = (dt: number, camX: number, camZ: number) => {
+    let cycCount = 0;
+    const headCount = HAIR_KINDS.map(() => 0);
     for (let i = 0; i < CYCLISTS; i++) {
       const c = cyclists[i];
       c.x += c.dir * c.speed * dt;
       if (c.x > BIKE_END) c.x -= BIKE_END * 2;
       if (c.x < -BIKE_END) c.x += BIKE_END * 2;
       if (Math.abs(c.x - camX) > RANGE || Math.abs(c.z - camZ) > RANGE) {
-        if (!c.hidden) {
-          c.hidden = true;
-          for (const d of bikeSingleData) d.setMatrix(i, zero);
-          for (const d of bikePairedData) {
-            d.setMatrix(i * 2, zero);
-            d.setMatrix(i * 2 + 1, zero);
-          }
-          riderHeadDs[cycHead[i]].setMatrix(cycHeadSlot[i], zero);
-        }
+        c.hidden = true;
         continue;
       }
       c.hidden = false;
+      const slot = cycCount++;
+      const variant = cycHead[i];
+      const hslot = headCount[variant]++;
+      const o = cycOutfits[i];
+      frameD.setColorRGB(slot, o.frame[0], o.frame[1], o.frame[2]);
+      crankD.setColorRGB(slot, 1, 1, 1);
+      upperD.setColorRGB(slot, o.jacket[0], o.jacket[1], o.jacket[2]);
+      riderHeadDs[variant].setColorRGB(hslot, o.hair[0], o.hair[1], o.hair[2]);
+      for (let s = 0; s < 2; s++) {
+        const pslot = slot * 2 + s;
+        wheelD.setColorRGB(pslot, 1, 1, 1);
+        pedalD.setColorRGB(pslot, 1, 1, 1);
+        footD.setColorRGB(pslot, 1, 1, 1);
+        thighD.setColorRGB(pslot, o.pants[0], o.pants[1], o.pants[2]);
+        shinD.setColorRGB(pslot, o.pants[0], o.pants[1], o.pants[2]);
+        upperArmD.setColorRGB(pslot, o.jacket[0], o.jacket[1], o.jacket[2]);
+        forearmD.setColorRGB(pslot, o.jacket[0], o.jacket[1], o.jacket[2]);
+      }
       const s = Math.min(1, Math.max(0, (BIKE_END - Math.abs(c.x)) / 14));
       c.phase += dt * c.speed * 1.15;
       c.wheelAngle += dt * (c.speed / NPC_CYC_RIG.wheelR);
@@ -594,25 +593,25 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
       posL.set(0, 0, 0);
       bodyLocal.compose(qLocal, posL, one);
       bodyLocal.multiply(root, bodyLocal);
-      frameD.setMatrix(i, bodyLocal);
+      frameD.setMatrix(slot, bodyLocal);
 
       // spinning upright wheels
       qLocal.fromAxisAngle(xAxis, c.wheelAngle);
       posL.set(0, NPC_CYC_RIG.wheelR, -NPC_CYC_RIG.wheelZ);
       local.compose(qLocal, posL, one);
       local.multiply(bodyLocal, local);
-      wheelD.setMatrix(i * 2, local);
+      wheelD.setMatrix(slot * 2, local);
       posL.set(0, NPC_CYC_RIG.wheelR, NPC_CYC_RIG.wheelZ);
       local.compose(qLocal, posL, one);
       local.multiply(bodyLocal, local);
-      wheelD.setMatrix(i * 2 + 1, local);
+      wheelD.setMatrix(slot * 2 + 1, local);
 
       // crankset rotating around bottom bracket
       qLocal.fromAxisAngle(xAxis, c.phase);
       posL.set(0, NPC_CYC_RIG.bracketY, NPC_CYC_RIG.bracketZ);
       local.compose(qLocal, posL, one);
       local.multiply(bodyLocal, local);
-      crankD.setMatrix(i, local);
+      crankD.setMatrix(slot, local);
 
       // rider pelvis/torso leaning forward over handlebars
       const bob = Math.sin(c.phase * 2) * 0.008;
@@ -626,7 +625,7 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
       posL.set(0, hipsY, hipsZ);
       local.compose(qTorso, posL, one);
       torsoLocal.multiply(bodyLocal, local);
-      upperD.setMatrix(i, torsoLocal);
+      upperD.setMatrix(slot, torsoLocal);
 
       // head pivots cleanly at torso collar so neck connects seamlessly without drifting
       const headPitch = -torsoPitch * 0.72 + 0.04;
@@ -641,12 +640,12 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
       posL.set(0, -NPC_CYC_RIG.headOriginY, 0);
       local.compose(qLocal, posL, one);
       headLocal.multiply(headLocal, local);
-      riderHeadDs[cycHead[i]].setMatrix(cycHeadSlot[i], headLocal);
+      riderHeadDs[variant].setMatrix(hslot, headLocal);
 
       qTorsoInv.copy(qTorso).inverse();
       for (let sideIdx = 0; sideIdx < 2; sideIdx++) {
         const side = sideIdx === 0 ? -1 : 1;
-        const slot = i * 2 + sideIdx;
+        const pslot = slot * 2 + sideIdx;
         const pPhase = side < 0 ? c.phase : c.phase + Math.PI;
         const pedalY = NPC_CYC_RIG.bracketY + NPC_CYC_RIG.crankR * Math.cos(pPhase);
         const pedalZ = NPC_CYC_RIG.bracketZ + NPC_CYC_RIG.crankR * Math.sin(pPhase);
@@ -656,7 +655,7 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
         posL.set(side * NPC_CYC_RIG.pedalX, pedalY, pedalZ);
         local.compose(qLocal, posL, one);
         local.multiply(bodyLocal, local);
-        pedalD.setMatrix(slot, local);
+        pedalD.setMatrix(pslot, local);
 
         // 2-bone leg IK from saddle hip to pedal surface
         const leg = solve2Bone(
@@ -671,20 +670,20 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
         posL.set(side * NPC_CYC_RIG.hipX, hipsY, hipsZ);
         local.compose(qLocal, posL, one);
         partMat.multiply(bodyLocal, local);
-        thighD.setMatrix(slot, partMat);
+        thighD.setMatrix(pslot, partMat);
 
         qLocal.fromAxisAngle(xAxis, leg.bend);
         posL.set(0, -NPC_CYC_RIG.thigh, 0);
         local.compose(qLocal, posL, one);
         partMat2.multiply(partMat, local);
-        shinD.setMatrix(slot, partMat2);
+        shinD.setMatrix(pslot, partMat2);
 
         const footPitch = 0.06 + 0.07 * Math.sin(pPhase + 0.6);
         qLocal.fromAxisAngle(xAxis, footPitch - (hipRx + leg.bend));
         posL.set(0, -NPC_CYC_RIG.shin, 0);
         local.compose(qLocal, posL, one);
         partMat.multiply(partMat2, local);
-        footD.setMatrix(slot, partMat);
+        footD.setMatrix(pslot, partMat);
 
         // 2-bone arm IK from torso shoulder to handlebar grip
         gripVec.set(side * NPC_CYC_RIG.gripX, NPC_CYC_RIG.gripY - hipsY, NPC_CYC_RIG.gripZ - hipsZ);
@@ -700,18 +699,27 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
         posL.set(side * NPC_CYC_RIG.armX, NPC_CYC_RIG.shoulderY, 0);
         local.compose(qLocal, posL, one);
         partMat.multiply(torsoLocal, local);
-        upperArmD.setMatrix(slot, partMat);
+        upperArmD.setMatrix(pslot, partMat);
 
         qLocal.fromAxisAngle(xAxis, -arm.bend);
         posL.set(0, -NPC_CYC_RIG.upperArm, 0);
         local.compose(qLocal, posL, one);
         partMat2.multiply(partMat, local);
-        forearmD.setMatrix(slot, partMat2);
+        forearmD.setMatrix(pslot, partMat2);
       }
     }
-    for (const d of bikeSingleData) d.flush();
-    for (const d of bikePairedData) d.flush();
-    for (const d of riderHeadDs) d.flush();
+    for (const d of bikeSingleData) {
+      d.geometry.setInstancedCount(cycCount);
+      d.flush();
+    }
+    for (const d of bikePairedData) {
+      d.geometry.setInstancedCount(cycCount * 2);
+      d.flush();
+    }
+    riderHeadDs.forEach((d, v) => {
+      d.geometry.setInstancedCount(headCount[v]);
+      d.flush();
+    });
   };
 
   const arrivedStops = new Set<string>();
@@ -798,8 +806,6 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
         visible = false;
       }
 
-      const variant = pedHead[idx];
-      const slot = pedHeadSlot[idx];
       const meta = stopMeta.get(c.stopId);
       if (meta) {
         const grade = lineInfraGrade({ id: meta.line.id, mode: meta.line.mode }, infra, policies);
@@ -812,14 +818,11 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
       }
       const inRange = visible && Math.abs(c.x - camX) <= RANGE && Math.abs(c.z - camZ) <= RANGE;
       if (!inRange) {
-        if (!c.zeroed) {
-          c.zeroed = true;
-          for (const d of pedBodyData) d.setMatrix(idx, zero);
-          headDs[variant].setMatrix(slot, zero);
-        }
+        c.zeroed = true;
         continue;
       }
       c.zeroed = false;
+      const { slot, variant, hslot } = allocPed(idx);
 
       const walking = c.state === 'board' || c.state === 'arrive' || c.state === 'alight';
       let swing = 0;
@@ -847,7 +850,7 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
       posL.set(0, 0.76 + bob, 0);
       torsoLocal.compose(qLocal, posL, one);
       torsoLocal.multiply(root, torsoLocal);
-      torsoD.setMatrix(idx, torsoLocal);
+      torsoD.setMatrix(slot, torsoLocal);
 
       qLocal.fromAxisAngle(up, headYaw);
       qTilt.fromAxisAngle(xAxis, headTilt);
@@ -855,15 +858,13 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
       posL.set(0, bob, 0);
       headLocal.compose(qLocal, posL, one);
       headLocal.multiply(root, headLocal);
-      headDs[variant].setMatrix(slot, headLocal);
+      headDs[variant].setMatrix(hslot, headLocal);
 
-      setSwing(legLD, idx, -0.105, 0.78, 0, swing);
-      setSwing(legRD, idx, 0.105, 0.78, 0, -swing);
-      setSwing(armLD, idx, -0.265, 1.38 + bob, 0, -armSwing);
-      setSwing(armRD, idx, 0.265, 1.38 + bob, 0, armSwing);
+      setSwing(legLD, slot, -0.105, 0.78, 0, swing);
+      setSwing(legRD, slot, 0.105, 0.78, 0, -swing);
+      setSwing(armLD, slot, -0.265, 1.38 + bob, 0, -armSwing);
+      setSwing(armRD, slot, 0.265, 1.38 + bob, 0, armSwing);
     }
-    for (const d of pedBodyData) d.flush();
-    for (const d of headDs) d.flush();
   };
 
   const updateCrossWalkers = (dt: number, camX: number, camZ: number, signalTime: number) => {
@@ -905,14 +906,11 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
       }
 
       if (Math.abs(w.x - camX) > RANGE || Math.abs(w.z - camZ) > RANGE) {
-        if (!w.hidden) {
-          w.hidden = true;
-          for (const d of pedBodyData) d.setMatrix(idx, zero);
-          headDs[pedHead[idx]].setMatrix(pedHeadSlot[idx], zero);
-        }
+        w.hidden = true;
         continue;
       }
       w.hidden = false;
+      const { slot, variant, hslot } = allocPed(idx);
 
       const py = w.y === 0 || w.crossing ? getGroundY(world, w.x, w.z) : w.y;
       pos.set(w.x, py, w.z);
@@ -938,35 +936,52 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
       posL.set(0, 0.76 + bob, 0);
       torsoLocal.compose(qLocal, posL, one);
       torsoLocal.multiply(root, torsoLocal);
-      torsoD.setMatrix(idx, torsoLocal);
+      torsoD.setMatrix(slot, torsoLocal);
 
       qLocal.fromAxisAngle(up, headYaw);
       posL.set(0, bob, 0);
       headLocal.compose(qLocal, posL, one);
       headLocal.multiply(root, headLocal);
-      headDs[pedHead[idx]].setMatrix(pedHeadSlot[idx], headLocal);
+      headDs[variant].setMatrix(hslot, headLocal);
 
-      setSwing(legLD, idx, -0.105, 0.78, 0, swing);
-      setSwing(legRD, idx, 0.105, 0.78, 0, -swing);
-      setSwing(armLD, idx, -0.265, 1.38 + bob, 0, -armSwing);
-      setSwing(armRD, idx, 0.265, 1.38 + bob, 0, armSwing);
+      setSwing(legLD, slot, -0.105, 0.78, 0, swing);
+      setSwing(legRD, slot, 0.105, 0.78, 0, -swing);
+      setSwing(armLD, slot, -0.265, 1.38 + bob, 0, -armSwing);
+      setSwing(armRD, slot, 0.265, 1.38 + bob, 0, armSwing);
     }
-    for (const d of pedBodyData) d.flush();
-    for (const d of headDs) d.flush();
   };
 
-  updatePeds(0, 0, 0);
-  updateCommuters(0, 0, 0);
-  updateCrossWalkers(0, 0, 0, 0);
+  const updateWalkers = (
+    dt: number,
+    camX: number,
+    camZ: number,
+    infra?: InfraConfig,
+    policies?: PolicyState,
+    signalTime = 0,
+  ) => {
+    bodyCount = 0;
+    for (let v = 0; v < HAIR_KINDS.length; v++) headCounts[v] = 0;
+    updatePeds(dt, camX, camZ);
+    updateCommuters(dt, camX, camZ, infra, policies);
+    updateCrossWalkers(dt, camX, camZ, signalTime);
+    for (const d of pedBodyData) {
+      d.geometry.setInstancedCount(bodyCount);
+      d.flush();
+    }
+    headDs.forEach((d, v) => {
+      d.geometry.setInstancedCount(headCounts[v]);
+      d.flush();
+    });
+  };
+
+  updateWalkers(0, 0, 0);
   updateCyclists(0, 0, 0);
 
   return {
     update(dt, camX, camZ, infra, policies, signalTime = clock) {
       if (dt <= 0) return;
       clock += dt;
-      updatePeds(dt, camX, camZ);
-      updateCommuters(dt, camX, camZ, infra, policies);
-      updateCrossWalkers(dt, camX, camZ, signalTime);
+      updateWalkers(dt, camX, camZ, infra, policies, signalTime);
       updateCyclists(dt, camX, camZ);
     },
     resolveCollisions(px, pz, r) {
