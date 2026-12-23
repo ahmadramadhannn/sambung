@@ -7,6 +7,7 @@ import { instancedMesh, lin3, makeInstanced, setLitMaterial, type Gfx, type Inst
 import { buildCyclistParts, buildPedArm, buildPedHead, buildPedLeg, buildPedTorso, NPC_CYC_RIG } from './npc';
 import { solve2Bone, solveArmTarget } from './rig';
 import { SIGNAL_INTERSECTIONS, getSignalPhase } from './signals';
+import { VIEW } from './worldMeta';
 
 export interface Ambient {
   update(dt: number, camX: number, camZ: number, infra?: InfraConfig, policies?: PolicyState, signalTime?: number): void;
@@ -30,8 +31,14 @@ const OUTER_PEDS = 3;
 const INNER_PEDS = 1;
 const CYCLISTS = 18;
 const BIKE_END = 446;
-// walkers and riders beyond this range collapse to a point: invisible, and skipped by the CPU loop
-const RANGE = 230;
+// the lit shader discards fragments past VIEW.fadeEnd, so entities beyond a slightly smaller
+// radius are already invisible and can be skipped entirely (CPU loop and GPU instance draw)
+const RANGE = VIEW.fadeEnd - 4;
+const inRange = (x: number, z: number, camX: number, camZ: number) => {
+  const dx = x - camX;
+  const dz = z - camZ;
+  return dx * dx + dz * dz <= RANGE * RANGE;
+};
 
 function mulberry32(seed: number) {
   let a = seed >>> 0;
@@ -497,7 +504,7 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
       const pt = loopPoint(p.loop, p.s);
       p.x = pt.x;
       p.z = pt.z;
-      if (Math.abs(pt.x - camX) > RANGE || Math.abs(pt.z - camZ) > RANGE) {
+      if (!inRange(pt.x, pt.z, camX, camZ)) {
         p.hidden = true;
         continue;
       }
@@ -554,7 +561,7 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
       c.x += c.dir * c.speed * dt;
       if (c.x > BIKE_END) c.x -= BIKE_END * 2;
       if (c.x < -BIKE_END) c.x += BIKE_END * 2;
-      if (Math.abs(c.x - camX) > RANGE || Math.abs(c.z - camZ) > RANGE) {
+      if (!inRange(c.x, c.z, camX, camZ)) {
         c.hidden = true;
         continue;
       }
@@ -816,8 +823,8 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
       } else {
         c.y = getGroundY(world, c.x, c.z) + 0.12;
       }
-      const inRange = visible && Math.abs(c.x - camX) <= RANGE && Math.abs(c.z - camZ) <= RANGE;
-      if (!inRange) {
+      const show = visible && inRange(c.x, c.z, camX, camZ);
+      if (!show) {
         c.zeroed = true;
         continue;
       }
@@ -905,7 +912,7 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
         w.yaw += d * (1 - Math.exp(-8 * dt));
       }
 
-      if (Math.abs(w.x - camX) > RANGE || Math.abs(w.z - camZ) > RANGE) {
+      if (!inRange(w.x, w.z, camX, camZ)) {
         w.hidden = true;
         continue;
       }
