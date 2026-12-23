@@ -2230,7 +2230,10 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
     if (co.due()) await co.wait();
     const buildTies = (items: { m: Mat4; color: number }[]) => {
       if (!items.length) return null;
-      const tieData = makeInstanced(gl, boxGeo(2.75, 0.07, 0.3), items.length, true);
+      // sleepers sit flush on the ballast, so only their upward face is ever visible
+      const tieGeo = planeXZ(2.75, 0.3);
+      for (let i = 1; i < tieGeo.pos.length; i += 3) tieGeo.pos[i] += 0.035;
+      const tieData = makeInstanced(gl, tieGeo, items.length, true);
       items.forEach((t, i) => {
         tieData.setMatrix(i, t.m);
         tieData.setColor(i, t.color);
