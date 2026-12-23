@@ -628,7 +628,7 @@ function buildVehicleSigns(gfx: Gfx, line: LineDef): Mesh {
   const sideZ = Math.min(2.2, len / 2 - 1.45);
   gb.add(quad(2.5, 0.34, 1), trs(w / 2 + 0.02, bandY, sideZ, Math.PI / 2));
   gb.add(quad(2.5, 0.34, 1), trs(-(w / 2 + 0.02), bandY, sideZ, -Math.PI / 2));
-  const mesh = new Mesh(gl, { geometry: makeGeometry(gl, gb.build()), program: gfx.unlitTex, frustumCulled: true });
+  const mesh = new Mesh(gl, { geometry: makeGeometry(gl, gb.build(), { uv: true, tint: false }), program: gfx.unlitTex, frustumCulled: true });
   mesh.onBeforeRender(() => {
     gfx.unlitTex.uniforms.uTex.value = tex;
     gfx.unlitTex.uniforms.uFade.value = LED_FADE;

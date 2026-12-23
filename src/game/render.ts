@@ -463,13 +463,16 @@ export function tubeGeo(a: [number, number, number], b: [number, number, number]
 
 // ---------- GL geometry / instancing ----------
 
-export function makeGeometry(gl: GL, raw: RawGeo): Geometry {
+export function makeGeometry(gl: GL, raw: RawGeo, opts: { uv?: boolean; tint?: boolean } = {}): Geometry {
   const attrs: Record<string, any> = {
     position: { size: 3, data: new Float32Array(raw.pos) },
     normal: { size: 3, data: new Float32Array(raw.nor) },
-    uv: { size: 2, data: new Float32Array(raw.uv) },
-    aTint: { size: 4, data: new Float32Array(raw.col ?? new Array((raw.pos.length / 3) * 4).fill(0).map((_, i) => (i % 4 === 3 ? 0 : 1))) },
   };
+  // only the unlit texture shader samples uv; lit/building/unlit shaders ignore it
+  if (opts.uv) attrs.uv = { size: 2, data: new Float32Array(raw.uv) };
+  if (opts.tint !== false) {
+    attrs.aTint = { size: 4, data: new Float32Array(raw.col ?? new Array((raw.pos.length / 3) * 4).fill(0).map((_, i) => (i % 4 === 3 ? 0 : 1))) };
+  }
   if (raw.idx.length) {
     attrs.index = { data: raw.pos.length / 3 > 65535 ? new Uint32Array(raw.idx) : new Uint16Array(raw.idx) };
   }
@@ -537,7 +540,6 @@ export function makeInstanced(gl: GL, raw: RawGeo, count: number, withColor: boo
   const attrs: Record<string, any> = {
     position: { size: 3, data: new Float32Array(raw.pos) },
     normal: { size: 3, data: new Float32Array(raw.nor) },
-    uv: { size: 2, data: new Float32Array(raw.uv) },
     instanceMatrix: { size: 16, data: matrices, instanced: 1 },
   };
   if (raw.idx.length) {

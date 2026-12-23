@@ -459,8 +459,8 @@ export class GameEngine {
   }
 
   private buildRings() {
-    const geo = makeGeometry(this.gl, ringGeo(1.25, 1.62, 30));
-    const smallGeo = makeGeometry(this.gl, ringGeo(0.74, 1.0, 24));
+    const geo = makeGeometry(this.gl, ringGeo(1.25, 1.62, 30), { tint: false });
+    const smallGeo = makeGeometry(this.gl, ringGeo(0.74, 1.0, 24), { tint: false });
     const makeRing = (x: number, z: number, color: number, small = false, yOff = 0.07) => {
       const gy = getGroundY(this.world, x, z);
       const ring = new Mesh(this.gl, { geometry: small ? smallGeo : geo, program: this.gfx.unlit, renderOrder: 2 });
@@ -525,13 +525,13 @@ export class GameEngine {
 
   private buildGuideMarker() {
     const gl = this.gl;
-    const pillar = new Mesh(gl, { geometry: makeGeometry(gl, cylGeo(0.12, 0.12, 9, 10)), program: this.gfx.unlit, renderOrder: 3 });
+    const pillar = new Mesh(gl, { geometry: makeGeometry(gl, cylGeo(0.12, 0.12, 9, 10), { tint: false }), program: this.gfx.unlit, renderOrder: 3 });
     pillar.position.y = 4.5;
     pillar.onBeforeRender(() => {
       this.gfx.unlit.uniforms.uColor.value = this.guideColor;
       this.gfx.unlit.uniforms.uOpacity.value = 0.28;
     });
-    const arrow = new Mesh(gl, { geometry: makeGeometry(gl, cylGeo(0.85, 0, 1.5, 4)), program: this.gfx.unlit, renderOrder: 4 });
+    const arrow = new Mesh(gl, { geometry: makeGeometry(gl, cylGeo(0.85, 0, 1.5, 4), { tint: false }), program: this.gfx.unlit, renderOrder: 4 });
     arrow.onBeforeRender(() => {
       this.gfx.unlit.uniforms.uColor.value = this.guideColor;
       this.gfx.unlit.uniforms.uOpacity.value = 0.95;
@@ -570,7 +570,7 @@ export class GameEngine {
 
   private buildMissionBeacon() {
     const gl = this.gl;
-    const pillar = new Mesh(gl, { geometry: makeGeometry(gl, cylGeo(0.16, 0.22, 15, 10)), program: this.gfx.unlit, renderOrder: 3 });
+    const pillar = new Mesh(gl, { geometry: makeGeometry(gl, cylGeo(0.16, 0.22, 15, 10), { tint: false }), program: this.gfx.unlit, renderOrder: 3 });
     pillar.position.y = 7.5;
     pillar.onBeforeRender(() => {
       this.gfx.unlit.uniforms.uColor.value = this.missionBeaconColor;
@@ -580,7 +580,7 @@ export class GameEngine {
     const gemGeo = new GeoBuilder();
     gemGeo.add(cylGeo(0.02, 0.95, 1.05, 4), trs(0, 0.525, 0));
     gemGeo.add(cylGeo(0.95, 0.02, 1.05, 4), trs(0, -0.525, 0));
-    const gem = new Mesh(gl, { geometry: makeGeometry(gl, gemGeo.build()), program: this.gfx.unlit, renderOrder: 4 });
+    const gem = new Mesh(gl, { geometry: makeGeometry(gl, gemGeo.build(), { tint: false }), program: this.gfx.unlit, renderOrder: 4 });
     gem.onBeforeRender(() => {
       this.gfx.unlit.uniforms.uColor.value = this.missionBeaconColor;
       this.gfx.unlit.uniforms.uOpacity.value = 0.92;

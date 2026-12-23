@@ -609,7 +609,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
 
   // drawn after the opaque scene so depth testing rejects sky fragments the city already covers
   const sky = new Mesh(gl, {
-    geometry: makeGeometry(gl, sphereGeo(VIEW.skyRadius, 24, 14)),
+    geometry: makeGeometry(gl, sphereGeo(VIEW.skyRadius, 24, 14), { tint: false }),
     program: gfx.sky,
     frustumCulled: false,
     renderOrder: 50,
@@ -3537,7 +3537,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       if ((i & 63) === 63 && co.due()) await co.wait();
       gb.add(atlas.quad(signs[i]));
     }
-    const mesh = new Mesh(gl, { geometry: makeGeometry(gl, gb.build()), program: gfx.unlitTex, frustumCulled: false });
+    const mesh = new Mesh(gl, { geometry: makeGeometry(gl, gb.build(), { uv: true, tint: false }), program: gfx.unlitTex, frustumCulled: false });
     mesh.onBeforeRender(() => {
       gfx.unlitTex.uniforms.uTex.value = atlas.texture();
       gfx.unlitTex.uniforms.uFade.value = signFade;
@@ -3558,7 +3558,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
     if (!b.specs.length) continue;
     const gb = new GeoBuilder();
     for (const sp of b.specs) gb.add(atlas.quad(sp));
-    const mesh = new Mesh(gl, { geometry: makeGeometry(gl, gb.build()), program: gfx.unlitTex, frustumCulled: true });
+    const mesh = new Mesh(gl, { geometry: makeGeometry(gl, gb.build(), { uv: true, tint: false }), program: gfx.unlitTex, frustumCulled: true });
     mesh.onBeforeRender(() => {
       gfx.unlitTex.uniforms.uTex.value = atlas.texture();
       gfx.unlitTex.uniforms.uFade.value = signFade;
@@ -3573,7 +3573,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       if (co.due()) await co.wait();
       gb.add(artAtlas.quad(artSpecs[i]));
     }
-    const mesh = new Mesh(gl, { geometry: makeGeometry(gl, gb.build()), program: gfx.unlitTex, frustumCulled: false });
+    const mesh = new Mesh(gl, { geometry: makeGeometry(gl, gb.build(), { uv: true, tint: false }), program: gfx.unlitTex, frustumCulled: false });
     mesh.onBeforeRender(() => {
       gfx.unlitTex.uniforms.uTex.value = artAtlas.texture();
       gfx.unlitTex.uniforms.uFade.value = artFade;
@@ -3598,7 +3598,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       raw.uv.push(u0, v0, u1, v0, u1, v1, u0, v1);
       raw.idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
     }
-    const geo = makeGeometry(gl, raw);
+    const geo = makeGeometry(gl, raw, { uv: true, tint: false });
     const mesh = new Mesh(gl, { geometry: geo, program: gfx.unlitTex, frustumCulled: false });
     mesh.onBeforeRender(() => {
       gfx.unlitTex.uniforms.uTex.value = atlas.texture();
