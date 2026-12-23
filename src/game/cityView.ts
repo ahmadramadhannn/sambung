@@ -3454,7 +3454,9 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       pushLodAabb(mesh, c.pineBounds, VIEW.fadeEnd);
     }
     if (!c.detail.empty) {
-      const mesh = solid(gfx, c.detail.build(), 0xffffff, { castShadow: true });
+      // Buildings, trees and vehicles cast the readable shadows; chunk props are too big to
+      // cull against the small shadow frustum and would re-rasterize 40k+ triangles per chunk.
+      const mesh = solid(gfx, c.detail.build(), 0xffffff, { castShadow: false });
       setFade(mesh, gfx.lit, VIEW.detailFadeStart, VIEW.detailFar);
       scene.addChild(mesh);
       mesh.geometry.computeBoundingSphere();
