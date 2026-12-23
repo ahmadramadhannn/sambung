@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
 import { DAY_PASS_PRICE, TASKS, useGame } from './game/store';
 import type { GameEngine } from './game/engine';
 import { Minimap } from './game/minimap';
@@ -162,6 +162,91 @@ function MissionChip({
         {t.cancel}
       </button>
     </div>
+  );
+}
+
+function formatWayDist(m: number): string {
+  if (m >= 1000) return `${(m / 1000).toFixed(1)} km`;
+  return `${Math.max(5, Math.round(m / 5) * 5)} m`;
+}
+
+function StationWayfinding({ lang, ghostOpen }: { lang: 'id' | 'en'; ghostOpen: boolean }) {
+  const wf = useGame((s) => s.wayfinding);
+  if (!wf) return null;
+  const t = UI[lang];
+  const placed: { x: number; y: number; lane: number }[] = [];
+  const markers = wf.items.flatMap((item) => {
+    const sx = item.screenX;
+    const sy = item.screenY;
+    if (sx === undefined || sy === undefined) return [];
+    const down = sy < 0.34;
+    let lane = 0;
+    while (
+      placed.some((p) => p.lane === lane && Math.abs(p.y - sy) < 0.055 && Math.abs(p.x - sx) < 0.18)
+    ) {
+      lane += 1;
+    }
+    placed.push({ x: sx, y: sy, lane });
+    return [{ item, lane, down, sx, sy }];
+  });
+  return (
+    <>
+      <div className="way-marker-layer" aria-hidden="true">
+        {markers.map(({ item, lane, down, sx, sy }) => {
+          const shift = sx < 0.22 ? 'translateX(-6px)' : sx > 0.78 ? 'translateX(calc(-100% + 6px))' : 'translateX(-50%)';
+          const style = {
+            left: `${sx * 100}%`,
+            top: `${sy * 100}%`,
+            '--way-color': item.color,
+            '--way-lane': lane,
+          } as CSSProperties;
+          const tagStyle = { transform: shift } as CSSProperties;
+          return (
+            <div key={item.id} className={`way-marker${down ? ' way-marker-down' : ''}`} style={style}>
+              <span className="way-marker-tag" style={tagStyle} title={item.sub ? `${item.label} — ${item.sub}` : item.label}>
+                {item.label}
+              </span>
+              <span className="way-marker-pin" />
+            </div>
+          );
+        })}
+      </div>
+      {!ghostOpen && (
+        <div className="wayfinder-panel">
+          <div className="wayfinder-head">
+            <span className="wayfinder-tag">{t.wayfinderTag}</span>
+            <b className="wayfinder-zone">{wf.zoneName}</b>
+            <span className="wayfinder-level">{wf.level}</span>
+          </div>
+          <p className="wayfinder-hint">{wf.hint}</p>
+          <div className="wayfinder-grid">
+            {wf.items.map((item) => {
+              const style = { '--way-color': item.color } as CSSProperties;
+              return (
+                <div
+                  key={item.id}
+                  className="wayfinder-item"
+                  style={style}
+                  title={item.sub ? `${item.label} — ${item.sub}` : item.label}
+                >
+                  <span className="wayfinder-swatch" />
+                  <div className="wayfinder-text">
+                    <b>{item.label}</b>
+                    {item.sub && <em>{item.sub}</em>}
+                  </div>
+                  <span className="wayfinder-meta">
+                    <i className="wayfinder-arrow" style={{ transform: `rotate(${item.dir}rad)` }}>
+                      ↑
+                    </i>
+                    <span>{formatWayDist(item.distM)}</span>
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -365,6 +450,8 @@ export function GameHud({ engine }: { engine: GameEngine }) {
               </div>
             )}
           </div>
+
+          <StationWayfinding lang={lang} ghostOpen={!!ghostCarLast} />
 
           {perspective === 'first' && <div className="crosshair" />}
 

@@ -81,6 +81,7 @@ import {
 } from './rig';
 import { createGfx, cylGeo, GeoBuilder, lin3, makeGeometry, ringGeo, scale3, trs, type GameMesh, type Gfx, type GL } from './render';
 import { useGame, type FastTravelOffer, type PromptState, type RideState, type StopBoardEntry } from './store';
+import { buildWayZones, wayZoneLevel, type WayFeature, type WayStopSeed, type WayZone } from './wayfinding';
 import {
   activeCarTrafficRatio,
   activeFleetCount,
@@ -225,6 +226,9 @@ export class GameEngine {
   private missionBeaconKey = '';
   private stopBoardTimer = 0;
   private lastStopBoardKey = '';
+  private wayZones: WayZone[] = [];
+  private wayfindingTimer = 0;
+  private lastWayfindingKey = '';
   private readonly keys = new Set<string>();
   private readonly lookVec = new Vec3();
   private lastFrame = 0;
@@ -448,6 +452,7 @@ export class GameEngine {
     );
 
     this.buildRings();
+    this.buildWayfinding();
     this.buildGuideMarker();
     this.buildMissionBeacon();
     this.collectShadowCasters();
@@ -1715,6 +1720,8 @@ export class GameEngine {
     if (playing && !uiBlocked && !this.riding) this.updateInteractions();
     else if (playing && !uiBlocked && this.riding) this.updateRidingInteraction();
 
+    if (!playing || uiBlocked || this.riding) this.clearWayfinding();
+
     this.updateGuideMarker();
     this.updateMissionBeacon();
     this.updateModel(dt, latestSt.perspective === 'first');
@@ -1760,6 +1767,11 @@ export class GameEngine {
       if (this.stopBoardTimer <= 0) {
         this.stopBoardTimer = 0.28;
         this.syncStopBoard();
+      }
+      this.wayfindingTimer -= dt;
+      if (this.wayfindingTimer <= 0) {
+        this.wayfindingTimer = 0.08;
+        this.syncWayfinding();
       }
       this.locTimer -= dt;
       if (this.locTimer <= 0) {
@@ -2943,6 +2955,327 @@ export class GameEngine {
         if (!t.sawah && z.kind === 'sawah') st.completeTask('sawah');
       }
     }
+  }
+
+  private buildWayfinding() {
+    const dynamic: WayFeature[] = [];
+    const seeds: WayStopSeed[] = [];
+    for (const sv of this.stopViews) {
+      const s = sv.stop;
+      const key = s.name.toLowerCase();
+      const rail = isRailMode(s.mode);
+      const gy = getGroundY(this.world, s.x, s.z);
+      seeds.push({ key, name: s.name, x: s.x, z: s.z, rail });
+      if (rail) {
+        dynamic.push({
+          id: `stop-${s.id}`,
+          zoneKey: key,
+          kind: 'platform',
+          x: s.x,
+          y: gy + 1.9,
+          z: s.z,
+          label: { id: `Peron ${s.lineCode}`, en: `${s.lineCode} Platform` },
+          sub: { id: `Naik ke arah ${s.toward}`, en: `Board toward ${s.toward}` },
+          color: s.lineColor,
+          priority: 7,
+          lineCode: s.lineCode,
+          rail: true,
+        });
+      } else {
+        const label =
+          s.mode === 'tram'
+            ? { id: `Peron Tram ${s.lineCode}`, en: `${s.lineCode} Tram Platform` }
+            : s.mode === 'bus'
+              ? { id: `Halte Bus ${s.lineCode}`, en: `${s.lineCode} Bus Stop` }
+              : { id: `Halte Angkot ${s.lineCode}`, en: `${s.lineCode} Angkot Stop` };
+        dynamic.push({
+          id: `stop-${s.id}`,
+          zoneKey: key,
+          kind: s.mode === 'tram' ? 'platform' : 'stop',
+          x: s.x,
+          y: gy + 1.7,
+          z: s.z,
+          label,
+          sub: {
+            id: `Naik ke arah ${s.toward} · tanpa Tap-In`,
+            en: `Board toward ${s.toward} · no Tap-In`,
+          },
+          color: s.lineColor,
+          priority: 7,
+          lineCode: s.lineCode,
+          rail: false,
+        });
+      }
+    }
+    for (let i = 0; i < this.altStopViews.length; i++) {
+      const asv = this.altStopViews[i];
+      const s = asv.stop;
+      const key = s.name.toLowerCase();
+      const gy = getGroundY(this.world, asv.x, asv.z);
+      dynamic.push({
+        id: `alt-${i}-${s.id}`,
+        zoneKey: key,
+        kind: 'platform',
+        x: asv.x,
+        y: gy + 1.9,
+        z: asv.z,
+        label: { id: `Peron ${s.lineCode} · Jalur 2`, en: `${s.lineCode} Platform · Track 2` },
+        sub: { id: `Naik ke arah ${s.toward}`, en: `Board toward ${s.toward}` },
+        color: s.lineColor,
+        priority: 6,
+        lineCode: s.lineCode,
+        rail: isRailMode(s.mode),
+      });
+    }
+    for (const gv of this.gateViews) {
+      const s = gv.stop;
+      const key = s.name.toLowerCase();
+      const x = gv.ring.position.x;
+      const y = gv.ring.position.y + 1.1;
+      const z = gv.ring.position.z;
+      if (gv.role === 'in') {
+        dynamic.push({
+          id: `gate-in-${s.id}${gv.elevatedOnly ? '-elev' : ''}`,
+          zoneKey: key,
+          kind: 'entry',
+          x,
+          y,
+          z,
+          label: gv.elevatedOnly
+            ? { id: `Gerbang Masuk Layang ${s.lineCode}`, en: `${s.lineCode} Elevated Entry Gate` }
+            : { id: `Gerbang Masuk ${s.lineCode}`, en: `${s.lineCode} Entry Gate` },
+          sub: gv.elevatedOnly
+            ? { id: 'Tap-In langsung di peron layang', en: 'Tap-In directly at the elevated platform' }
+            : { id: 'Tap-In di sini sebelum ke peron', en: 'Tap-In here before heading to platforms' },
+          color: '#22c55e',
+          priority: 9,
+          lineCode: s.lineCode,
+          rail: true,
+        });
+      } else {
+        dynamic.push({
+          id: `gate-out-${s.id}`,
+          zoneKey: key,
+          kind: 'exit',
+          x,
+          y,
+          z,
+          label: { id: `Gerbang Keluar ${s.lineCode}`, en: `${s.lineCode} Exit Gate` },
+          sub: { id: 'Tap-Out saat keluar stasiun', en: 'Tap-Out when leaving the station' },
+          color: '#0ea5e9',
+          priority: 8,
+          lineCode: s.lineCode,
+          rail: true,
+        });
+      }
+    }
+    for (const tv of this.ticketViews) {
+      const s = tv.stop;
+      const key = s.name.toLowerCase();
+      dynamic.push({
+        id: `ticket-${s.id}`,
+        zoneKey: key,
+        kind: 'ticket',
+        x: tv.ring.position.x,
+        y: tv.ring.position.y + 1.0,
+        z: tv.ring.position.z,
+        label: { id: `Mesin Tiket ${s.lineCode}`, en: `${s.lineCode} Ticket Machine` },
+        sub: { id: 'Beli tiket / isi kartu sebelum Tap-In', en: 'Buy ticket / top up card before Tap-In' },
+        color: '#f59e0b',
+        priority: 7,
+        lineCode: s.lineCode,
+        rail: true,
+      });
+    }
+    this.wayZones = buildWayZones(this.world, seeds, dynamic);
+  }
+
+  private clearWayfinding() {
+    if (this.lastWayfindingKey === '') return;
+    this.lastWayfindingKey = '';
+    useGame.setState({ wayfinding: null });
+  }
+
+  private syncWayfinding() {
+    const st = useGame.getState();
+    if (this.riding || st.showMap || st.showHelp || st.showMissions || st.showScorecard || st.journeyPicker) {
+      this.clearWayfinding();
+      return;
+    }
+    const px = this.player.x;
+    const pz = this.player.z;
+    let zone: WayZone | null = null;
+    let bestZone = Infinity;
+    for (const z of this.wayZones) {
+      const d = Math.hypot(px - z.center.x, pz - z.center.z);
+      if (d > z.radius) continue;
+      const score = d / z.radius;
+      if (score < bestZone) {
+        bestZone = score;
+        zone = z;
+      }
+    }
+    if (!zone) {
+      this.clearWayfinding();
+      return;
+    }
+
+    const en = st.lang === 'en';
+    const tapped = !!st.tappedIn;
+    const journey = this.activeJourney;
+    const leg = journey ? journey.plan.legs[journey.legIndex] : null;
+    const legHere = leg && (leg.fromStop.name.toLowerCase() === zone.key || leg.toStop.name.toLowerCase() === zone.key);
+    const wantLine = legHere ? leg.code : null;
+    const wantMode = legHere ? leg.mode : null;
+    const py = this.player.footY + 1.2;
+    const candidates = zone.features
+      .map((f) => {
+        const dx = f.x - px;
+        const dz = f.z - pz;
+        const dy = (f.y - py) * 0.7;
+        const distU = Math.hypot(dx, dz, dy);
+        let rank = distU - f.priority * 1.6;
+        if (wantLine && f.lineCode === wantLine) rank -= 7;
+        if (f.rail === true) {
+          if (!tapped) {
+            if (f.kind === 'entry') rank -= 4.5;
+            else if (f.kind === 'ticket') rank -= 2.5;
+            else if (f.kind === 'exit') rank += 2;
+          } else if (f.kind === 'exit') rank -= 4;
+          else if (f.kind === 'platform') rank -= 1.5;
+          else if (f.kind === 'entry' || f.kind === 'ticket') rank += 2.5;
+        } else if (f.rail === false && (f.kind === 'platform' || f.kind === 'stop')) {
+          rank -= 1.8;
+        }
+        return { f, rank, distU };
+      })
+      .filter((c) => c.distU <= (zone.hub ? 48 : 22));
+    candidates.sort((a, b) => a.rank - b.rank);
+    const limit = zone.hub ? 5 : 4;
+    const picked: typeof candidates = [];
+    const kindCounts = new Map<string, number>();
+    const capFor = (kind: WayFeature['kind']) =>
+      kind === 'entry' || kind === 'exit' || kind === 'ticket' ? 1 : kind === 'platform' || kind === 'stop' ? 2 : 2;
+    const add = (c: (typeof candidates)[number] | undefined) => {
+      if (!c || picked.length >= limit || picked.includes(c)) return false;
+      const count = kindCounts.get(c.f.kind) ?? 0;
+      if (count >= capFor(c.f.kind)) return false;
+      picked.push(c);
+      kindCounts.set(c.f.kind, count + 1);
+      return true;
+    };
+    const isVertical = (kind: WayFeature['kind']) => kind === 'stairs' || kind === 'escalator' || kind === 'lift';
+    const nonRailLeg = !!wantLine && !!wantMode && !isRailMode(wantMode);
+    const gateRange = zone.hub ? 44 : 22;
+    if (zone.rail && !nonRailLeg) {
+      const entry = candidates.find((c) => c.f.kind === 'entry' && c.distU <= gateRange);
+      const refLine = entry?.f.lineCode;
+      const pickForLine = (list: typeof candidates) =>
+        (refLine ? list.find((c) => c.f.lineCode === refLine) : undefined) ?? list[0];
+      const exit = pickForLine(candidates.filter((c) => c.f.kind === 'exit' && c.distU <= gateRange));
+      const ticket = pickForLine(candidates.filter((c) => c.f.kind === 'ticket' && c.distU <= gateRange));
+      const platform = pickForLine(candidates.filter((c) => (c.f.kind === 'platform' || c.f.kind === 'stop') && c.distU <= gateRange));
+      const vertical = pickForLine(candidates.filter((c) => isVertical(c.f.kind) && c.distU <= gateRange));
+      if (!tapped) {
+        add(entry);
+        add(exit);
+        add(ticket);
+        add(vertical);
+      } else {
+        add(exit);
+        add(platform);
+        add(vertical);
+      }
+    }
+    for (const c of candidates) {
+      if (picked.length >= limit) break;
+      add(c);
+    }
+
+    this.camera.updateMatrixWorld();
+    const m = this.camera.projectionViewMatrix;
+    const camM = this.camera.worldMatrix;
+    const rightX = camM[0];
+    const rightZ = camM[2];
+    const fwdX = -camM[8];
+    const fwdZ = -camM[10];
+    const items = picked.map(({ f, distU }) => {
+      const fdx = f.x - px;
+      const fdz = f.z - pz;
+      const dir = Math.atan2(fdx * rightX + fdz * rightZ, fdx * fwdX + fdz * fwdZ);
+      let screenX: number | undefined;
+      let screenY: number | undefined;
+      const cx = m[0] * f.x + m[4] * f.y + m[8] * f.z + m[12];
+      const cy = m[1] * f.x + m[5] * f.y + m[9] * f.z + m[13];
+      const cw = m[3] * f.x + m[7] * f.y + m[11] * f.z + m[15];
+      if (cw > 0.05) {
+        const ndcX = cx / cw;
+        const ndcY = cy / cw;
+        if (ndcX > -0.86 && ndcX < 0.86 && ndcY > -0.82 && ndcY < 0.76) {
+          screenX = Math.round((ndcX * 0.5 + 0.5) * 1000) / 1000;
+          screenY = Math.round((1 - (ndcY * 0.5 + 0.5)) * 1000) / 1000;
+        }
+      }
+      return {
+        id: f.id,
+        kind: f.kind,
+        label: f.label[st.lang],
+        sub: f.sub?.[st.lang],
+        color: f.color,
+        distM: Math.max(1, Math.round(distU * WORLD.metersPerUnit)),
+        dir: Math.round(dir * 100) / 100,
+        ...(screenX !== undefined ? { screenX, screenY } : {}),
+      };
+    });
+
+    let hint: string;
+    const railLeg = wantMode ? isRailMode(wantMode) : false;
+    if (leg && wantLine) {
+      if (railLeg) {
+        hint = tapped
+          ? en
+            ? `Next ${wantLine}: Tap-In done — follow platform, escalator or lift signs to board.`
+            : `Lanjut ${wantLine}: sudah Tap-In — ikuti penanda peron, eskalator, atau lift ke titik naik.`
+          : en
+            ? `Next ${wantLine}: Tap-In first at the green Entry Gate, then follow platform/escalator signs.`
+            : `Lanjut ${wantLine}: Tap-In dulu di Gerbang Masuk hijau, lalu ikuti penanda peron/eskalator.`;
+      } else {
+        hint = en
+          ? `Next ${wantLine}: no Tap-In needed — follow signs to the ${wantLine} boarding point.`
+          : `Lanjut ${wantLine}: tanpa Tap-In — ikuti penanda ke titik naik ${wantLine}.`;
+      }
+    } else if (zone.key === 'persatuan') {
+      hint = en
+        ? '3-level hub: lift & escalators link Ground, M1 Skydeck (L1) and L1 Mezzanine (L2).'
+        : 'Hub 3 level: lift & eskalator menghubungkan Lantai Dasar, Skydeck M1 (L1), dan Mezzanine L1 (L2).';
+    } else if (zone.key === 'stasiun selatan') {
+      hint = en
+        ? 'Level 1 Walking Hall links Platforms 1-5: M1, M2 & T1 — take the right escalator or lift.'
+        : 'Walking Hall Level 1 menghubungkan Peron 1-5: M1, M2 & T1 — pakai eskalator atau lift sesuai lin.';
+    } else if (zone.key === 'stasiun utara') {
+      hint = en
+        ? '2-level hub: stairs go up to M1 Platforms 3-4; follow the yellow link ±400 m to K1 Commuter.'
+        : 'Hub 2 level: tangga naik ke M1 Peron 3-4; ikuti jalur kuning ±400 m ke K1 Komuter.';
+    } else if (zone.rail) {
+      hint = tapped
+        ? en
+          ? 'Already Tap-In. Follow platform signs to board, or the blue Exit Gate to Tap-Out.'
+          : 'Sudah Tap-In. Ikuti penanda peron untuk naik, atau Gerbang Keluar biru untuk Tap-Out.'
+        : en
+          ? 'Tap-In required here. Find the green Entry Gate & amber Ticket Machine first.'
+          : 'Stasiun ini wajib Tap-In. Cari Gerbang Masuk hijau & Mesin Tiket kuning dulu.';
+    } else {
+      hint = en
+        ? 'No Tap-In needed. Press E at the boarding point to choose a destination — fare is paid on boarding.'
+        : 'Tanpa Tap-In. Tekan E di titik naik untuk pilih tujuan — tarif dibayar saat naik.';
+    }
+
+    const level = wayZoneLevel(zone, this.player.footY, st.lang);
+    const next = { zoneKey: zone.key, zoneName: zone.name, level, hint, hub: zone.hub, items };
+    const key = JSON.stringify(next);
+    if (key === this.lastWayfindingKey) return;
+    this.lastWayfindingKey = key;
+    useGame.setState({ wayfinding: next });
   }
 
   private syncStopBoard() {

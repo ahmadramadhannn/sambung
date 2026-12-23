@@ -427,6 +427,7 @@ export const UI = {
     langSwitchTitle: 'Ganti bahasa ke English',
 
     stopBoardHead: 'Papan Jadwal',
+    wayfinderTag: 'Panduan Stasiun',
     tracks: 'Jalur',
 
     guideWait: (code: string, stop: string) => `Menunggu ${code} di ${stop}`,
@@ -774,6 +775,7 @@ export const UI = {
     langSwitchTitle: 'Switch language to Bahasa Indonesia',
 
     stopBoardHead: 'Live Board',
+    wayfinderTag: 'Station Wayfinding',
     tracks: 'Tracks',
 
     guideWait: (code: string, stop: string) => `Waiting for ${code} at ${stop}`,

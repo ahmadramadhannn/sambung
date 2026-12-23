@@ -2670,6 +2670,248 @@ kbd {
   }
 }
 
+/* ---------- station wayfinding ---------- */
+
+.way-marker-layer {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.way-marker {
+  --way-lane: 0;
+  position: absolute;
+  width: 0;
+  height: 0;
+  animation: wayMarkerIn 0.2s ease;
+}
+
+.way-marker-pin {
+  position: absolute;
+  left: -5px;
+  top: -5px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--way-color);
+  border: 2px solid rgba(8, 15, 28, 0.92);
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.16), 0 0 12px var(--way-color);
+}
+
+.way-marker::after {
+  content: '';
+  position: absolute;
+  left: -0.5px;
+  bottom: 5px;
+  width: 1px;
+  height: calc(7px + var(--way-lane) * 25px);
+  background: var(--way-color);
+  opacity: 0.85;
+}
+
+.way-marker-tag {
+  position: absolute;
+  left: 0;
+  bottom: calc(12px + var(--way-lane) * 25px);
+  transform: translateX(-50%);
+  max-width: 230px;
+  padding: 4px 8px 4px 7px;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  border-left: 3px solid var(--way-color);
+  background: rgba(8, 15, 28, 0.9);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.42);
+  backdrop-filter: blur(8px);
+  color: #f8fafc;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.way-marker-down::after {
+  bottom: auto;
+  top: 5px;
+}
+
+.way-marker-down .way-marker-tag {
+  bottom: auto;
+  top: calc(12px + var(--way-lane) * 25px);
+}
+
+.wayfinder-panel {
+  position: absolute;
+  left: 50%;
+  bottom: 112px;
+  transform: translateX(-50%);
+  z-index: 4;
+  width: min(440px, calc(100vw - 480px));
+  padding: 9px 11px 10px;
+  border-radius: 14px;
+  border: 1px solid rgba(125, 211, 252, 0.36);
+  border-left: 3px solid #38bdf8;
+  background: rgba(8, 15, 28, 0.88);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.46);
+  backdrop-filter: blur(12px);
+  pointer-events: none;
+  animation: popIn 0.2s ease;
+}
+
+.wayfinder-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 7px;
+}
+
+.wayfinder-tag {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #7dd3fc;
+}
+
+.wayfinder-zone {
+  font-size: 12px;
+  font-weight: 800;
+  color: #f8fafc;
+}
+
+.wayfinder-level {
+  margin-left: auto;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: rgba(56, 189, 248, 0.14);
+  border: 1px solid rgba(56, 189, 248, 0.28);
+  color: #bae6fd;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.wayfinder-hint {
+  margin: 5px 0 8px;
+  color: #cbd5e1;
+  font-size: 10.5px;
+  line-height: 1.35;
+}
+
+.wayfinder-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px 6px;
+}
+
+.wayfinder-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 5px 7px;
+  border-radius: 8px;
+  background: rgba(30, 41, 59, 0.56);
+  border: 1px solid rgba(148, 163, 184, 0.16);
+  border-left: 2px solid var(--way-color);
+}
+
+.wayfinder-item:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+
+.wayfinder-swatch {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--way-color);
+  box-shadow: 0 0 8px var(--way-color);
+}
+
+.wayfinder-text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  flex: 1;
+  min-width: 0;
+}
+
+.wayfinder-text b {
+  color: #f1f5f9;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wayfinder-text em {
+  color: #94a3b8;
+  font-style: normal;
+  font-size: 9px;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wayfinder-meta {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  color: #cbd5e1;
+  font-size: 9px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.wayfinder-arrow {
+  display: inline-block;
+  font-style: normal;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
+  color: var(--way-color);
+  transform-origin: center;
+}
+
+@keyframes wayMarkerIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (max-width: 760px) {
+  .wayfinder-panel {
+    width: min(440px, calc(100vw - 32px));
+    bottom: 104px;
+  }
+  .wayfinder-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 560px) {
+  .wayfinder-panel {
+    display: none;
+  }
+  .way-marker-tag {
+    max-width: 170px;
+    font-size: 9.5px;
+  }
+}
+
 /* ---------- responsive ---------- */
 
 @media (max-width: 1080px) {

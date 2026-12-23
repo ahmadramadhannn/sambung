@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import { TASKS } from './tasks';
+import type { WayKind } from './wayfinding';
 import type { JourneyOption, JourneyPlan } from './journey';
 import {
   computeGhostCarComparison,
@@ -142,6 +143,28 @@ export interface StopBoardState {
   entries: StopBoardEntry[];
 }
 
+export interface WayfindingItem {
+  id: string;
+  kind: WayKind;
+  label: string;
+  sub?: string;
+  color: string;
+  distM: number;
+  /** screen-space arrow angle in radians, 0 = straight ahead */
+  dir: number;
+  screenX?: number;
+  screenY?: number;
+}
+
+export interface WayfindingState {
+  zoneKey: string;
+  zoneName: string;
+  level: string;
+  hint: string;
+  hub: boolean;
+  items: WayfindingItem[];
+}
+
 export interface GhostCarTotals {
   trips: number;
   savedRp: number;
@@ -197,6 +220,7 @@ interface GameState {
   messyMode: boolean;
   persona: PersonaId;
   stopBoard: StopBoardState | null;
+  wayfinding: WayfindingState | null;
   dayPassActive: boolean;
   activeMission: ActiveMissionState | null;
   missionsCompleted: number;
@@ -435,6 +459,7 @@ export const useGame = create<GameState>((set, get) => {
     messyMode: Boolean(initial.messyMode),
     persona: initial.persona ?? 'umum',
     stopBoard: null,
+    wayfinding: null,
     dayPassActive: Boolean(initial.dayPassActive),
     activeMission: null,
     missionsCompleted: initial.missionsCompleted ?? 0,
@@ -1010,6 +1035,7 @@ export const useGame = create<GameState>((set, get) => {
         messyMode: false,
         persona: 'umum',
         stopBoard: null,
+        wayfinding: null,
         dayPassActive: false,
         activeMission: null,
         missionsCompleted: 0,
