@@ -115,8 +115,8 @@ export function buildPedHead(variant: number): RawGeo {
   const SH = PED_PAL.skinShade;
 
   // head volumes + neck
-  hf(PED_PAL.skin, 0, 1.72, 0, 0.118, 0.132, 0.12, 0, 0, 0, [6, 4]);
-  hf(PED_PAL.skin, 0, 1.675, 0.016, 0.096, 0.088, 0.1, 0, 0, 0, [5, 3]);
+  hf(PED_PAL.skin, 0, 1.72, 0, 0.118, 0.132, 0.12, 0, 0, 0, [4, 2]);
+  hf(PED_PAL.skin, 0, 1.675, 0.016, 0.096, 0.088, 0.1, 0, 0, 0, [4, 2]);
   loft(f, PED_PAL.skin, [{ y: 1.44, rx: 0.054, rz: 0.054 }, { y: 1.52, rx: 0.052, rz: 0.052 }, { y: 1.62, rx: 0.054, rz: 0.052 }], 4, 2);
   for (const sx of [-1, 1]) hf(SH, sx * 0.118, 1.725, 0.008, 0.023, 0.034, 0.026, 0, 0, sx * -0.12, [3, 2]);
   hf(SH, 0, 1.7, 0.123, 0.018, 0.027, 0.024, 0, 0, 0, [3, 2]);
@@ -131,38 +131,38 @@ export function buildPedHead(variant: number): RawGeo {
   const kind = variant % 6;
   if (kind === 0) {
     // short swept crop
-    ht(0, 1.775, -0.018, 0.124, 0.09, 0.128, 0, 0, 0, [5, 3]);
-    ht(0, 1.73, -0.085, 0.104, 0.075, 0.06, 0, 0, 0, [4, 3]);
-    ht(-0.04, 1.83, 0.085, 0.065, 0.034, 0.05, 0, 0, 0.25, [5, 3]);
+    ht(0, 1.775, -0.018, 0.124, 0.09, 0.128, 0, 0, 0, [4, 2]);
+    ht(0, 1.73, -0.085, 0.104, 0.075, 0.06, 0, 0, 0, [4, 2]);
+    ht(-0.04, 1.83, 0.085, 0.065, 0.034, 0.05, 0, 0, 0.25, [4, 2]);
   } else if (kind === 1) {
     // baseball cap over short hair
-    ht(0, 1.755, -0.02, 0.125, 0.078, 0.126, 0, 0, 0, [5, 3]);
+    ht(0, 1.755, -0.02, 0.125, 0.078, 0.126, 0, 0, 0, [4, 2]);
     const cap = HATS[(variant * 2 + 1) % HATS.length];
-    hf(cap, 0, 1.8, 0, 0.132, 0.08, 0.137, 0, 0, 0, [5, 3]);
+    hf(cap, 0, 1.8, 0, 0.132, 0.08, 0.137, 0, 0, 0, [4, 2]);
     f.add(boxGeo(0.19, 0.018, 0.13), trs(0, 1.777, 0.125, 0, 1, -0.14), cap);
     f.add(boxGeo(0.05, 0.012, 0.02), trs(0, 1.86, 0.055, 0, 1, 0), PED_PAL.shirtShade);
   } else if (kind === 2) {
     // bob with side locks
-    ht(0, 1.76, -0.02, 0.137, 0.12, 0.137, 0, 0, 0, [5, 3]);
-    for (const sx of [-1, 1]) ht(sx * 0.122, 1.69, 0.01, 0.03, 0.095, 0.075, 0, 0, 0, [4, 3]);
-    ht(0, 1.7, -0.1, 0.105, 0.11, 0.05, 0, 0, 0, [4, 3]);
+    ht(0, 1.76, -0.02, 0.137, 0.12, 0.137, 0, 0, 0, [4, 2]);
+    for (const sx of [-1, 1]) ht(sx * 0.122, 1.69, 0.01, 0.03, 0.095, 0.075, 0, 0, 0, [4, 2]);
+    ht(0, 1.7, -0.1, 0.105, 0.11, 0.05, 0, 0, 0, [4, 2]);
   } else if (kind === 3) {
     // top bun
-    ht(0, 1.77, -0.02, 0.126, 0.088, 0.13, 0, 0, 0, [5, 3]);
-    ht(0, 1.88, -0.035, 0.055, 0.055, 0.055, 0, 0, 0, [4, 3]);
+    ht(0, 1.77, -0.02, 0.126, 0.088, 0.13, 0, 0, 0, [4, 2]);
+    ht(0, 1.88, -0.035, 0.055, 0.055, 0.055, 0, 0, 0, [4, 2]);
     f.add(torusGeo(0.05, 0.012, 4, 6), trs(0, 1.845, -0.03, 0, 1, Math.PI / 2), PED_PAL.dark);
   } else if (kind === 4) {
     // wide brim hat
-    ht(0, 1.755, -0.02, 0.125, 0.078, 0.126, 0, 0, 0, [5, 3]);
+    ht(0, 1.755, -0.02, 0.125, 0.078, 0.126, 0, 0, 0, [4, 2]);
     const hat = HATS[(variant * 2 + 2) % HATS.length];
-    hf(hat, 0, 1.795, 0, 0.21, 0.023, 0.2, 0, 0, 0, [6, 3]);
-    hf(hat, 0, 1.845, 0, 0.108, 0.075, 0.11, 0, 0, 0, [5, 3]);
+    hf(hat, 0, 1.795, 0, 0.21, 0.023, 0.2, 0, 0, 0, [5, 2]);
+    hf(hat, 0, 1.845, 0, 0.108, 0.075, 0.11, 0, 0, 0, [4, 2]);
     f.add(torusGeo(0.112, 0.018, 4, 6), trs(0, 1.805, 0, 0, 1, Math.PI / 2), PED_PAL.dark);
   } else {
     // knitted beanie with folded cuff
-    ht(0, 1.77, -0.02, 0.126, 0.084, 0.13, 0, 0, 0, [5, 3]);
+    ht(0, 1.77, -0.02, 0.126, 0.084, 0.13, 0, 0, 0, [4, 2]);
     const beanie = HATS[(variant * 2 + 3) % HATS.length];
-    hf(beanie, 0, 1.79, -0.008, 0.125, 0.088, 0.13, 0, 0, 0, [5, 3]);
+    hf(beanie, 0, 1.79, -0.008, 0.125, 0.088, 0.13, 0, 0, 0, [4, 2]);
     f.add(torusGeo(0.122, 0.024, 4, 6), trs(0, 1.77, 0, 0, 1, Math.PI / 2), beanie);
   }
   return mergePart(t, f);
@@ -278,7 +278,7 @@ export function buildCyclistParts(): CyclistParts {
   tube(ft, [0, NPC_CYC_RIG.wheelR, NPC_CYC_RIG.wheelZ], [0, 0.86, 0.62], 0.03, TINT, 6);
   tube(ft, [0, 0.86, 0.62], [0, 1.02, 0.42], 0.032, TINT, 6);
   // chainring lies in YZ plane (ry = Math.PI / 2)
-  ff.add(torusGeo(0.09, 0.017, 4, 8), trs(0, NPC_CYC_RIG.bracketY, NPC_CYC_RIG.bracketZ, Math.PI / 2), PED_PAL.metalDark);
+  ff.add(torusGeo(0.09, 0.017, 3, 6), trs(0, NPC_CYC_RIG.bracketY, NPC_CYC_RIG.bracketZ, Math.PI / 2), PED_PAL.metalDark);
   ff.add(cylGeo(0.032, 0.032, 0.22, 6), trs(0, NPC_CYC_RIG.bracketY, NPC_CYC_RIG.bracketZ, 0, 1, 0, Math.PI / 2), PED_PAL.metalDark);
   // front basket, stem, handlebar and saddle
   ff.add(boxGeo(0.32, 0.22, 0.24), trs(0, 0.86, 0.64, 0, 1, 0.05), 0x334155);
@@ -289,8 +289,8 @@ export function buildCyclistParts(): CyclistParts {
   // single upright wheel centered at (0, 0, 0) in YZ plane (ry = Math.PI / 2)
   const wt = new GeoBuilder();
   const wf = new GeoBuilder();
-  wf.add(torusGeo(NPC_CYC_RIG.wheelR, 0.048, 6, 10), trs(0, 0, 0, Math.PI / 2), PED_PAL.tire);
-  wf.add(torusGeo(0.06, 0.024, 4, 8), trs(0, 0, 0, Math.PI / 2), 0xcbd5e1);
+  wf.add(torusGeo(NPC_CYC_RIG.wheelR, 0.048, 4, 7), trs(0, 0, 0, Math.PI / 2), PED_PAL.tire);
+  wf.add(torusGeo(0.06, 0.024, 3, 6), trs(0, 0, 0, Math.PI / 2), 0xcbd5e1);
   wf.add(cylGeo(0.05, 0.05, 0.07, 6), trs(0, 0, 0, 0, 1, 0, Math.PI / 2), PED_PAL.metalDark);
   for (let k = 0; k < 4; k++) {
     wf.add(boxGeo(0.014, NPC_CYC_RIG.wheelR * 1.78, 0.015), trs(0, 0, 0, 0, 1, (k / 4) * Math.PI), PED_PAL.metal);
