@@ -687,6 +687,10 @@ vec3 skyColor(vec3 dir) {
   }
   return col;
 }
+/** Cheap cloudless sky used for distance haze; cloud noise only matters on the sky dome itself. */
+vec3 skyFog(vec3 dir) {
+  return skyBase(normalize(vec3(dir.x, max(dir.y, 0.0) * 0.4 + 0.03, dir.z)));
+}
 `;
 
 const ENV_GLSL = `
@@ -708,11 +712,12 @@ uniform vec3 cameraPosition;
 
 const FOG_GLSL = `
 vec3 applyFog(vec3 col, vec3 world, vec3 rayDir, float dist, vec2 fade) {
-  float f = 1.0 - exp(-pow(dist * uFogDensity, 2.0));
+  float fd = dist * uFogDensity;
+  float f = 1.0 - exp(-fd * fd);
   f *= mix(0.62, 1.0, exp(-max(world.y, 0.0) * uFogHeight));
-  // distance ramp guarantees full dissolve into skyColor at fade.y, where geometry is culled/discarded
+  // distance ramp guarantees full dissolve into skyFog at fade.y, where geometry is culled/discarded
   f = max(f, smoothstep(fade.x, fade.y, dist));
-  return mix(col, skyColor(rayDir), clamp(f, 0.0, 1.0));
+  return mix(col, skyFog(rayDir), clamp(f, 0.0, 1.0));
 }
 `;
 
@@ -1123,8 +1128,9 @@ void main() {
   if (c.a < 0.03) discard;
   // sign art is already display-referred, so haze is blended in sRGB rather than through the tonemapper
   vec3 dir = -toCam / max(dist, 1e-4);
-  float f = 1.0 - exp(-pow(dist * uFogDensity, 2.0));
-  vec3 haze = toSrgb(aces(skyColor(dir)));
+  float fd = dist * uFogDensity;
+  float f = 1.0 - exp(-fd * fd);
+  vec3 haze = toSrgb(aces(skyFog(dir)));
   gl_FragColor = vec4(mix(c.rgb, haze, clamp(f, 0.0, 1.0)), c.a * fadeA);
 }`;
 
