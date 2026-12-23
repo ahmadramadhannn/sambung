@@ -14,6 +14,7 @@ import {
   type OGLRenderingContext,
 } from 'ogl';
 import { createSlicer } from './schedule';
+import { VIEW } from './worldMeta';
 
 export type GL = OGLRenderingContext;
 
@@ -486,6 +487,36 @@ export function setBounds(geometry: Geometry, cx: number, cy: number, cz: number
   };
 }
 
+/** AABB over instance matrix translations plus per-instance pad, so instanced meshes can frustum-cull. */
+export function setMatrixBounds(geometry: Geometry, matrices: Float32Array, count: number, pad: number): void {
+  let minX = Infinity, minY = Infinity, minZ = Infinity;
+  let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  for (let i = 0; i < count; i++) {
+    const x = matrices[i * 16 + 12];
+    const y = matrices[i * 16 + 13];
+    const z = matrices[i * 16 + 14];
+    if (x < minX) minX = x;
+    if (y < minY) minY = y;
+    if (z < minZ) minZ = z;
+    if (x > maxX) maxX = x;
+    if (y > maxY) maxY = y;
+    if (z > maxZ) maxZ = z;
+  }
+  if (!count || !Number.isFinite(minX)) {
+    setBounds(geometry, 0, 0, 0, 1);
+    return;
+  }
+  const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2, cz = (minZ + maxZ) / 2;
+  const hx = (maxX - minX) / 2 + pad, hy = (maxY - minY) / 2 + pad, hz = (maxZ - minZ) / 2 + pad;
+  geometry.bounds = {
+    center: new Vec3(cx, cy, cz),
+    radius: Math.hypot(hx, hy, hz),
+    min: new Vec3(minX - pad, minY - pad, minZ - pad),
+    max: new Vec3(maxX + pad, maxY + pad, maxZ + pad),
+    scale: new Vec3(hx * 2, hy * 2, hz * 2),
+  };
+}
+
 export interface InstancedData {
   geometry: Geometry;
   matrices: Float32Array;
@@ -569,6 +600,7 @@ export function instancedMesh(
   mesh.onBeforeRender(() => {
     program.uniforms.uColor.value = WHITE;
     program.uniforms.uDetail.value = 0;
+    if (program.uniforms.uFade) program.uniforms.uFade.value = DEFAULT_LIT_FADE;
   });
   if (bounds) setBounds(data.geometry, bounds[0], bounds[1], bounds[2], bounds[3]);
   return mesh;
@@ -621,7 +653,7 @@ float vnoise(vec2 p) {
 }
 `;
 
-/** Sky gradient shared by the sky dome and by fog, so far geometry dissolves into the sky behind it. */
+/** Sky gradient + sun + clouds shared by the sky dome and by fog, so far geometry dissolves into the exact sky behind it. */
 const SKY_GLSL = `
 uniform vec3 uSkyTop;
 uniform vec3 uSkyMid;
@@ -636,6 +668,24 @@ vec3 skyBase(vec3 dir) {
   c += uSunGlow * (pow(sd, 5.0) * 0.22 + pow(sd, 48.0) * 0.55);
   c = mix(c, uFogColor, smoothstep(0.02, -0.1, h));
   return c;
+}
+float fbm(vec2 p) {
+  return vnoise(p) * 0.55 + vnoise(p * 2.13 + 3.7) * 0.28 + vnoise(p * 4.37 + 1.3) * 0.17;
+}
+vec3 skyColor(vec3 dir) {
+  vec3 col = skyBase(dir);
+  float sd = dot(dir, uSunDir);
+  col += uSunGlow * smoothstep(0.99955, 0.99985, sd) * 9.0;
+  if (dir.y > 0.015) {
+    vec2 p = dir.xz / (dir.y + 0.16) * 1.35 + uTime * vec2(0.004, 0.0022);
+    float n = fbm(p);
+    float cover = smoothstep(0.5, 0.78, n) * smoothstep(0.015, 0.2, dir.y);
+    float lit = 0.55 + 0.45 * smoothstep(0.5, 0.9, fbm(p + uSunDir.xz * 0.22));
+    vec3 cloud = mix(vec3(0.62, 0.68, 0.8), vec3(1.0, 0.95, 0.88), lit);
+    cloud += uSunGlow * 0.35 * pow(max(sd, 0.0), 6.0);
+    col = mix(col, cloud, cover * 0.9);
+  }
+  return col;
 }
 `;
 
@@ -657,11 +707,12 @@ uniform vec3 cameraPosition;
 `;
 
 const FOG_GLSL = `
-vec3 applyFog(vec3 col, vec3 world, vec3 dir, float dist) {
+vec3 applyFog(vec3 col, vec3 world, vec3 rayDir, float dist, vec2 fade) {
   float f = 1.0 - exp(-pow(dist * uFogDensity, 2.0));
   f *= mix(0.62, 1.0, exp(-max(world.y, 0.0) * uFogHeight));
-  vec3 fc = skyBase(normalize(vec3(dir.x, max(dir.y, 0.0) * 0.4 + 0.03, dir.z)));
-  return mix(col, fc, clamp(f, 0.0, 1.0));
+  // distance ramp guarantees full dissolve into skyColor at fade.y, where geometry is culled/discarded
+  f = max(f, smoothstep(fade.x, fade.y, dist));
+  return mix(col, skyColor(rayDir), clamp(f, 0.0, 1.0));
 }
 `;
 
@@ -941,17 +992,18 @@ uniform vec3 uColor;
 uniform float uOpacity;
 uniform vec2 uFade;
 ${ENV_GLSL}
+${NOISE_GLSL}
 ${SKY_GLSL}
 ${TONEMAP_GLSL}
-${NOISE_GLSL}
 ${SHADOW_GLSL}
 ${FOG_GLSL}
 ${GROUND_GLSL}
 ${FACADE_GLSL}
 void main() {
-  vec3 N = normalize(vNormalV);
   vec3 toCam = cameraPosition - vWorld;
   float dist = length(toCam);
+  if (dist >= uFade.y) discard;
+  vec3 N = normalize(vNormalV);
   vec3 V = toCam / max(dist, 1e-4);
   float px = dist * uPixelAngle;
   vec3 base = vBase.rgb;
@@ -975,7 +1027,7 @@ void main() {
     emis = 0.0;
   }
 #endif
-  col = applyFog(col, vWorld, V, dist);
+  col = applyFog(col, vWorld, -V, dist, uFade);
   vec3 disp = toSrgb(aces(col));
 #ifdef DECAL
   float a = uOpacity * (1.0 - smoothstep(uFade.x, uFade.y, dist));
@@ -984,7 +1036,9 @@ void main() {
 #elif defined(GLASS)
   {
     float fres2 = pow(1.0 - abs(dot(N, V)), 3.0);
-    gl_FragColor = vec4(disp, clamp(uOpacity + fres2 * 0.55, 0.0, 0.94));
+    float ga = clamp(uOpacity + fres2 * 0.55, 0.0, 0.94) * (1.0 - smoothstep(uFade.x, uFade.y, dist));
+    if (ga < 0.02) discard;
+    gl_FragColor = vec4(disp, ga);
   }
 #else
   gl_FragColor = vec4(disp, 1.0);
@@ -1006,27 +1060,11 @@ const SKY_FRAG = `
 precision highp float;
 varying vec3 vDir;
 ${ENV_GLSL}
+${NOISE_GLSL}
 ${SKY_GLSL}
 ${TONEMAP_GLSL}
-${NOISE_GLSL}
-float fbm(vec2 p) {
-  return vnoise(p) * 0.55 + vnoise(p * 2.13 + 3.7) * 0.28 + vnoise(p * 4.37 + 1.3) * 0.17;
-}
 void main() {
-  vec3 dir = normalize(vDir);
-  vec3 col = skyBase(dir);
-  float sd = dot(dir, uSunDir);
-  col += uSunGlow * smoothstep(0.99955, 0.99985, sd) * 9.0;
-  if (dir.y > 0.015) {
-    vec2 p = dir.xz / (dir.y + 0.16) * 1.35 + uTime * vec2(0.004, 0.0022);
-    float n = fbm(p);
-    float cover = smoothstep(0.5, 0.78, n) * smoothstep(0.015, 0.2, dir.y);
-    float lit = 0.55 + 0.45 * smoothstep(0.5, 0.9, fbm(p + uSunDir.xz * 0.22));
-    vec3 cloud = mix(vec3(0.62, 0.68, 0.8), vec3(1.0, 0.95, 0.88), lit);
-    cloud += uSunGlow * 0.35 * pow(max(sd, 0.0), 6.0);
-    col = mix(col, cloud, cover * 0.9);
-  }
-  gl_FragColor = vec4(toSrgb(aces(col)), 1.0);
+  gl_FragColor = vec4(toSrgb(aces(skyColor(normalize(vDir)))), 1.0);
 }`;
 
 const UNLIT_VERT = `
@@ -1067,22 +1105,27 @@ precision highp float;
 uniform sampler2D uTex;
 uniform vec3 cameraPosition;
 uniform vec3 uSunDir;
+uniform float uTime;
 uniform float uFogDensity;
 uniform float uExposure;
+uniform vec2 uFade;
 varying vec2 vUv;
 varying vec3 vWorld;
+${NOISE_GLSL}
 ${SKY_GLSL}
 ${TONEMAP_GLSL}
 void main() {
+  vec3 toCam = cameraPosition - vWorld;
+  float dist = length(toCam);
+  float fadeA = 1.0 - smoothstep(uFade.x, uFade.y, dist);
+  if (dist >= uFade.y || fadeA < 0.02) discard;
   vec4 c = texture2D(uTex, vUv);
   if (c.a < 0.03) discard;
   // sign art is already display-referred, so haze is blended in sRGB rather than through the tonemapper
-  vec3 toCam = cameraPosition - vWorld;
-  float dist = length(toCam);
   vec3 dir = -toCam / max(dist, 1e-4);
   float f = 1.0 - exp(-pow(dist * uFogDensity, 2.0));
-  vec3 haze = toSrgb(aces(skyBase(normalize(vec3(dir.x, max(dir.y, 0.0) * 0.4 + 0.03, dir.z)))));
-  gl_FragColor = vec4(mix(c.rgb, haze, clamp(f, 0.0, 1.0)), c.a);
+  vec3 haze = toSrgb(aces(skyColor(dir)));
+  gl_FragColor = vec4(mix(c.rgb, haze, clamp(f, 0.0, 1.0)), c.a * fadeA);
 }`;
 
 function depthVertex(inst: boolean): string {
@@ -1172,13 +1215,15 @@ function baseUniforms(): Record<string, { value: unknown }> {
   };
 }
 
+const DEFAULT_LIT_FADE = [VIEW.fadeStart, VIEW.fadeEnd];
+
 function litUniforms(env: Env): Record<string, any> {
   return {
     ...baseUniforms(),
     uColor: { value: [1, 1, 1] },
     uOpacity: { value: 1 },
     uDetail: { value: 0 },
-    uFade: { value: [400, 560] },
+    uFade: { value: [VIEW.fadeStart, VIEW.fadeEnd] },
     uSunDir: env.sunDir,
     uSunColor: env.sunColor,
     uHemiSky: env.hemiSky,
@@ -1322,6 +1367,8 @@ export async function createGfx(gl: GL): Promise<Gfx> {
         uSunGlow: env.sunGlow,
         uFogDensity: env.fogDensity,
         uExposure: env.exposure,
+        uTime: env.time,
+        uFade: { value: [VIEW.signFadeStart, VIEW.signFar] },
       },
       transparent: true,
       depthWrite: false,
@@ -1391,23 +1438,48 @@ export function solid(gfx: Gfx, raw: RawGeo, color: number | number[] = 0xffffff
   mesh.onBeforeRender(() => {
     gfx.lit.uniforms.uColor.value = WHITE;
     gfx.lit.uniforms.uDetail.value = 0;
+    gfx.lit.uniforms.uFade.value = DEFAULT_LIT_FADE;
   });
   return mesh;
 }
 
-export function glassMesh(gfx: Gfx, raw: RawGeo, color: number = 0xbfe4ff, opacity = 0.24): Mesh {
+/** Per-mesh haze/dissolve window. Culling a mesh at horizontal distance d requires uFade.y <= d (or fragment alpha fade). */
+export function setFade(mesh: Mesh, prog: Program, start: number, end: number): Mesh {
+  const fade = [start, end];
+  mesh.onBeforeRender(() => {
+    prog.uniforms.uFade.value = fade;
+  });
+  return mesh;
+}
+
+export function glassMesh(
+  gfx: Gfx,
+  raw: RawGeo,
+  color: number = 0xbfe4ff,
+  opacity = 0.24,
+  fadeStart: number = VIEW.fadeStart,
+  fadeEnd: number = VIEW.fadeEnd,
+): Mesh {
   const mesh = new Mesh(gfx.gl, { geometry: makeGeometry(gfx.gl, raw.col ? raw : tintGeo(raw, color)), program: gfx.glass });
+  const fade = [fadeStart, fadeEnd];
   mesh.onBeforeRender(() => {
     gfx.glass.uniforms.uOpacity.value = opacity;
+    gfx.glass.uniforms.uFade.value = fade;
   });
   return mesh;
 }
 
 /** Flat marking that lies on the ground: polygon-offset so it never fights the surface underneath. */
-export function decalMesh(gfx: Gfx, raw: RawGeo, fadeNear = 320, fadeFar = 520): GameMesh {
+export function decalMesh(
+  gfx: Gfx,
+  raw: RawGeo,
+  fadeNear: number = VIEW.decalFadeStart,
+  fadeFar: number = VIEW.decalFar,
+): GameMesh {
   const mesh = new Mesh(gfx.gl, { geometry: makeGeometry(gfx.gl, raw), program: gfx.decal }) as GameMesh;
   const gl = gfx.gl;
-  const fade = [fadeNear, fadeFar];
+  const far = Math.min(fadeFar, VIEW.fadeEnd);
+  const fade = [Math.min(fadeNear, far - 1), far];
   mesh.onBeforeRender(() => {
     gfx.decal.uniforms.uFade.value = fade;
     gl.enable(gl.POLYGON_OFFSET_FILL);

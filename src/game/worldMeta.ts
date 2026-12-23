@@ -12,3 +12,24 @@ export const WORLD = {
   metersPerUnit: 5,
   loreAreaKm2: 81.0,
 } as const;
+
+export const VIEW = {
+  far: 1050,
+  skyRadius: 700,
+  fadeStart: 300,
+  fadeEnd: 460,
+  detailFadeStart: 200,
+  detailFar: 300,
+  decalFadeStart: 150,
+  decalFar: 260,
+  signFadeStart: 180,
+  signFar: 320,
+  artFadeStart: 120,
+  artFar: 210,
+  labelFadeStart: 260,
+  labelFar: 420,
+  vehicleFadeStart: 240,
+  vehicleFadeEnd: 350,
+  vehicleFar: 400,
+  roadCarFar: 500,
+} as const;

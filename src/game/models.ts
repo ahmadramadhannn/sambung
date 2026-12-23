@@ -11,6 +11,7 @@ import {
   glassMesh,
   makeGeometry,
   planeXY,
+  setFade,
   solid,
   trs,
   tubeGeo,
@@ -19,6 +20,7 @@ import {
   type GL,
   type RawGeo,
 } from './render';
+import { VIEW } from './worldMeta';
 import { addBikeGeos } from './characters';
 
 export const RIDE_FLOOR_Y = 0.86;
@@ -626,9 +628,10 @@ function buildVehicleSigns(gfx: Gfx, line: LineDef): Mesh {
   const sideZ = Math.min(2.2, len / 2 - 1.45);
   gb.add(quad(2.5, 0.34, 1), trs(w / 2 + 0.02, bandY, sideZ, Math.PI / 2));
   gb.add(quad(2.5, 0.34, 1), trs(-(w / 2 + 0.02), bandY, sideZ, -Math.PI / 2));
-  const mesh = new Mesh(gl, { geometry: makeGeometry(gl, gb.build()), program: gfx.unlitTex, frustumCulled: false });
+  const mesh = new Mesh(gl, { geometry: makeGeometry(gl, gb.build()), program: gfx.unlitTex, frustumCulled: true });
   mesh.onBeforeRender(() => {
     gfx.unlitTex.uniforms.uTex.value = tex;
+    gfx.unlitTex.uniforms.uFade.value = LED_FADE;
   });
   return mesh;
 }
@@ -649,6 +652,8 @@ export interface VehicleRig {
 }
 
 const RIG_WHITE: [number, number, number] = [1, 1, 1];
+const LED_FADE = [VIEW.signFadeStart, VIEW.signFar];
+const VEHICLE_FADE = [VIEW.vehicleFadeStart, VIEW.vehicleFadeEnd];
 
 export function buildVehicle(gfx: Gfx, line: LineDef): VehicleRig {
   const root = new Transform();
@@ -671,10 +676,11 @@ export function buildVehicle(gfx: Gfx, line: LineDef): VehicleRig {
   const winMid = (winTop + winBottom) / 2;
 
   const makeLitPart = (geometry: ReturnType<typeof makeGeometry>) => {
-    const m = new Mesh(gfx.gl, { geometry, program: gfx.lit, frustumCulled: false });
+    const m = new Mesh(gfx.gl, { geometry, program: gfx.lit, frustumCulled: true });
     m.onBeforeRender(() => {
       gfx.lit.uniforms.uColor.value = RIG_WHITE;
       gfx.lit.uniforms.uDetail.value = 0;
+      gfx.lit.uniforms.uFade.value = VEHICLE_FADE;
     });
     return m;
   };
@@ -890,10 +896,10 @@ export function buildVehicle(gfx: Gfx, line: LineDef): VehicleRig {
       }
     }
 
-    const bodyMesh = solid(gfx, solidB.build(), 0xffffff, { castShadow: true });
-    bodyMesh.frustumCulled = false;
-    const glassShell = glassMesh(gfx, glass.build(), 0x23384f, 0.6);
-    glassShell.frustumCulled = false;
+    const bodyMesh = setFade(solid(gfx, solidB.build(), 0xffffff, { castShadow: true }), gfx.lit, VEHICLE_FADE[0], VEHICLE_FADE[1]);
+    bodyMesh.frustumCulled = true;
+    const glassShell = glassMesh(gfx, glass.build(), 0x23384f, 0.6, VIEW.vehicleFadeStart, VIEW.vehicleFadeEnd);
+    glassShell.frustumCulled = true;
     glassShell.name = 'glass';
     addChildren(carGroup, bodyMesh, glassShell);
     if (k === 0) carGroup.addChild(buildVehicleSigns(gfx, line));
@@ -949,7 +955,8 @@ export function buildVehicle(gfx: Gfx, line: LineDef): VehicleRig {
       gwB.add(boxGeo(w * 0.66, bh, line.carGap + 0.24), trs(0, 0.62 + bh / 2, 0), 0x2a3038);
       gwB.add(boxGeo(w * 0.72, bh - 0.08, 0.14), trs(0, 0.62 + bh / 2, 0), 0x1d2229);
       const gwMesh = solid(gfx, gwB.build(), 0xffffff, { castShadow: true });
-      gwMesh.frustumCulled = false;
+      setFade(gwMesh, gfx.lit, VEHICLE_FADE[0], VEHICLE_FADE[1]);
+      gwMesh.frustumCulled = true;
       root.addChild(gwMesh);
       gangways.push(gwMesh);
     }

@@ -60,13 +60,16 @@ import {
   makeInstanced,
   planeXZ,
   setDetail,
+  setFade,
   setLitMaterial,
+  setMatrixBounds,
   solid,
   sphereGeo,
   trs,
   type Gfx,
   type RawGeo,
 } from './render';
+import { VIEW } from './worldMeta';
 import { SIGNAL_INTERSECTIONS, RURAL_CROSSWALK_DEFS, getSignalPhase } from './signals';
 
 const ROADS = WORLD.roads as readonly number[];
@@ -202,8 +205,6 @@ const Y_PATH = WORLD.innerH + 0.016;
 const CHUNK = 180;
 const GRID = 10;
 const HALF = 900;
-const DETAIL_DIST = 440;
-const DECAL_DIST = 620;
 
 const INNER_COLORS: Record<BlockKind, number> = {
   residential: 0x9db07c,
@@ -276,10 +277,21 @@ interface Chunk {
   decals: GeoBuilder;
   boxes: BoxInstance[];
   boxBounds: Aabb;
+  trunks: Mat4[];
+  trunkBounds: Aabb;
   crowns: { m: Mat4; color: number }[];
   crownBounds: Aabb;
   pines: { m: Mat4; color: number }[];
   pineBounds: Aabb;
+}
+
+interface LodMesh {
+  mesh: Mesh;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+  far: number;
 }
 
 function hash(a: number, b: number, k: number): number {
@@ -360,26 +372,6 @@ function pyramidRoofGeo(w: number, d: number, peakH: number, eave = 0.65): RawGe
   gb.add(triGeo([hw, 0, -hd], [-hw, 0, -hd], top));
   gb.add(triGeo([-hw, 0, -hd], [-hw, 0, hd], top));
   return gb.build();
-}
-
-/** Distant ridge that closes the horizon; fog turns it into a soft silhouette. */
-function hillsGeo(): RawGeo {
-  const b = new GeoBuilder();
-  const SEG = 72;
-  const r0 = 1180;
-  const r1 = 1400;
-  const r2 = 1660;
-  const hAt = (a: number) => 68 + 56 * Math.sin(a * 3 + 1.3) + 42 * Math.sin(a * 7 + 0.4) + 24 * Math.sin(a * 13 + 2.1);
-  const p = (a: number, r: number, y: number) => [Math.cos(a) * r, y, Math.sin(a) * r];
-  for (let i = 0; i < SEG; i++) {
-    const a0 = (i / SEG) * Math.PI * 2;
-    const a1 = ((i + 1) / SEG) * Math.PI * 2;
-    const h0 = Math.max(22, hAt(a0));
-    const h1 = Math.max(22, hAt(a1));
-    b.add(quadGeo(p(a0, r0, 0), p(a1, r0, 0), p(a1, r1, h1), p(a0, r1, h0)), undefined, 0x58724c);
-    b.add(quadGeo(p(a0, r1, h0), p(a1, r1, h1), p(a1, r2, 0), p(a0, r2, 0)), undefined, 0x4c6646);
-  }
-  return b.build();
 }
 
 /** Three overlapping blobs with smooth normals and per-blob shade baked into the vertex tint. */
@@ -554,6 +546,8 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       decals: new GeoBuilder(),
       boxes: [],
       boxBounds: new Aabb(),
+      trunks: [],
+      trunkBounds: new Aabb(),
       crowns: [],
       crownBounds: new Aabb(),
       pines: [],
@@ -565,15 +559,11 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
     const iz = Math.max(0, Math.min(GRID - 1, Math.floor((z + HALF) / CHUNK)));
     return chunks[iz * GRID + ix];
   };
-  const chunkCenter = (i: number): [number, number] => [
-    -HALF + ((i % GRID) + 0.5) * CHUNK,
-    -HALF + (Math.floor(i / GRID) + 0.5) * CHUNK,
-  ];
 
   // ---------- sky & ground ----------
 
   const sky = new Mesh(gl, {
-    geometry: makeGeometry(gl, sphereGeo(1850, 24, 14)),
+    geometry: makeGeometry(gl, sphereGeo(VIEW.skyRadius, 24, 14)),
     program: gfx.sky,
     frustumCulled: false,
     renderOrder: -10,
@@ -585,10 +575,6 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
     ground.renderOrder = -5;
     setDetail(ground, gfx.lit, 5);
     scene.addChild(ground);
-
-    const hills = solid(gfx, hillsGeo());
-    hills.frustumCulled = false;
-    scene.addChild(hills);
   }
 
   // ---------- hill mounds (rural highlands) ----------
@@ -786,7 +772,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         gb.add(planeXZ(0.14, maxZ - minZ), trs(cx + stripeOff, Y_BL_LINE, (minZ + maxZ) / 2), 0xfacc15);
       }
     }
-    const mesh = decalMesh(gfx, gb.build(), 460, 760);
+    const mesh = decalMesh(gfx, gb.build(), 280, 480);
     mesh.renderOrder = 3;
     mesh.visible = false;
     scene.addChild(mesh);
@@ -2251,6 +2237,8 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       });
       tieData.flush();
       const tieMesh = instancedMesh(gfx, tieData, gfx.litInst, false);
+      setMatrixBounds(tieData.geometry, tieData.matrices, tieData.count, 1.5);
+      tieMesh.frustumCulled = true;
       setLitMaterial(tieMesh, gfx.litInst, [1, 1, 1]);
       tieMesh.renderOrder = 3;
       scene.addChild(tieMesh);
@@ -2734,38 +2722,34 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
     pushBox(c, tx, y0 + 62 + 18, tz, 15, 36, 15, 0x5a88a8, [2, 0.53, 2.9, 0]);
     pushBox(c, tx, y0 + 98 + 12, tz, 10, 24, 10, 0x6f9bb8, [2, 0.71, 2.9, 0]);
     pushBox(c, tx, y0 + 122 + 5, tz, 6, 10, 6, 0xd5dde6, [6, 0, 1, 0]);
-    c.detail.add(cylGeo(23, 23, 0.12, 32), trs(tx, y0 + 0.06, tz), 0xc6ccd3);
-    c.detail.add(boxGeo(29.2, 0.5, 29.2), trs(tx, y0 + 9.2, tz), 0xe2e8f0);
-    c.detail.add(boxGeo(20.7, 0.7, 20.7), trs(tx, y0 + 62, tz), 0xe2e8f0);
-    c.detail.add(boxGeo(15.7, 0.7, 15.7), trs(tx, y0 + 98, tz), 0xe2e8f0);
-    c.detail.add(cylGeo(0.25, 0.62, 26, 8), trs(tx, y0 + 132 + 13, tz), 0xcfd8e0);
-    c.detail.add(sphereGeo(0.9, 10, 8), trs(tx, y0 + 158.6, tz), 0xff8a8a, 2.2);
+    const towerTrim = new GeoBuilder();
+    towerTrim.add(cylGeo(23, 23, 0.12, 32), trs(tx, y0 + 0.06, tz), 0xc6ccd3);
+    towerTrim.add(boxGeo(29.2, 0.5, 29.2), trs(tx, y0 + 9.2, tz), 0xe2e8f0);
+    towerTrim.add(boxGeo(20.7, 0.7, 20.7), trs(tx, y0 + 62, tz), 0xe2e8f0);
+    towerTrim.add(boxGeo(15.7, 0.7, 15.7), trs(tx, y0 + 98, tz), 0xe2e8f0);
+    towerTrim.add(cylGeo(0.25, 0.62, 26, 8), trs(tx, y0 + 132 + 13, tz), 0xcfd8e0);
+    towerTrim.add(sphereGeo(0.9, 10, 8), trs(tx, y0 + 158.6, tz), 0xff8a8a, 2.2);
+    scene.addChild(solid(gfx, towerTrim.build(), 0xffffff, { castShadow: true }));
   }
 
   // ---------- trees (round & pine) ----------
 
-  {
-    const trunkD = makeInstanced(gl, cylGeo(0.17, 0.27, 2.7, 6), world.trees.length, false);
-    for (let i = 0; i < world.trees.length; i++) {
-      if (co.due()) await co.wait();
-      const t = world.trees[i];
-      const base = getGroundY(world, t.x, t.z);
-      trunkD.setMatrix(i, trs(t.x, base + 1.35 * t.s, t.z, 0, t.s));
-      const c = chunkAt(t.x, t.z);
-      if (t.pine) {
-        const r = 1.9 * t.s;
-        c.pines.push({ m: trs(t.x, base + 3.6 * t.s, t.z, hash(t.x, t.z, 3) * 6.28, [r, 1.45 * t.s, r]), color: t.tint });
-        c.pineBounds.add(t.x, base + 3.6 * t.s, t.z, r * 1.4, 2.5 * t.s, r * 1.4);
-      } else {
-        const r = 2.25 * t.s;
-        c.crowns.push({ m: trs(t.x, base + 3.55 * t.s, t.z, hash(t.x, t.z, 3) * 6.28, [r, r * 1.06, r]), color: t.tint });
-        c.crownBounds.add(t.x, base + 3.55 * t.s, t.z, r * 1.4, r * 1.4, r * 1.4);
-      }
+  for (let i = 0; i < world.trees.length; i++) {
+    if (co.due()) await co.wait();
+    const t = world.trees[i];
+    const base = getGroundY(world, t.x, t.z);
+    const c = chunkAt(t.x, t.z);
+    c.trunks.push(trs(t.x, base + 1.35 * t.s, t.z, 0, t.s));
+    c.trunkBounds.add(t.x, base + 1.35 * t.s, t.z, 0.3 * t.s, 1.4 * t.s, 0.3 * t.s);
+    if (t.pine) {
+      const r = 1.9 * t.s;
+      c.pines.push({ m: trs(t.x, base + 3.6 * t.s, t.z, hash(t.x, t.z, 3) * 6.28, [r, 1.45 * t.s, r]), color: t.tint });
+      c.pineBounds.add(t.x, base + 3.6 * t.s, t.z, r * 1.4, 2.5 * t.s, r * 1.4);
+    } else {
+      const r = 2.25 * t.s;
+      c.crowns.push({ m: trs(t.x, base + 3.55 * t.s, t.z, hash(t.x, t.z, 3) * 6.28, [r, r * 1.06, r]), color: t.tint });
+      c.crownBounds.add(t.x, base + 3.55 * t.s, t.z, r * 1.4, r * 1.4, r * 1.4);
     }
-    trunkD.flush();
-    const trunkMesh = instancedMesh(gfx, trunkD, gfx.litInst, true);
-    setLitMaterial(trunkMesh, gfx.litInst, 0x6b4a2f);
-    scene.addChild(trunkMesh);
   }
 
   // ---------- rural & village features (merged per chunk) ----------
@@ -3305,8 +3289,12 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
   }
 
   // outer province timber/hedge boundary at ±894
-  for (const sz of [-894, 894]) chunkAt(0, sz).detail.add(boxGeo(1788, 1.1, 1.3), trs(0, 0.55, sz), 0x4e7c39);
-  for (const sx of [-894, 894]) chunkAt(sx, 0).detail.add(boxGeo(1.3, 1.1, 1788), trs(sx, 0.55, 0), 0x4e7c39);
+  {
+    const hedgeGb = new GeoBuilder();
+    for (const sz of [-894, 894]) hedgeGb.add(boxGeo(1788, 1.1, 1.3), trs(0, 0.55, sz), 0x4e7c39);
+    for (const sx of [-894, 894]) hedgeGb.add(boxGeo(1.3, 1.1, 1788), trs(sx, 0.55, 0), 0x4e7c39);
+    scene.addChild(solid(gfx, hedgeGb.build()));
+  }
 
   const mergeProps = (
     x: number,
@@ -3413,13 +3401,15 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
 
   // ---------- chunk meshes ----------
 
-  const lodMeshes: { mesh: Mesh; x: number; z: number; r: number; far: number }[] = [];
+  const lodMeshes: LodMesh[] = [];
+  const pushLodAabb = (mesh: Mesh, b: Aabb, far: number) => {
+    lodMeshes.push({ mesh, minX: b.min[0], maxX: b.max[0], minZ: b.min[2], maxZ: b.max[2], far });
+  };
   const crown = crownGeo();
   const pineCrown = pineCrownGeo();
   for (let i = 0; i < chunks.length; i++) {
     if (co.due()) await co.wait();
     const c = chunks[i];
-    const [cx, cz] = chunkCenter(i);
     if (c.boxes.length) {
       const data = makeInstanced(gl, boxGeo(1, 1, 1), c.boxes.length, true, true);
       c.boxes.forEach((b, k) => {
@@ -3428,7 +3418,18 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         data.setParam(k, b.param[0], b.param[1], b.param[2], b.param[3]);
       });
       data.flush();
-      scene.addChild(instancedMesh(gfx, data, gfx.building, true, c.boxBounds.sphere()));
+      const mesh = instancedMesh(gfx, data, gfx.building, true, c.boxBounds.sphere());
+      scene.addChild(mesh);
+      pushLodAabb(mesh, c.boxBounds, VIEW.fadeEnd);
+    }
+    if (c.trunks.length) {
+      const data = makeInstanced(gl, cylGeo(0.17, 0.27, 2.7, 6), c.trunks.length, false);
+      c.trunks.forEach((m, k) => data.setMatrix(k, m));
+      data.flush();
+      const mesh = instancedMesh(gfx, data, gfx.litInst, true, c.trunkBounds.sphere());
+      setLitMaterial(mesh, gfx.litInst, 0x6b4a2f);
+      scene.addChild(mesh);
+      pushLodAabb(mesh, c.trunkBounds, VIEW.fadeEnd);
     }
     if (c.crowns.length) {
       const data = makeInstanced(gl, crown, c.crowns.length, true);
@@ -3437,7 +3438,9 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         data.setColor(k, t.color);
       });
       data.flush();
-      scene.addChild(instancedMesh(gfx, data, gfx.foliage, true, c.crownBounds.sphere()));
+      const mesh = instancedMesh(gfx, data, gfx.foliage, true, c.crownBounds.sphere());
+      scene.addChild(mesh);
+      pushLodAabb(mesh, c.crownBounds, VIEW.fadeEnd);
     }
     if (c.pines.length) {
       const data = makeInstanced(gl, pineCrown, c.pines.length, true);
@@ -3446,19 +3449,24 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         data.setColor(k, t.color);
       });
       data.flush();
-      scene.addChild(instancedMesh(gfx, data, gfx.foliage, true, c.pineBounds.sphere()));
+      const mesh = instancedMesh(gfx, data, gfx.foliage, true, c.pineBounds.sphere());
+      scene.addChild(mesh);
+      pushLodAabb(mesh, c.pineBounds, VIEW.fadeEnd);
     }
     if (!c.detail.empty) {
       const mesh = solid(gfx, c.detail.build(), 0xffffff, { castShadow: true });
+      setFade(mesh, gfx.lit, VIEW.detailFadeStart, VIEW.detailFar);
       scene.addChild(mesh);
       mesh.geometry.computeBoundingSphere();
-      const s = mesh.geometry.bounds;
-      lodMeshes.push({ mesh, x: s.center[0], z: s.center[2], r: s.radius, far: DETAIL_DIST });
+      const b = mesh.geometry.bounds;
+      lodMeshes.push({ mesh, minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z, far: VIEW.detailFar });
     }
     if (!c.decals.empty) {
-      const mesh = decalMesh(gfx, c.decals.build(), 330, DECAL_DIST - 20);
+      const mesh = decalMesh(gfx, c.decals.build(), VIEW.decalFadeStart, VIEW.decalFar);
       scene.addChild(mesh);
-      lodMeshes.push({ mesh, x: cx, z: cz, r: CHUNK * 0.75, far: DECAL_DIST });
+      mesh.geometry.computeBoundingSphere();
+      const b = mesh.geometry.bounds;
+      lodMeshes.push({ mesh, minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z, far: VIEW.decalFar });
     }
   }
 
@@ -3468,6 +3476,9 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
   const allSignSpecs = [...signs, ...extraSigns.map((e) => e.spec)];
   const uniqueSigns = new Set(allSignSpecs.map((s) => `${s.text}|${s.bg}|${s.fg ?? '#ffffff'}`)).size;
   const atlas = new SpriteAtlas(gl, uniqueSigns, world.labels.length);
+  const signFade = [VIEW.signFadeStart, VIEW.signFar];
+  const artFade = [VIEW.artFadeStart, VIEW.artFar];
+  const labelFade = [VIEW.labelFadeStart, VIEW.labelFar];
   if (signs.length) {
     const gb = new GeoBuilder();
     for (let i = 0; i < signs.length; i++) {
@@ -3477,6 +3488,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
     const mesh = new Mesh(gl, { geometry: makeGeometry(gl, gb.build()), program: gfx.unlitTex, frustumCulled: false });
     mesh.onBeforeRender(() => {
       gfx.unlitTex.uniforms.uTex.value = atlas.texture();
+      gfx.unlitTex.uniforms.uFade.value = signFade;
     });
     scene.addChild(mesh);
   }
@@ -3494,9 +3506,10 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
     if (!b.specs.length) continue;
     const gb = new GeoBuilder();
     for (const sp of b.specs) gb.add(atlas.quad(sp));
-    const mesh = new Mesh(gl, { geometry: makeGeometry(gl, gb.build()), program: gfx.unlitTex, frustumCulled: false });
+    const mesh = new Mesh(gl, { geometry: makeGeometry(gl, gb.build()), program: gfx.unlitTex, frustumCulled: true });
     mesh.onBeforeRender(() => {
       gfx.unlitTex.uniforms.uTex.value = atlas.texture();
+      gfx.unlitTex.uniforms.uFade.value = signFade;
     });
     b.parent.addChild(mesh);
   }
@@ -3511,6 +3524,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
     const mesh = new Mesh(gl, { geometry: makeGeometry(gl, gb.build()), program: gfx.unlitTex, frustumCulled: false });
     mesh.onBeforeRender(() => {
       gfx.unlitTex.uniforms.uTex.value = artAtlas.texture();
+      gfx.unlitTex.uniforms.uFade.value = artFade;
     });
     scene.addChild(mesh);
   }
@@ -3536,6 +3550,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
     const mesh = new Mesh(gl, { geometry: geo, program: gfx.unlitTex, frustumCulled: false });
     mesh.onBeforeRender(() => {
       gfx.unlitTex.uniforms.uTex.value = atlas.texture();
+      gfx.unlitTex.uniforms.uFade.value = labelFade;
     });
     scene.addChild(mesh);
     labelPos = geo.attributes.position.data as Float32Array;
@@ -4039,7 +4054,10 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         car.x = p.x;
         car.z = p.z;
         car.yaw = p.yaw;
-        carInstData.setMatrix(i, trs(p.x, Y_ROAD, p.z, p.yaw));
+        const cdx = p.x - camera.position.x;
+        const cdz = p.z - camera.position.z;
+        if (cdx * cdx + cdz * cdz >= VIEW.roadCarFar * VIEW.roadCarFar) carInstData.setMatrix(i, carZeroMat);
+        else carInstData.setMatrix(i, trs(p.x, Y_ROAD, p.z, p.yaw));
       }
       carInstData.flush();
 
@@ -4099,8 +4117,21 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         const q = camera.quaternion;
         labelRight.set(1, 0, 0).applyQuaternion(q);
         labelUp.set(0, 1, 0).applyQuaternion(q);
+        const camX = camera.position.x;
+        const camZ = camera.position.z;
+        const labelFarSq = VIEW.labelFar * VIEW.labelFar;
         let o = 0;
         for (const lb of world.labels) {
+          const ldx = lb.x - camX;
+          const ldz = lb.z - camZ;
+          if (ldx * ldx + ldz * ldz >= labelFarSq) {
+            for (let k = 0; k < 4; k++) {
+              labelPos[o++] = lb.x;
+              labelPos[o++] = lb.y;
+              labelPos[o++] = lb.z;
+            }
+            continue;
+          }
           const hw = (LABEL_ASPECT * lb.scale) / 2;
           const hh = lb.scale / 2;
           for (const [sx, sy] of cornerSign) {
@@ -4244,9 +4275,12 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       shadowCam.updateMatrixWorld();
       shadowCam.updateFrustum();
 
+      const lodCamX = camera.position.x;
+      const lodCamZ = camera.position.z;
       for (const l of lodMeshes) {
-        const d = Math.hypot(camera.position.x - l.x, camera.position.z - l.z) - l.r;
-        l.mesh.visible = d < l.far;
+        const dx = Math.max(l.minX - lodCamX, 0, lodCamX - l.maxX);
+        const dz = Math.max(l.minZ - lodCamZ, 0, lodCamZ - l.maxZ);
+        l.mesh.visible = dx * dx + dz * dz < l.far * l.far;
       }
 
       return { nearestActiveDist, anyActiveNearPlayer };

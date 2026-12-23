@@ -16,6 +16,7 @@ import {
   type DockDef,
   type WarungDef,
 } from './layout';
+import { VIEW } from './worldMeta';
 import {
   LINES,
   VehicleSim,
@@ -321,7 +322,7 @@ export class GameEngine {
       fov: 62,
       aspect: window.innerWidth / window.innerHeight,
       near: 0.3,
-      far: 2100,
+      far: VIEW.far,
     });
   }
 
@@ -1607,7 +1608,16 @@ export class GameEngine {
         this.bumpedVehicleIdx = -1;
       }
       const ridingThis = this.riding?.vehicleIdx === i;
-      const visible = (v.sim.active && !v.sim.offDuty) || ridingThis;
+      let nearestD2 = Infinity;
+      for (let k = 0; k < v.rig.cars.length; k++) {
+        const cp = v.sim.carRigPose(k);
+        const ddx = cp.x - this.camera.position.x;
+        const ddz = cp.z - this.camera.position.z;
+        const d2 = ddx * ddx + ddz * ddz;
+        if (d2 < nearestD2) nearestD2 = d2;
+      }
+      const nearEnough = nearestD2 < VIEW.vehicleFar * VIEW.vehicleFar;
+      const visible = (v.sim.active && !v.sim.offDuty && nearEnough) || ridingThis;
       v.rig.root.visible = visible;
       if (!visible) continue;
 
