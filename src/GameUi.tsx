@@ -1261,6 +1261,7 @@ function HelpOverlay({ onClose }: { onClose: () => void }) {
   const guideSeen = useGame((s) => s.guideSeen);
   const markGuideSeen = useGame((s) => s.markGuideSeen);
   const [tab, setTab] = useState<'guide' | 'controls'>(() => (guideSeen ? 'controls' : 'guide'));
+  const [rideMode, setRideMode] = useState<'rail' | 'hub' | 'tram' | 'bus' | 'angkot'>('rail');
   const t = UI[lang];
 
   useEffect(
@@ -1276,6 +1277,76 @@ function HelpOverlay({ onClose }: { onClose: () => void }) {
     { title: t.guideStep3Title, body: t.guideStep3Body },
     { title: t.guideStep4Title, body: t.guideStep4Body },
   ];
+  const guideRides = [
+    {
+      id: 'rail' as const,
+      color: '#2563eb',
+      chips: [
+        { code: 'M1', color: '#2563eb' },
+        { code: 'M2', color: '#7c3aed' },
+        { code: 'L1', color: '#0d9488' },
+        { code: 'K1', color: '#db2777' },
+      ],
+      label: t.guideRideRailLabel,
+      tag: t.guideRideRailTag,
+      intro: t.guideRideRailIntro,
+      steps: [t.guideRideRailStep1, t.guideRideRailStep2, t.guideRideRailStep3],
+      tip: t.guideRideRailTip,
+    },
+    {
+      id: 'hub' as const,
+      color: '#7c3aed',
+      chips: [
+        { code: 'M1', color: '#2563eb' },
+        { code: 'M2', color: '#7c3aed' },
+        { code: 'L1', color: '#0d9488' },
+        { code: 'K1', color: '#db2777' },
+      ],
+      label: t.guideRideHubLabel,
+      tag: t.guideRideHubTag,
+      intro: t.guideRideHubIntro,
+      steps: [t.guideRideHubStep1, t.guideRideHubStep2, t.guideRideHubStep3],
+      tip: t.guideRideHubTip,
+    },
+    {
+      id: 'tram' as const,
+      color: '#dc2626',
+      chips: [{ code: 'T1', color: '#dc2626' }],
+      label: t.guideRideTramLabel,
+      tag: t.guideRideTramTag,
+      intro: t.guideRideTramIntro,
+      steps: [t.guideRideTramStep1, t.guideRideTramStep2, t.guideRideTramStep3],
+      tip: t.guideRideTramTip,
+    },
+    {
+      id: 'bus' as const,
+      color: '#ea580c',
+      chips: [
+        { code: 'B1', color: '#ea580c' },
+        { code: 'B2', color: '#c98a0b' },
+      ],
+      label: t.guideRideBusLabel,
+      tag: t.guideRideBusTag,
+      intro: t.guideRideBusIntro,
+      steps: [t.guideRideBusStep1, t.guideRideBusStep2, t.guideRideBusStep3],
+      tip: t.guideRideBusTip,
+    },
+    {
+      id: 'angkot' as const,
+      color: '#16a34a',
+      chips: [
+        { code: 'D1', color: '#16a34a' },
+        { code: 'D2', color: '#0284c7' },
+        { code: 'D3', color: '#9333ea' },
+      ],
+      label: t.guideRideAngkotLabel,
+      tag: t.guideRideAngkotTag,
+      intro: t.guideRideAngkotIntro,
+      steps: [t.guideRideAngkotStep1, t.guideRideAngkotStep2, t.guideRideAngkotStep3],
+      tip: t.guideRideAngkotTip,
+    },
+  ];
+  const activeRide = guideRides.find((ride) => ride.id === rideMode) ?? guideRides[0];
 
   return (
     <div className="overlay-backdrop" onClick={onClose}>
@@ -1393,6 +1464,50 @@ function HelpOverlay({ onClose }: { onClose: () => void }) {
                 </ul>
               </aside>
             </div>
+            <section className="guide-ride">
+              <div className="guide-ride-head">
+                <span className="guide-subhead">{t.guideRideTitle}</span>
+                <p>{t.guideRideSub}</p>
+              </div>
+              <div className="guide-ride-tabs" role="tablist" aria-label={t.guideRideTitle}>
+                {guideRides.map((ride) => (
+                  <button
+                    key={ride.id}
+                    role="tab"
+                    aria-selected={activeRide.id === ride.id}
+                    className={activeRide.id === ride.id ? 'active' : ''}
+                    style={activeRide.id === ride.id ? { borderColor: ride.color } : undefined}
+                    onClick={() => setRideMode(ride.id)}
+                  >
+                    <span className="guide-ride-dot" style={{ background: ride.color }} />
+                    {ride.label}
+                  </button>
+                ))}
+              </div>
+              <div className="guide-ride-panel" style={{ borderLeftColor: activeRide.color }}>
+                <div className="guide-ride-panel-head">
+                  <div>
+                    <span className="guide-ride-lines">
+                      {activeRide.chips.map((chip) => (
+                        <i key={chip.code} style={{ background: chip.color }}>{chip.code}</i>
+                      ))}
+                    </span>
+                    <h4>{activeRide.label}</h4>
+                  </div>
+                  <em style={{ color: activeRide.color }}>{activeRide.tag}</em>
+                </div>
+                <p className="guide-ride-intro">{activeRide.intro}</p>
+                <ol className="guide-ride-steps">
+                  {activeRide.steps.map((step) => (
+                    <li key={step}>{step}</li>
+                  ))}
+                </ol>
+                <div className="guide-ride-tip">
+                  <b>TIPS</b>
+                  <span>{activeRide.tip}</span>
+                </div>
+              </div>
+            </section>
             <div className="guide-actions">
               <button className="guide-start-btn" onClick={onClose}>
                 {t.guideStartBtn}

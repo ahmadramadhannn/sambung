@@ -3193,3 +3193,155 @@ kbd {
     text-align: center;
   }
 }
+
+.guide-ride {
+  display: grid;
+  gap: 10px;
+}
+
+.guide-ride-head p {
+  margin: 0;
+  font-size: 11.8px;
+  line-height: 1.45;
+  color: #94a3b8;
+}
+
+.guide-ride-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.guide-ride-tabs button {
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(15, 23, 42, 0.55);
+  color: #cbd5e1;
+  font: 700 10.8px/1.1 Inter, system-ui, sans-serif;
+}
+
+.guide-ride-tabs button:hover {
+  background: rgba(148, 163, 184, 0.14);
+}
+
+.guide-ride-tabs button.active {
+  color: #f8fafc;
+  background: rgba(30, 64, 175, 0.28);
+  box-shadow: inset 0 0 0 1px rgba(125, 211, 252, 0.16);
+}
+
+.guide-ride-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.guide-ride-panel {
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(148, 163, 184, 0.18);
+  border-left: 3px solid #2563eb;
+  background: linear-gradient(135deg, rgba(15, 23, 42, 0.72), rgba(8, 47, 73, 0.25));
+}
+
+.guide-ride-panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.guide-ride-lines {
+  display: inline-flex;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+
+.guide-ride-lines i {
+  display: inline-grid;
+  place-items: center;
+  padding: 2px 5px;
+  border-radius: 5px;
+  color: #fff;
+  font: 800 9px/1.2 Inter, system-ui, sans-serif;
+  font-style: normal;
+}
+
+.guide-ride-panel-head h4 {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 800;
+  color: #f8fafc;
+}
+
+.guide-ride-panel-head em {
+  flex: none;
+  padding: 3px 7px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  font-style: normal;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  white-space: nowrap;
+}
+
+.guide-ride-intro {
+  margin: 0;
+  font-size: 11.8px;
+  line-height: 1.48;
+  color: #cbd5e1;
+}
+
+.guide-ride-steps {
+  display: grid;
+  gap: 5px;
+  margin: 0;
+  padding-left: 18px;
+  font-size: 11.7px;
+  line-height: 1.47;
+  color: #b6c4d8;
+}
+
+.guide-ride-steps li::marker {
+  color: #7dd3fc;
+  font-weight: 800;
+}
+
+.guide-ride-tip {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px dashed rgba(125, 211, 252, 0.22);
+  background: rgba(56, 189, 248, 0.08);
+  font-size: 11.3px;
+  line-height: 1.43;
+  color: #bae6fd;
+}
+
+.guide-ride-tip b {
+  flex: none;
+  font-size: 9.5px;
+  letter-spacing: 0.12em;
+  color: #7dd3fc;
+}
+
+@media (max-width: 820px) {
+  .guide-ride-panel-head {
+    flex-direction: column;
+  }
+  .guide-ride-tabs button {
+    flex: 1 1 auto;
+    justify-content: center;
+  }
+}

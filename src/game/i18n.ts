@@ -625,6 +625,68 @@ export const UI = {
     guideLegendGate: 'Lampu gerbang hijau = Tap-In berhasil (merah = terkunci)',
     guideLegendSign: 'Papan nama = kode lin + nomor peron',
     guideLegendLift: 'Lift & eskalator = naik-turun level hub',
+    guideRideTitle: 'Cara Naik di Tiap Halte & Stasiun',
+    guideRideSub:
+      'Pilih jenis tempat untuk melihat langkahnya. Bedanya: stasiun rel (M1/M2/L1/K1) wajib Tap-In, sedangkan trem, bus, dan angkot bayar saat naik.',
+    guideRideRailLabel: 'Stasiun Kereta / MRT / LRT',
+    guideRideRailTag: 'WAJIB TAP-IN',
+    guideRideRailIntro: 'Untuk lin M1, M2, L1, dan K1. Palang gerbang terkunci sampai kamu Tap-In.',
+    guideRideRailStep1:
+      'Masuk gedung stasiun lalu dekati Mesin Tiket (E): pilih tujuan, isi saldo Kartu Sambung, atau beli Tiket Terusan Harian Rp18.000.',
+    guideRideRailStep2:
+      'Tap-In di Gerbang Masuk bergaris hijau dengan E. Lampu hijau & palang terbuka berarti siap masuk; gerbang keluar dipakai untuk Tap-Out.',
+    guideRideRailStep3:
+      'Ikuti papan kode lin/nomor peron atau strip kuning. Berdiri di lingkaran peron berwarna, tekan E saat kendaraan tiba, lalu E lagi saat tiba di tujuan untuk turun.',
+    guideRideRailTip:
+      'Tap-Out otomatis saat keluar kawasan stasiun. Sudah keluar area berbayar dan mau lanjut naik rel? Tap-In lagi di gerbang masuk.',
+    guideRideHubLabel: 'Stasiun Transit / Hub',
+    guideRideHubTag: 'PINDAH LIN',
+    guideRideHubIntro:
+      'Stasiun Utara, Stasiun Selatan, dan Persatuan menyatukan beberapa lin di beberapa level. Saat transit, jangan keluar gerbang.',
+    guideRideHubStep1:
+      'Turun di stasiun transfer yang disebut di HUD/notifikasi. Layar akan menunjukkan lin dan platform tujuan berikutnya.',
+    guideRideHubStep2:
+      'Ikuti petunjuk “Jalan ke platform [kode]”, strip kuning, gapura, atau papan Transfer. Pakai lift/eskalator: Selatan lewat walking hall, Utara lewat gapura barat, Persatuan lewat lift kaca & eskalator.',
+    guideRideHubStep3:
+      'Di peron tujuan, berdiri di lingkaran lin lalu tekan E saat kendaraan tiba. Tap-In lagi hanya bila kamu sudah keluar dari area berbayar.',
+    guideRideHubTip:
+      'Lupa arah? Tekan H untuk membuka Panduan, lalu lihat bagian “3 Hub Besar” di sebelah kanan.',
+    guideRideTramLabel: 'Halte Trem T1',
+    guideRideTramTag: 'TANPA TAP-IN',
+    guideRideTramIntro:
+      'Trem T1 melingkari Kota Selatan dan tersambung ke Stasiun Selatan lewat walking hall. Halte ditandai lingkaran & tiang merah di lantai.',
+    guideRideTramStep1:
+      'Dekati lingkaran halte merah T1 lalu tekan E untuk memilih tujuan bila belum punya rencana perjalanan.',
+    guideRideTramStep2:
+      'Tunggu di halte; tekan T untuk mempercepat waktu ×5 dan X untuk batal. Saat trem berhenti, tekan E untuk naik — tarif dipotong saat naik tanpa Tap-In.',
+    guideRideTramStep3:
+      'Tekan E lagi saat trem berhenti di tujuan untuk turun. Di Stasiun Selatan kamu bisa lanjut ke M1/M2 lewat walking hall tanpa keluar stasiun.',
+    guideRideTramTip:
+      'Tiket Terusan Harian membuat trem gratis. Kebijakan Jalur Khusus di Evaluasi (K) mempercepat T1, B1, dan B2 (+22%).',
+    guideRideBusLabel: 'Halte Bus B1 / B2',
+    guideRideBusTag: 'TANPA TAP-IN',
+    guideRideBusIntro:
+      'TransKota B1 (Lingkar Utara) dan B2 (Lingkar Selatan) berhenti di halte oranye — tidak ada gerbang atau Tap-In.',
+    guideRideBusStep1:
+      'Dekati lingkaran halte oranye lalu tekan E untuk memilih tujuan dan melihat estimasi kedatangan bus.',
+    guideRideBusStep2:
+      'Tunggu di halte (T ×5, X batal). Saat bus berhenti, tekan E untuk naik; tarif dibayar saat naik dan gratis dengan Tiket Terusan Harian.',
+    guideRideBusStep3:
+      'Pantau perhentian berikutnya di HUD lalu tekan E saat tiba di tujuan. Di Stasiun Utara (B1) dan Stasiun Selatan (B2) kamu bisa transfer ke MRT/K1/T1.',
+    guideRideBusTip:
+      'Tarif Terintegrasi di Evaluasi (K) membatasi total biaya perjalanan maksimal Rp10.000 per hari.',
+    guideRideAngkotLabel: 'Pangkalan Angkot D1–D3',
+    guideRideAngkotTag: 'TANPA TAP-IN · 19:00',
+    guideRideAngkotIntro:
+      'Angkot desa D1–D3 melayani rute pedesaan dengan armada jarang, tanpa gerbang stasiun dan tanpa Tap-In.',
+    guideRideAngkotStep1:
+      'Pilih tujuan dengan E di lingkaran halte desa. Setelah rute dipilih, lihat jadwal dan estimasi armada di HUD.',
+    guideRideAngkotStep2:
+      'Tunggu di lingkaran; tekan T untuk mempercepat waktu ×5 atau X untuk batal. Saat angkot berhenti, tekan E untuk naik dan bayar saat naik.',
+    guideRideAngkotStep3:
+      'Semua angkot tutup pukul 19:00 kecuali kebijakan Perpanjang Angkot Desa (s.d. 23:30) aktif. Saat Banjir Cisambung, D2 bisa putus — cari rute alternatif.',
+    guideRideAngkotTip:
+      'Tiket Terusan Harian tetap menggratiskan angkot; cek kebijakan angkot malam dan banjir di Evaluasi (K).',
     guideKeysTitle: 'Tombol Cepat',
     guideStartBtn: 'Mulai Jelajah',
     guideReopenHint: 'Buka lagi kapan saja lewat tombol Panduan atau tekan H.',
@@ -910,6 +972,68 @@ export const UI = {
     guideLegendGate: 'Green gate light = Tap-In OK (red = locked)',
     guideLegendSign: 'Signboard = line code + platform number',
     guideLegendLift: 'Lift & escalator = change levels inside hubs',
+    guideRideTitle: 'How to Ride at Each Stop & Station',
+    guideRideSub:
+      'Pick a place type to see its steps. Key difference: rail stations (M1/M2/L1/K1) require Tap-In, while trams, buses, and minibuses charge you when boarding.',
+    guideRideRailLabel: 'Rail / MRT / LRT Station',
+    guideRideRailTag: 'TAP-IN REQUIRED',
+    guideRideRailIntro: 'For lines M1, M2, L1, and K1. Gate barriers stay locked until you Tap-In.',
+    guideRideRailStep1:
+      'Enter the station concourse and go to a Ticket Machine (E): choose your destination, top up your Sambung Card, or buy a Daily Pass for Rp18,000.',
+    guideRideRailStep2:
+      'Tap-In at the green-lined Entry Gate with E. Green light & open flaps mean you can enter; exit gates are for Tap-Out.',
+    guideRideRailStep3:
+      'Follow signs for the line code and platform number or the yellow floor strips. Stand in the colored platform ring, press E when the vehicle arrives, then E again at your stop to alight.',
+    guideRideRailTip:
+      'Tap-Out is automatic when you leave the station area. Left the paid zone and want to ride rail again? Tap-In again at an entry gate.',
+    guideRideHubLabel: 'Transfer Station / Hub',
+    guideRideHubTag: 'CHANGE LINES',
+    guideRideHubIntro:
+      'Stasiun Utara, Stasiun Selatan, and Persatuan link several lines across levels. When transferring, do not exit the gates.',
+    guideRideHubStep1:
+      'Alight at the transfer station named on the HUD/toast. The prompt shows your next line and platform code.',
+    guideRideHubStep2:
+      'Follow “Walk to platform [code]” prompts, yellow strips, arches, or Transfer signs. Use lifts/escalators: Selatan via the walking hall, Utara via the west arches, Persatuan via the glass lift & escalators.',
+    guideRideHubStep3:
+      'At the next platform, stand in the line-colored ring and press E when the vehicle arrives. Tap-In again only if you have exited the paid area.',
+    guideRideHubTip:
+      'Lost? Press H to reopen the Guide and check the “3 Major Hubs” cards on the right.',
+    guideRideTramLabel: 'T1 Tram Stop',
+    guideRideTramTag: 'NO TAP-IN',
+    guideRideTramIntro:
+      'T1 Tram loops around South City and connects to Stasiun Selatan via the walking hall. Stops are marked by red floor rings & beacon posts.',
+    guideRideTramStep1:
+      'Approach the red T1 stop ring and press E to choose a destination if you do not have an active journey plan.',
+    guideRideTramStep2:
+      'Wait at the stop; press T to fast-forward ×5 and X to cancel. When the tram halts, press E to board — the fare is deducted on boarding with no Tap-In.',
+    guideRideTramStep3:
+      'Press E again when the tram halts at your stop to alight. At Stasiun Selatan, continue to M1/M2 through the walking hall without leaving the station.',
+    guideRideTramTip:
+      'A Daily Pass makes tram rides free. The Dedicated Lanes policy in Scorecard (K) speeds up T1, B1, and B2 (+22%).',
+    guideRideBusLabel: 'B1 / B2 Bus Stop',
+    guideRideBusTag: 'NO TAP-IN',
+    guideRideBusIntro:
+      'TransKota B1 (North Loop) and B2 (South Loop) stop at orange rings — there are no station gates or Tap-In.',
+    guideRideBusStep1:
+      'Approach the orange stop ring and press E to choose your destination and see the bus ETA.',
+    guideRideBusStep2:
+      'Wait at the stop (T ×5, X cancel). When the bus halts, press E to board; fares are paid on boarding and free with a Daily Pass.',
+    guideRideBusStep3:
+      'Watch upcoming stops on the HUD and press E at your destination. At Stasiun Utara (B1) and Stasiun Selatan (B2) you can transfer to MRT/K1/T1.',
+    guideRideBusTip:
+      'Integrated Fare in Scorecard (K) caps your total daily trip spending at Rp10,000.',
+    guideRideAngkotLabel: 'Rural Minibus D1–D3',
+    guideRideAngkotTag: 'NO TAP-IN · 19:00',
+    guideRideAngkotIntro:
+      'Rural minibuses D1–D3 serve village routes with sparse vehicles, no station gates, and no Tap-In.',
+    guideRideAngkotStep1:
+      'Choose a destination with E at the village stop ring. Once routed, check the schedule and vehicle ETA on the HUD.',
+    guideRideAngkotStep2:
+      'Wait in the ring; press T to fast-forward ×5 or X to cancel. When the minibus halts, press E to board and pay on boarding.',
+    guideRideAngkotStep3:
+      'All minibuses stop service at 19:00 unless Extend Rural Service (to 23:30) is active. During Cisambung flooding D2 can be cut — find an alternative route.',
+    guideRideAngkotTip:
+      'A Daily Pass still makes minibus rides free; check night service and flood policies in Scorecard (K).',
     guideKeysTitle: 'Quick Keys',
     guideStartBtn: 'Start Exploring',
     guideReopenHint: 'Reopen anytime via the Guide button or press H.',
