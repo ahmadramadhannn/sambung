@@ -1650,11 +1650,6 @@ export class GameEngine {
         // the sky-reflecting glass shell turns the inside view milky, so hide it while riding along
         car.glass.visible = !ridingThis;
 
-        for (const p of car.frontSteerPivots) p.rotation.y = pose.frontSteer;
-        for (const p of car.rearSteerPivots) p.rotation.y = pose.rearSteer;
-        const spin = v.sim.travelled / car.wheelRadius;
-        for (const w of car.spinWheels) w.rotation.x = spin;
-
         if (k > 0 && prevPose) {
           const gw = v.rig.gangways[k - 1];
           if (gw) {

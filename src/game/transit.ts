@@ -146,12 +146,6 @@ export function vehicleWheelZ(mode: LineMode, len: number): number {
   return mode === 'angkot' ? len / 2 - 1.55 : len / 2 - 2.4;
 }
 
-function wrapAngle(a: number): number {
-  while (a > Math.PI) a -= Math.PI * 2;
-  while (a < -Math.PI) a += Math.PI * 2;
-  return a;
-}
-
 function filletLoop(pts: Pt[], radius: number, segs = 6): Pt[] {
   if (radius <= 0 || pts.length < 3) return pts;
   const n = pts.length;
@@ -734,8 +728,6 @@ export interface CarRigPose {
   fz: number;
   rx: number;
   rz: number;
-  frontSteer: number;
-  rearSteer: number;
 }
 
 export interface AltTrackStop {
@@ -956,8 +948,6 @@ export class VehicleSim {
         fz: z + cos * wb,
         rx: x - sin * wb,
         rz: z - cos * wb,
-        frontSteer: 0,
-        rearSteer: 0,
       };
     }
     const sc = this.s - behind;
@@ -969,8 +959,6 @@ export class VehicleSim {
     const x = (fp.x + rp.x) * 0.5;
     const z = (fp.z + rp.z) * 0.5;
     const yaw = Math.hypot(dx, dz) > 0.2 ? Math.atan2(dx, dz) : Math.atan2(cp.tx, cp.tz);
-    const fyaw = Math.atan2(fp.tx, fp.tz);
-    const ryaw = Math.atan2(rp.tx, rp.tz);
     return {
       x,
       z,
@@ -979,8 +967,6 @@ export class VehicleSim {
       fz: fp.z,
       rx: rp.x,
       rz: rp.z,
-      frontSteer: Math.max(-0.58, Math.min(0.58, wrapAngle(fyaw - yaw))),
-      rearSteer: Math.max(-0.48, Math.min(0.48, wrapAngle(ryaw - yaw))),
     };
   }
 
