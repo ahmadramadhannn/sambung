@@ -276,22 +276,18 @@ interface BoxInstance {
 const DETAIL_TILES = 3;
 const DETAIL_TILE = CHUNK / DETAIL_TILES;
 
-// Chunk props are spread over the full 180m square, so one merged mesh per chunk would keep
-// re-drawing (and fading out) props well past the detail range. Bucketing by world position
-// lets each 60m sub-tile cull independently.
-class TiledDetail extends GeoBuilder {
-  readonly tiles: GeoBuilder[] = [];
+// Merged city geometry (chunk props, line-wide stations, catenary) spans far more area than the
+// view range. Routing primitives into world-aligned cells lets each cell cull by its own bounds
+// (frustum + distance) instead of the whole merged mesh staying visible.
+class SpatialBuilder extends GeoBuilder {
+  private readonly buckets = new Map<string, GeoBuilder>();
 
-  constructor(
-    private ox: number,
-    private oz: number,
-  ) {
+  constructor(private readonly cellSize: number) {
     super();
-    for (let i = 0; i < DETAIL_TILES * DETAIL_TILES; i++) this.tiles.push(new GeoBuilder());
   }
 
   override get empty(): boolean {
-    return this.tiles.every((t) => t.empty);
+    return this.buckets.size === 0;
   }
 
   override add(g: RawGeo, m?: Mat4, color?: number | number[], emissive = 0): this {
@@ -308,15 +304,24 @@ class TiledDetail extends GeoBuilder {
       if (z < minZ) minZ = z;
       if (z > maxZ) maxZ = z;
     }
-    const tx = Math.max(0, Math.min(DETAIL_TILES - 1, Math.floor(((minX + maxX) * 0.5 - this.ox) / DETAIL_TILE)));
-    const tz = Math.max(0, Math.min(DETAIL_TILES - 1, Math.floor(((minZ + maxZ) * 0.5 - this.oz) / DETAIL_TILE)));
-    this.tiles[tz * DETAIL_TILES + tx].add(gg, undefined, color, emissive);
+    // floor of the primitive centre keeps a cell's props together even when their bounds overlap a neighbour
+    const key = `${Math.floor(((minX + maxX) * 0.5) / this.cellSize)},${Math.floor(((minZ + maxZ) * 0.5) / this.cellSize)}`;
+    let bucket = this.buckets.get(key);
+    if (!bucket) {
+      bucket = new GeoBuilder();
+      this.buckets.set(key, bucket);
+    }
+    bucket.add(gg, undefined, color, emissive);
     return this;
+  }
+
+  parts(): GeoBuilder[] {
+    return [...this.buckets.values()];
   }
 }
 
 interface Chunk {
-  detail: TiledDetail;
+  detail: SpatialBuilder;
   decals: GeoBuilder;
   boxes: BoxInstance[];
   boxBounds: Aabb;
@@ -584,10 +589,8 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
 
   const chunks: Chunk[] = [];
   for (let i = 0; i < GRID * GRID; i++) {
-    const ix = i % GRID;
-    const iz = Math.floor(i / GRID);
     chunks.push({
-      detail: new TiledDetail(ix * CHUNK - HALF, iz * CHUNK - HALF),
+      detail: new SpatialBuilder(DETAIL_TILE),
       decals: new GeoBuilder(),
       boxes: [],
       boxBounds: new Aabb(),
@@ -603,6 +606,29 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
     const ix = Math.max(0, Math.min(GRID - 1, Math.floor((x + HALF) / CHUNK)));
     const iz = Math.max(0, Math.min(GRID - 1, Math.floor((z + HALF) / CHUNK)));
     return chunks[iz * GRID + ix];
+  };
+
+  const lodMeshes: LodMesh[] = [];
+  /** Builds one culled mesh per spatial cell of a merged builder (see SpatialBuilder). */
+  const spatialSolid = (
+    gb: SpatialBuilder,
+    color = 0xffffff,
+    opts: { castShadow?: boolean; far?: number; fade?: [number, number]; visible?: boolean } = {},
+  ): Transform => {
+    const group = new Transform();
+    const far = opts.far ?? VIEW.fadeEnd;
+    for (const part of gb.parts()) {
+      if (part.empty) continue;
+      const mesh = solid(gfx, part.build(), color, { castShadow: opts.castShadow });
+      if (opts.fade) setFade(mesh, gfx.lit, opts.fade[0], opts.fade[1]);
+      group.addChild(mesh);
+      mesh.geometry.computeBoundingSphere();
+      const b = mesh.geometry.bounds;
+      lodMeshes.push({ mesh, minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z, far });
+    }
+    if (opts.visible === false) group.visible = false;
+    scene.addChild(group);
+    return group;
   };
 
   // ---------- sky & ground ----------
@@ -851,16 +877,16 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
   let mrtTiesMesh: Mesh;
   let lrtTiesMesh: Mesh;
   let m2TiesMesh: Mesh;
-  let lrtCatenaryMesh: Mesh;
-  let mrtElevatedMesh: Mesh;
-  let lrtElevatedMesh: Mesh;
-  let m2ElevatedMesh: Mesh;
-  let mrtUndergroundMesh: Mesh;
-  let lrtUndergroundMesh: Mesh;
-  let m2UndergroundMesh: Mesh;
-  let mrtAtGradeMesh: Mesh;
-  let lrtAtGradeMesh: Mesh;
-  let m2AtGradeMesh: Mesh;
+  let lrtCatenaryMesh: Transform;
+  let mrtElevatedMesh: Transform;
+  let lrtElevatedMesh: Transform;
+  let m2ElevatedMesh: Transform;
+  let mrtUndergroundMesh: Transform;
+  let lrtUndergroundMesh: Transform;
+  let m2UndergroundMesh: Transform;
+  let mrtAtGradeMesh: Transform;
+  let lrtAtGradeMesh: Transform;
+  let m2AtGradeMesh: Transform;
   const elevatedStations: ElevatedStationAccess[] = [];
   const skybridges: SkybridgeAccess[] = [];
   const extraSigns: { lineId: 'k1' | 'mrt' | 'lrt' | 'm2'; kind: 'sb' | 'up'; spec: SignSpec }[] = [];
@@ -899,16 +925,16 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
     sin: number;
     maxY?: number;
   }[] = [];
-  let k1SkybridgeMesh: Mesh;
-  let mrtSkybridgeMesh: Mesh;
-  let lrtSkybridgeMesh: Mesh;
-  let m2SkybridgeMesh: Mesh;
-  let mrtTransferMesh: Mesh;
-  let lrtTransferMesh: Mesh;
-  let m2TransferMesh: Mesh;
-  let mrtUnderpassMesh: Mesh;
-  let lrtUnderpassMesh: Mesh;
-  let m2UnderpassMesh: Mesh;
+  let k1SkybridgeMesh: Transform;
+  let mrtSkybridgeMesh: Transform;
+  let lrtSkybridgeMesh: Transform;
+  let m2SkybridgeMesh: Transform;
+  let mrtTransferMesh: Transform;
+  let lrtTransferMesh: Transform;
+  let m2TransferMesh: Transform;
+  let mrtUnderpassMesh: Transform;
+  let lrtUnderpassMesh: Transform;
+  let m2UnderpassMesh: Transform;
   const ringWallColliders: { cx: number; cz: number; hw: number; hd: number; cos: number; sin: number }[] = [];
   {
     const gMrt = TRACK_HALF_GAUGE;
@@ -1484,7 +1510,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
     addSegTrack(k1Rails, 611.2, -400, 603, -418.8, Y_RAIL, 0xcbd5e1, gMrt);
 
     // K1 4-track station outer tracks (+2 extra tracks away from station house) & turnouts + Platform 2
-    const k1ExtraPlatform = new GeoBuilder();
+    const k1ExtraPlatform = new SpatialBuilder(90);
     const k1LineForHubs = lines.find((l) => l.id === 'k1');
     const k1HubZones: { axis: 'x' | 'z'; fixed: number; u0: number; u1: number; dir: number; t0: number; t1: number }[] = [
       // Stasiun Utara (x=30, z=-415, expands north -z). West throat stops before crossing at x=0!
@@ -1510,7 +1536,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       }
     }
     // Build FULL Peron 2 + walkable JPO Skybridge across ALL 9 K1 commuter stations (both 2-track and 4-track!)
-    const k1SkybridgeGb = new GeoBuilder();
+    const k1SkybridgeGb = new SpatialBuilder(90);
     if (k1LineForHubs) {
       for (const st of k1LineForHubs.stops) {
         addK1SecondaryPlatform(k1ExtraPlatform, st);
@@ -1535,10 +1561,8 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         );
       }
     }
-    const k1ExtraPlatMesh = solid(gfx, k1ExtraPlatform.build(), 0xffffff, { castShadow: true });
-    scene.addChild(k1ExtraPlatMesh);
-    k1SkybridgeMesh = solid(gfx, k1SkybridgeGb.build(), 0xffffff, { castShadow: true });
-    scene.addChild(k1SkybridgeMesh);
+    spatialSolid(k1ExtraPlatform, 0xffffff, { castShadow: true });
+    k1SkybridgeMesh = spatialSolid(k1SkybridgeGb, 0xffffff, { castShadow: true });
 
     mrtRailsMesh = solid(gfx, mrtRails.build(), 0xcbd5e1);
     mrtRailsMesh.renderOrder = 4;
@@ -1713,7 +1737,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
     };
 
     const buildViaduct = (axis: 'z' | 'x', deckY: number, accentHex: number, stops: readonly StopInfo[], railY: number) => {
-      const gb = new GeoBuilder();
+      const gb = new SpatialBuilder(90);
       const conc = 0xcbd5e1;
       const pierCol = 0x94a3b8;
       if (axis === 'z') {
@@ -1780,14 +1804,11 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       for (const stop of stops) {
         addElevatedStation(gb, stop, accentHex, railY + RIDE_FLOOR_Y, isFourTrackStation(stop));
       }
-      const m = solid(gfx, gb.build(), 0xffffff, { castShadow: false });
-      m.visible = false;
-      scene.addChild(m);
-      return m;
+      return spatialSolid(gb, 0xffffff, { castShadow: false, visible: false });
     };
 
     const buildSubwayGalleries = (axis: 'z' | 'x', accentHex: number) => {
-      const gb = new GeoBuilder();
+      const gb = new SpatialBuilder(90);
       const segs = axis === 'z' ? MRT_GALLERY_SEGMENTS : LRT_GALLERY_SEGMENTS;
       const wallOff = axis === 'z' ? 3.95 : 3.75;
       const roofW = wallOff * 2 + 0.45;
@@ -1818,7 +1839,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
     };
 
     const buildRingElevated = (line: LineDef, accentHex: number, deckY: number, railY: number) => {
-      const gb = new GeoBuilder();
+      const gb = new SpatialBuilder(90);
       const conc = 0xcbd5e1;
       const pierCol = 0x94a3b8;
       // Double-track loop deck (8.2 m wide, centered at offset -1.8)
@@ -1867,14 +1888,11 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         gb.add(boxGeo(8.0, 0.55, 1.35), trs(mx, deckY - 0.78, mz, yaw), pierCol);
       }
       for (const stop of line.stops) addElevatedStation(gb, stop, accentHex, railY + RIDE_FLOOR_Y, false);
-      const m = solid(gfx, gb.build(), 0xffffff, { castShadow: false });
-      m.visible = false;
-      scene.addChild(m);
-      return m;
+      return spatialSolid(gb, 0xffffff, { castShadow: false, visible: false });
     };
 
     const buildRingUnderground = (line: LineDef, accentHex: number) => {
-      const gb = new GeoBuilder();
+      const gb = new SpatialBuilder(90);
       const L = line.length;
       const gaps: { s: number; half: number }[] = [];
       for (const st of line.stops) gaps.push({ s: st.s, half: 16 });
@@ -1926,14 +1944,11 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
           ringWallColliders.push({ cx: wc[12], cz: wc[14], hw: 0.225, hd: wallLen / 2, cos, sin });
         }
       }
-      const m = solid(gfx, gb.build(), 0xffffff, { castShadow: false });
-      m.visible = false;
-      scene.addChild(m);
-      return m;
+      return spatialSolid(gb, 0xffffff, { castShadow: false, visible: false });
     };
 
     const buildAtGradeStations = (stops: readonly StopInfo[], accentHex: number) => {
-      const gb = new GeoBuilder();
+      const gb = new SpatialBuilder(90);
       const M = METRO_CONCOURSE;
       for (const stop of stops) {
         const { yaw, sideSign: s } = stopFrame(stop);
@@ -1971,10 +1986,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
           pushFenceSeg(lineId, 'at-grade', stop, u0, z0, u1, z1);
         }
       }
-      const m = solid(gfx, gb.build(), 0xffffff, { castShadow: false });
-      m.visible = false;
-      scene.addChild(m);
-      return m;
+      return spatialSolid(gb, 0xffffff, { castShadow: false, visible: false });
     };
 
     mrtElevatedMesh = buildViaduct(
@@ -2021,9 +2033,9 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       accentHex: number,
       bridgeY: number,
     ) => {
-      const sbGb = new GeoBuilder();
-      const trGb = new GeoBuilder();
-      const upGb = new GeoBuilder();
+      const sbGb = new SpatialBuilder(90);
+      const trGb = new SpatialBuilder(90);
+      const upGb = new SpatialBuilder(90);
       const M = METRO_CONCOURSE;
       const seen = new Set<string>();
       for (const stop of stops) {
@@ -2219,12 +2231,8 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
           });
         }
       }
-      const mk = (gb: GeoBuilder, shadow: boolean) => {
-        const m = solid(gfx, gb.build(), 0xffffff, { castShadow: shadow });
-        m.visible = false;
-        scene.addChild(m);
-        return m;
-      };
+      const mk = (gb: SpatialBuilder, shadow: boolean) =>
+        spatialSolid(gb, 0xffffff, { castShadow: shadow, visible: false });
       return { sb: mk(sbGb, true), tr: mk(trGb, false), up: mk(upGb, true) };
     };
 
@@ -2381,7 +2389,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
     if (co.due()) await co.wait();
 
     // Overhead catenary masts & contact wires: widened portals for 2-track mainlines & 4-track hubs
-    const k1Cat = new GeoBuilder();
+    const k1Cat = new SpatialBuilder(90);
     const k1WireY = 4.95;
     const mastH = 5.4;
     const addWidePortal = (
@@ -2451,10 +2459,9 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
     k1Cat.add(boxGeo(0.04, 0.04, 811), trs(-415 + spK1, k1WireY, 5.6), 0x334155);
     k1Cat.add(boxGeo(0.04, 0.04, 830), trs(615, k1WireY, 0), 0x334155);
     k1Cat.add(boxGeo(0.04, 0.04, 811), trs(615 - spK1, k1WireY, 5.6), 0x334155);
-    const catMesh = solid(gfx, k1Cat.build(), 0xffffff, { castShadow: false });
-    scene.addChild(catMesh);
+    spatialSolid(k1Cat, 0xffffff, { castShadow: false });
 
-    const l1Cat = new GeoBuilder();
+    const l1Cat = new SpatialBuilder(90);
     const l1WireY = 4.25;
     for (let x = -345; x <= 345; x += 44) {
       if (
@@ -2474,8 +2481,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       for (const sgn of [-1, 1]) l1Cat.add(boxGeo(Z4 * 2 + 14, 0.04, 0.04), trs(xc, l1WireY, sgn * outLrt), 0x334155);
     }
     for (const sgn of [-1, 1]) l1Cat.add(boxGeo(720, 0.04, 0.04), trs(0, l1WireY, sgn * spLrt), 0x334155);
-    lrtCatenaryMesh = solid(gfx, l1Cat.build(), 0xffffff, { castShadow: false });
-    scene.addChild(lrtCatenaryMesh);
+    lrtCatenaryMesh = spatialSolid(l1Cat, 0xffffff, { castShadow: false });
   }
 
   {
@@ -3450,7 +3456,6 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
 
   // ---------- chunk meshes ----------
 
-  const lodMeshes: LodMesh[] = [];
   const pushLodAabb = (mesh: Mesh, b: Aabb, far: number) => {
     lodMeshes.push({ mesh, minX: b.min[0], maxX: b.max[0], minZ: b.min[2], maxZ: b.max[2], far });
   };
@@ -3502,16 +3507,14 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       scene.addChild(mesh);
       pushLodAabb(mesh, c.pineBounds, VIEW.fadeEnd);
     }
-    for (const tile of c.detail.tiles) {
-      if (tile.empty) continue;
+    if (!c.detail.empty) {
       // Buildings, trees and vehicles cast the readable shadows; chunk props are too big to
       // cull against the small shadow frustum and would re-rasterize 40k+ triangles per chunk.
-      const mesh = solid(gfx, tile.build(), 0xffffff, { castShadow: false });
-      setFade(mesh, gfx.lit, VIEW.detailFadeStart, VIEW.detailFar);
-      scene.addChild(mesh);
-      mesh.geometry.computeBoundingSphere();
-      const b = mesh.geometry.bounds;
-      lodMeshes.push({ mesh, minX: b.min.x, maxX: b.max.x, minZ: b.min.z, maxZ: b.max.z, far: VIEW.detailFar });
+      spatialSolid(c.detail, 0xffffff, {
+        castShadow: false,
+        far: VIEW.detailFar,
+        fade: [VIEW.detailFadeStart, VIEW.detailFar],
+      });
     }
     if (!c.decals.empty) {
       const mesh = decalMesh(gfx, c.decals.build(), VIEW.decalFadeStart, VIEW.decalFar);
@@ -3545,7 +3548,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
     scene.addChild(mesh);
   }
   // Attach skybridge / Peron 2 / underpass signs directly to their matching mode-toggled mesh
-  const signBuckets: { parent: Mesh; specs: SignSpec[] }[] = [
+  const signBuckets: { parent: Transform; specs: SignSpec[] }[] = [
     { parent: k1SkybridgeMesh, specs: extraSigns.filter((e) => e.lineId === 'k1' && e.kind === 'sb').map((e) => e.spec) },
     { parent: mrtSkybridgeMesh, specs: extraSigns.filter((e) => e.lineId === 'mrt' && e.kind === 'sb').map((e) => e.spec) },
     { parent: lrtSkybridgeMesh, specs: extraSigns.filter((e) => e.lineId === 'lrt' && e.kind === 'sb').map((e) => e.spec) },
