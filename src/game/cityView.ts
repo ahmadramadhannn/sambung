@@ -3083,6 +3083,609 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
   const artSpecs: ArtSpec[] = [];
   const staticGlass = new GeoBuilder();
 
+  // ---------- hub interchange architecture (station redesign concepts) ----------
+  const hubGeo = new SpatialBuilder(90);
+  const hubGlass = new GeoBuilder();
+  const hubSigns: SignSpec[] = [];
+  {
+    const addBox = (
+      gb: GeoBuilder,
+      x: number,
+      y0: number,
+      z: number,
+      w: number,
+      h: number,
+      d: number,
+      yaw: number,
+      color: number,
+      emissive = 0,
+    ) => gb.add(boxGeo(w, h, d), trs(x, y0 + h / 2, z, yaw), color, emissive);
+
+    const addBeam = (
+      gb: GeoBuilder,
+      x1: number,
+      y1: number,
+      z1: number,
+      x2: number,
+      y2: number,
+      z2: number,
+      w: number,
+      t: number,
+      color: number,
+      emissive = 0,
+    ) => {
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const dz = z2 - z1;
+      const run = Math.hypot(dx, dz);
+      if (run < 0.01) return;
+      const len = Math.hypot(run, dy);
+      const yaw = Math.atan2(dx, dz);
+      const rx = -Math.atan2(dy, run);
+      const base = trs((x1 + x2) / 2, (y1 + y2) / 2, (z1 + z2) / 2, yaw);
+      gb.add(boxGeo(w, t, len), new Mat4().copy(base).multiply(trs(0, 0, 0, 0, 1, rx, 0)), color, emissive);
+    };
+
+    const addSign = (
+      text: string,
+      bg: string,
+      w: number,
+      h: number,
+      x: number,
+      y: number,
+      z: number,
+      rotY: number,
+      fg = '#ffffff',
+    ) => hubSigns.push({ text, bg, fg, w, h, x, y, z, rotY });
+
+    const paintWalk = (x0: number, z0: number, x1: number, z1: number, w = 2.4) => {
+      const total = Math.hypot(x1 - x0, z1 - z0);
+      const n = Math.max(1, Math.round(total / 4));
+      for (let i = 0; i < n; i++) {
+        const t0 = i / n;
+        const t1 = (i + 1) / n;
+        const ax = x0 + (x1 - x0) * t0;
+        const az = z0 + (z1 - z0) * t0;
+        const bx = x0 + (x1 - x0) * t1;
+        const bz = z0 + (z1 - z0) * t1;
+        const mx = (ax + bx) / 2;
+        const mz = (az + bz) / 2;
+        const dx = bx - ax;
+        const dz = bz - az;
+        const segLen = Math.hypot(dx, dz);
+        const yaw = Math.atan2(dx, dz);
+        const gy = getGroundY(world, mx, mz);
+        hubGeo.add(boxGeo(w, 0.05, segLen + 0.06), trs(mx, gy + 0.035, mz, yaw), 0xfacc15);
+      }
+    };
+
+    const addEscalator = (
+      x1: number,
+      y1: number,
+      z1: number,
+      x2: number,
+      y2: number,
+      z2: number,
+      accent: number,
+      width = 1.25,
+    ) => {
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const dz = z2 - z1;
+      const run = Math.hypot(dx, dz);
+      if (run < 0.5) return;
+      const yaw = Math.atan2(dx, dz);
+      const nx = dz / run;
+      const nz = -dx / run;
+      // sloped landing pads, tread slab, tread highlight
+      addBox(hubGeo, x1, y1 - 0.16, z1, width + 0.9, 0.2, 1.35, yaw, 0xdbe2ea);
+      addBox(hubGeo, x2, y2 - 0.16, z2, width + 0.9, 0.2, 1.35, yaw, 0xdbe2ea);
+      addBeam(hubGeo, x1, y1 - 0.1, z1, x2, y2 - 0.1, z2, width, 0.2, 0x334155);
+      addBeam(hubGeo, x1, y1 + 0.015, z1, x2, y2 + 0.015, z2, width - 0.28, 0.03, 0x64748b);
+      const treads = Math.max(3, Math.round(Math.hypot(run, dy) / 0.72));
+      for (let i = 1; i < treads; i++) {
+        const t = i / treads;
+        const tx = x1 + dx * t;
+        const tz = z1 + dz * t;
+        const ty = y1 + dy * t + 0.032;
+        const half = width / 2 - 0.17;
+        addBeam(
+          hubGeo,
+          tx - nx * half,
+          ty,
+          tz - nz * half,
+          tx + nx * half,
+          ty,
+          tz + nz * half,
+          0.05,
+          0.05,
+          0x94a3b8,
+        );
+      }
+      for (const side of [-1, 1]) {
+        const ox = nx * side * (width / 2 + 0.05);
+        const oz = nz * side * (width / 2 + 0.05);
+        addBeam(hubGeo, x1 + ox, y1 + 0.5, z1 + oz, x2 + ox, y2 + 0.5, z2 + oz, 0.06, 0.72, 0x94a3b8);
+        addBeam(hubGeo, x1 + ox, y1 + 0.9, z1 + oz, x2 + ox, y2 + 0.9, z2 + oz, 0.09, 0.09, accent, 0.95);
+      }
+      // sloped glazed canopy + accent spine + support posts
+      addBeam(hubGeo, x1, y1 + 2.66, z1, x2, y2 + 2.66, z2, width + 0.5, 0.1, 0xf1f5f9);
+      addBeam(hubGeo, x1, y1 + 2.74, z1, x2, y2 + 2.74, z2, 0.26, 0.06, accent, 0.7);
+      addBeam(hubGeo, x1, y1 + 2.56, z1, x2, y2 + 2.56, z2, 0.28, 0.04, 0xfff4cf, 0.95);
+      const posts = Math.max(2, Math.round(run / 3.4) + 1);
+      for (let i = 0; i <= posts; i++) {
+        const t = i / posts;
+        const px = x1 + dx * t;
+        const pz = z1 + dz * t;
+        const py = y1 + dy * t;
+        for (const side of [-1, 1]) {
+          const ox = nx * side * (width / 2 + 0.14);
+          const oz = nz * side * (width / 2 + 0.14);
+          addBox(hubGeo, px + ox, py, pz + oz, 0.07, 2.55, 0.07, 0, 0x334155);
+        }
+      }
+    };
+
+    const addLiftTower = (tx: number, tz: number, topY: number, accent: number, label: string) => {
+      const gy = getGroundY(world, tx, tz);
+      addBox(hubGeo, tx, gy - 0.2, tz, 3.0, 0.4, 3.0, 0, 0x64748b);
+      addBox(hubGeo, tx, gy + 0.2, tz, 2.5, 0.14, 2.5, 0, 0x1e293b);
+      const glassH = Math.max(2, topY - gy - 0.75);
+      hubGlass.add(boxGeo(1.95, glassH, 1.95), trs(tx, gy + 0.5 + glassH / 2, tz));
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          addBox(hubGeo, tx + sx * 1.06, gy + 0.34, tz + sz * 1.06, 0.16, topY - gy - 0.28, 0.16, 0, 0x334155);
+        }
+      }
+      addBox(hubGeo, tx, gy + 0.34, tz, 0.92, topY - gy - 0.55, 0.92, 0, 0x1e3a8a);
+      // glowing shaft guides on all four faces
+      for (const side of [-1, 1]) {
+        addBox(hubGeo, tx + side * 1.0, gy + 0.75, tz, 0.06, topY - gy - 1.5, 0.24, 0, 0x38bdf8, 1.0);
+        addBox(hubGeo, tx, gy + 0.75, tz + side * 1.0, 0.24, topY - gy - 1.5, 0.06, 0, 0x38bdf8, 1.0);
+      }
+      for (const fy of [
+        ELEVATED_RAIL_Y.mrt + RIDE_FLOOR_Y,
+        ELEVATED_RAIL_Y.m2 + RIDE_FLOOR_Y,
+        ELEVATED_RAIL_Y.lrt + RIDE_FLOOR_Y,
+      ]) {
+        if (fy > gy + 1.0 && fy < topY - 0.6) addBox(hubGeo, tx, fy - 0.07, tz, 2.55, 0.14, 2.55, 0, 0xe2e8f0);
+      }
+      addBox(hubGeo, tx, topY - 0.32, tz, 2.85, 0.26, 2.85, 0, 0xf1f5f9);
+      addBox(hubGeo, tx, topY - 0.06, tz, 2.98, 0.14, 2.98, 0, accent, 0.4);
+      addBox(hubGeo, tx, topY + 0.08, tz, 0.1, 1.5, 0.1, 0, 0x334155);
+      addBox(hubGeo, tx, topY + 1.58, tz, 0.2, 0.2, 0.2, 0, 0xef4444, 1.2);
+      addSign(label, '#1d4ed8', 2.9, 0.42, tx + 1.3, topY - 1.15, tz, Math.PI / 2);
+      addSign(label, '#1d4ed8', 2.9, 0.42, tx, topY - 1.15, tz + 1.3, 0);
+    };
+
+    // ===== Transit 3 — Persatuan: three-level interchange (gates, shops, escalators, lift) =====
+    {
+      const gy = getGroundY(world, 11.5, -27.5);
+      const cx = 11.5;
+      const cz = -27.5;
+      addBox(hubGeo, cx, gy - 0.22, cz, 6.9, 0.42, 6.9, 0, 0x94a3b8);
+      addBox(hubGeo, cx, gy + 0.2, cz, 6.3, 0.08, 6.3, 0, 0x1e293b);
+      addBox(hubGeo, cx, gy + 0.26, cz, 5.6, 0.06, 5.6, 0, 0xfacc15);
+      addBox(hubGeo, cx + 1.75, gy + 0.31, cz, 1.5, 0.04, 4.9, 0, 0x16a34a);
+      addBox(hubGeo, cx - 1.6, gy + 0.31, cz + 2.1, 2.0, 0.04, 0.45, 0, 0x22c55e);
+      // structural columns + layered roof + skylight + light trough
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          addBox(hubGeo, cx + sx * 2.85, gy + 0.28, cz + sz * 2.85, 0.24, 4.1, 0.24, 0, 0x334155);
+        }
+      }
+      addBox(hubGeo, cx, gy + 4.28, cz, 7.05, 0.28, 7.05, 0, 0xf1f5f9);
+      addBox(hubGeo, cx, gy + 4.2, cz, 7.18, 0.12, 7.18, 0, 0x2563eb);
+      hubGlass.add(boxGeo(2.5, 0.12, 2.5), trs(cx, gy + 4.64, cz));
+      addBox(hubGeo, cx - 1.1, gy + 4.1, cz, 1.5, 0.06, 5.2, 0, 0xfff4cf, 1.0);
+      addBox(hubGeo, cx + 0.9, gy + 4.1, cz, 1.5, 0.06, 5.2, 0, 0xfff4cf, 1.0);
+      // shops along west side
+      const shop = (sx: number, sz: number, col: number) => {
+        addBox(hubGeo, sx, gy + 0.32, sz, 1.5, 1.0, 2.15, 0, 0xb5885a);
+        addBox(hubGeo, sx, gy + 1.32, sz, 1.56, 0.08, 2.21, 0, 0xf8fafc);
+        addBox(hubGeo, sx - 0.55, gy + 0.32, sz, 0.14, 2.4, 2.15, 0, 0x334155);
+        addBox(hubGeo, sx + 0.05, gy + 2.48, sz, 1.95, 0.12, 2.45, 0, col);
+        addBox(hubGeo, sx + 0.8, gy + 2.34, sz, 0.08, 0.08, 1.95, 0, 0xfde68a, 1.15);
+        addBox(hubGeo, sx + 0.44, gy + 1.42, sz, 0.5, 0.05, 1.35, 0, col, 0.75);
+      };
+      shop(9.25, -29.3, 0xef4444);
+      shop(9.25, -26.5, 0x0ea5e9);
+      addBox(hubGeo, 12.2, gy + 0.32, -30.0, 2.2, 1.0, 1.1, 0, 0xb5885a);
+      addBox(hubGeo, 12.2, gy + 1.32, -30.0, 2.26, 0.08, 1.16, 0, 0xf8fafc);
+      addBox(hubGeo, 12.2, gy + 2.48, -30.0, 2.45, 0.12, 1.45, 0, 0x16a34a);
+      addBox(hubGeo, 12.2, gy + 2.34, -29.56, 1.9, 0.08, 0.08, 0, 0xfde68a, 1.15);
+      // fare gates along east face
+      for (const gz of [-29.35, -27.5, -25.65]) {
+        addBox(hubGeo, 13.66, gy + 0.32, gz, 0.24, 0.94, 0.74, 0, 0xcbd5e1);
+        addBox(hubGeo, 13.66, gy + 1.26, gz, 0.27, 0.06, 0.8, 0, 0x1e293b);
+        addBox(hubGeo, 13.8, gy + 1.07, gz, 0.05, 0.17, 0.22, 0, 0x22c55e, 1.5);
+        addBox(hubGeo, 13.8, gy + 1.07, gz + 0.37, 0.05, 0.05, 0.25, 0, 0xef4444, 1.2);
+      }
+      for (const gz of [-30.4, -24.6]) addBox(hubGeo, 13.66, gy + 0.32, gz, 0.15, 2.85, 0.15, 0, 0x334155);
+      addBox(hubGeo, 13.66, gy + 3.08, cz, 0.18, 0.24, 5.9, 0, 0x15803d);
+      addSign('PERSATUAN · 3-LEVEL INTERCHANGE', '#1d4ed8', 4.7, 0.44, 13.8, gy + 3.72, cz, Math.PI / 2);
+      addSign('GATES · SHOPS · HALL', '#15803d', 3.0, 0.36, 13.83, gy + 2.78, cz, Math.PI / 2);
+      addSign('PERSATUAN HUB', '#1d4ed8', 3.6, 0.42, cx, gy + 3.0, -30.56, 0);
+      // lift tower + ground links
+      addLiftTower(13.5, -20.5, 20.95, 0x2563eb, 'LIFT · SEMUA LEVEL');
+      // first-floor skydeck ring around tower (MRT concourse level)
+      addBox(hubGeo, 15.0, 5.0, -20.2, 6.2, 0.18, 4.9, 0, 0xdbe2ea);
+      addBox(hubGeo, 15.0, 5.18, -20.2, 5.6, 0.04, 0.4, 0, 0xfacc15);
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          const colX = 15.0 + sx * 2.92;
+          const colZ = -20.2 + sz * 2.2;
+          addBox(hubGeo, colX, getGroundY(world, colX, colZ), colZ, 0.24, 5.0, 0.24, 0, 0x475569);
+          addBox(hubGeo, colX, 5.18, colZ, 0.1, 0.55, 0.1, 0, 0x475569);
+        }
+      }
+      for (const [rx, rz, rw, rd] of [
+        [18.05, -20.2, 0.07, 3.9],
+        [15.0, -22.62, 5.3, 0.07],
+        [15.0, -17.78, 5.3, 0.07],
+      ] as const) {
+        addBox(hubGeo, rx, 5.2, rz, rw, 0.9, rd, 0, 0xbfe4ff);
+        addBox(hubGeo, rx, 6.12, rz, rw + (rw < 0.2 ? 0.12 : 0), 0.08, rd + (rd < 0.2 ? 0.12 : 0), 0, 0x2563eb, 0.4);
+      }
+      addSign('LEVEL 1 · MRT M1 CONCOURSE', '#2563eb', 3.5, 0.36, 15.0, 8.0, -22.76, 0);
+      // ground->deck1 escalator east of pavilion (parallel to gate frontage)
+      const escGy = getGroundY(world, 17.4, -37.5);
+      addEscalator(17.4, escGy + 0.22, -37.5, 17.4, 5.62, -22.5, 0x38bdf8);
+      addBox(hubGeo, 19.4, escGy, -34.5, 0.16, 3.5, 0.16, 0, 0x334155);
+      addBox(hubGeo, 16.0, escGy, -34.5, 0.16, 3.5, 0.16, 0, 0x334155);
+      addBox(hubGeo, 17.7, escGy + 3.5, -34.5, 3.8, 0.24, 0.2, 0, 0xf1f5f9);
+      addBox(hubGeo, 17.7, escGy + 3.6, -34.5, 3.5, 0.09, 0.24, 0, 0x2563eb, 0.4);
+      addSign('ESKALATOR · LIFT · 3 LEVEL', '#1d4ed8', 3.4, 0.36, 17.7, escGy + 3.2, -34.38, 0);
+      // deck1->deck2 upper escalator along the west flank + north mezzanine
+      addEscalator(11.4, 5.62, -18.3, 11.4, 11.85, -31.4, 0x2dd4bf);
+      addBox(hubGeo, 11.4, 11.55, -32.8, 3.1, 0.18, 2.9, 0, 0xdbe2ea);
+      addBox(hubGeo, 11.4, 11.73, -32.8, 2.7, 0.04, 0.5, 0, 0xfacc15);
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          const colX = 11.4 + sx * 1.35;
+          const colZ = -32.8 + sz * 1.2;
+          const cgy = getGroundY(world, colX, colZ);
+          addBox(hubGeo, colX, cgy, colZ, 0.2, 11.55 - cgy, 0.2, 0, 0x475569);
+        }
+      }
+      for (const [rx, rz, rw, rd] of [
+        [12.98, -32.8, 0.07, 2.6],
+        [9.82, -32.8, 0.07, 2.6],
+        [11.4, -34.28, 3.1, 0.07],
+      ] as const) {
+        addBox(hubGeo, rx, 11.75, rz, rw, 0.92, rd, 0, 0xbfe4ff);
+        addBox(hubGeo, rx, 12.67, rz, rw + (rw < 0.2 ? 0.12 : 0), 0.08, rd + (rd < 0.2 ? 0.12 : 0), 0, 0x0d9488, 0.4);
+      }
+      addSign('MEZZANINE · MRT M1 / LRT L1', '#0d9488', 3.2, 0.38, 11.4, 10.98, -34.4, 0);
+      // ground wayfinding paths
+      paintWalk(13.5, -24.3, 13.5, -18.9, 1.5);
+      paintWalk(13.4, -18.4, 13.4, -13.6, 1.4);
+      paintWalk(13.8, -27.5, 15.4, -27.5, 1.5);
+      paintWalk(15.4, -27.5, 15.4, -36.6, 1.7);
+      paintWalk(15.4, -36.6, 17.4, -37.4, 1.5);
+      paintWalk(11.5, -24.2, 11.6, -19.8, 1.1);
+      // plaza lantern posts
+      for (const [lx, lz] of [
+        [15.2, -30.2],
+        [17.6, -34.0],
+        [10.0, -23.4],
+        [16.4, -24.2],
+      ] as const) {
+        const lgy = getGroundY(world, lx, lz);
+        addBox(hubGeo, lx, lgy, lz, 0.14, 3.1, 0.14, 0, 0x334155);
+        addBox(hubGeo, lx, lgy + 3.1, lz, 0.34, 0.34, 0.34, 0, 0xffe9a8, 1.15);
+      }
+    }
+
+    // ===== Transit 2 — Stasiun Selatan: five platforms linked by one elevated walking hall =====
+    {
+      const hx = 20.4;
+      const hz0 = 108.8;
+      const hz1 = 129.6;
+      const hcz = (hz0 + hz1) / 2;
+      const hlen = hz1 - hz0;
+      const hw = 6.2;
+      const floorTop = 5.6;
+      const roofBottom = 9.16;
+      // support columns + edge beams (kept off the main road span)
+      for (const [cx, cz] of [
+        [18.0, 109.0],
+        [21.6, 109.0],
+        [18.0, 128.9],
+        [23.0, 128.9],
+        [18.0, 113.2],
+        [18.0, 126.8],
+        [22.9, 126.8],
+      ] as const) {
+        const cgy = getGroundY(world, cx, cz);
+        addBox(hubGeo, cx, cgy, cz, 0.55, 5.28 - cgy, 0.55, 0, 0x94a3b8);
+      }
+      for (const bx of [17.65, 23.15]) {
+        addBox(hubGeo, bx, 4.86, hcz, 0.36, 0.5, hlen + 0.3, 0, 0x94a3b8);
+      }
+      // deck slab, paving, purple accents, warm guide strips
+      addBox(hubGeo, hx, floorTop - 0.34, hcz, hw + 0.7, 0.34, hlen + 0.35, 0, 0xdbe2ea);
+      addBox(hubGeo, hx, floorTop, hcz, hw, 0.045, hlen, 0, 0xe2e8f0);
+      addBox(hubGeo, hx, floorTop + 0.045, hcz, 0.62, 0.05, hlen - 0.7, 0, 0xfacc15);
+      for (const ax of [17.78, 23.02]) {
+        addBox(hubGeo, ax, floorTop + 0.045, hcz, 0.22, 0.05, hlen - 0.7, 0, 0x7c3aed);
+      }
+      // columns + roof + light troughs + purple crown accent
+      for (const cx of [17.38, 23.42]) {
+        for (let i = 0; i <= 8; i++) {
+          const cz = hz0 + 0.55 + (i * (hlen - 1.1)) / 8;
+          addBox(hubGeo, cx, floorTop + 0.05, cz, 0.16, roofBottom - floorTop - 0.05, 0.16, 0, 0x334155);
+        }
+      }
+      for (const rx of [17.38, 23.42]) {
+        addBox(hubGeo, rx, roofBottom - 0.16, hcz, 0.22, 0.3, hlen + 0.2, 0, 0x334155);
+      }
+      addBox(hubGeo, hx, roofBottom, hcz, hw + 0.95, 0.24, hlen + 0.55, 0, 0xf1f5f9);
+      addBox(hubGeo, hx, roofBottom + 0.17, hcz, hw + 0.55, 0.14, hlen + 0.25, 0, 0x7c3aed);
+      for (const lx of [18.6, 22.2]) {
+        addBox(hubGeo, lx, roofBottom - 0.14, hcz, 0.26, 0.05, hlen - 1.8, 0, 0xfff4cf, 1.0);
+      }
+      // glazed side walls with doorway gaps
+      const eastSegs: [number, number][] = [
+        [109.3, 114.6],
+        [115.2, 118.4],
+        [122.6, 126.2],
+      ];
+      const westSegs: [number, number][] = [
+        [109.3, 111.5],
+        [114.1, 119.7],
+        [122.8, 129.1],
+      ];
+      const glassWall = (x: number, segs: [number, number][]) => {
+        for (const [z0, z1] of segs) {
+          const len = z1 - z0;
+          const zc = (z0 + z1) / 2;
+          hubGlass.add(boxGeo(0.06, 2.8, len), trs(x, floorTop + 1.55, zc));
+          addBox(hubGeo, x, floorTop + 0.05, z0, 0.14, 3.05, 0.14, 0, 0x475569);
+          addBox(hubGeo, x, floorTop + 0.05, z1, 0.14, 3.05, 0.14, 0, 0x475569);
+          addBox(hubGeo, x, floorTop + 2.75, zc, 0.1, 0.12, len, 0, 0x7c3aed, 0.4);
+        }
+      };
+      glassWall(23.48, eastSegs);
+      glassWall(17.32, westSegs);
+      // end walls glazed
+      for (const ez of [hz0 + 0.04, hz1 - 0.04]) {
+        hubGlass.add(boxGeo(hw - 0.3, 2.8, 0.06), trs(hx, floorTop + 1.55, ez));
+        for (const ex of [17.5, 23.3]) addBox(hubGeo, ex, floorTop + 0.05, ez, 0.14, 3.05, 0.14, 0, 0x475569);
+        addBox(hubGeo, hx, floorTop + 2.75, ez, hw - 0.3, 0.12, 0.1, 0, 0x7c3aed, 0.4);
+      }
+      // benches + info totems inside the hall
+      for (const bz of [115.2, 124.4, 127.6]) {
+        addBox(hubGeo, 22.25, floorTop + 0.28, bz, 0.5, 0.1, 2.2, 0, 0xd9b382);
+        addBox(hubGeo, 22.47, floorTop + 0.38, bz, 0.08, 0.55, 2.2, 0, 0x64748b);
+        addBox(hubGeo, 22.25, floorTop + 0.05, bz - 0.8, 0.32, 0.23, 0.12, 0, 0x475569);
+        addBox(hubGeo, 22.25, floorTop + 0.05, bz + 0.8, 0.32, 0.23, 0.12, 0, 0x475569);
+      }
+      const totem = (tx: number, tz: number, label: string, bg: string, rotY: number) => {
+        addBox(hubGeo, tx, floorTop + 0.05, tz, 0.26, 1.85, 0.16, rotY, 0x0f172a);
+        addBox(hubGeo, tx, floorTop + 1.72, tz, 0.3, 0.06, 0.2, rotY, 0x7c3aed, 0.8);
+        addSign(label, bg, 1.65, 0.34, tx, floorTop + 1.38, tz + (rotY === 0 ? 0.09 : 0), rotY);
+      };
+      totem(19.3, 117.2, 'MRT M1 · PERON 1-2', '#2563eb', 0);
+      totem(21.5, 121.6, 'M2 · PERON 3-4', '#7c3aed', 0);
+      totem(19.7, 125.8, 'TRAM T1 · PERON 5', '#dc2626', 0);
+      // big exterior hall signs
+      addSign('STASIUN SELATAN · WALKING HALL', '#7c3aed', 5.8, 0.48, 17.24, 8.42, 119.2, -Math.PI / 2);
+      addSign('STASIUN SELATAN · WALKING HALL', '#7c3aed', 5.8, 0.48, 23.56, 8.42, 119.2, Math.PI / 2);
+      addSign('PERON 1-5 · SATU HALL', '#0f172a', 4.3, 0.42, hx, 8.42, 108.52, 0);
+      addSign('LIFT · ALL PLATFORMS', '#1d4ed8', 3.2, 0.36, hx, 7.7, 108.52, 0);
+      addSign('WALKING HALL · SELATAN', '#7c3aed', 4.1, 0.36, hx, 8.42, 129.88, 0);
+      // lift tower A (SE): hall level -> M2 main platform + hall link
+      addLiftTower(25.35, 127.9, 16.35, 0x7c3aed, 'LIFT · PERON 3-4');
+      addBox(hubGeo, 23.95, floorTop - 0.1, 128.1, 1.5, 0.16, 1.7, 0, 0xdbe2ea);
+      hubGlass.add(boxGeo(1.4, 2.1, 0.06), trs(23.95, floorTop + 1.15, 128.92));
+      addBox(hubGeo, 23.95, floorTop + 2.32, 128.1, 1.6, 0.12, 1.9, 0, 0xf1f5f9);
+      // bridge A at M2 platform level
+      addBox(hubGeo, 25.35, 11.6, 125.65, 1.7, 0.17, 2.5, 0, 0xdbe2ea);
+      addBox(hubGeo, 25.35, 11.77, 125.65, 0.4, 0.04, 2.2, 0, 0xfacc15);
+      for (const bx of [24.52, 26.18]) {
+        addBox(hubGeo, bx, 11.8, 125.65, 0.07, 1.0, 2.3, 0, 0xbfe4ff);
+        addBox(hubGeo, bx, 12.8, 125.65, 0.1, 0.08, 2.3, 0, 0x7c3aed, 0.4);
+      }
+      addBox(hubGeo, 25.35, 14.55, 125.65, 2.0, 0.1, 2.75, 0, 0xf1f5f9);
+      addBox(hubGeo, 25.35, 14.65, 125.65, 0.2, 0.05, 2.6, 0, 0x7c3aed, 0.6);
+      addSign('M2 · PERON 3', '#7c3aed', 2.1, 0.34, 25.35, 13.15, 124.35, 0);
+      // lift tower B (NW): secondary M2 platform
+      addLiftTower(11.7, 104.9, 15.15, 0x2563eb, 'LIFT · PERON 4');
+      addBox(hubGeo, 13.35, 11.6, 105.6, 1.45, 0.17, 1.8, 0, 0xdbe2ea);
+      addBox(hubGeo, 13.35, 11.77, 105.6, 1.2, 0.04, 0.4, 0, 0xfacc15);
+      for (const bz of [104.72, 106.48]) {
+        addBox(hubGeo, 13.35, 11.8, bz, 1.25, 1.0, 0.07, 0, 0xbfe4ff);
+        addBox(hubGeo, 13.35, 12.8, bz, 1.25, 0.08, 0.1, 0, 0x2563eb, 0.4);
+      }
+      addBox(hubGeo, 13.35, 14.25, 105.6, 1.7, 0.1, 2.1, 0, 0xf1f5f9);
+      addSign('M2 · PERON 4', '#2563eb', 2.0, 0.34, 13.35, 13.0, 106.72, 0);
+      // escalator 1: hall -> tram platform (east side)
+      const tramY = getGroundY(world, 25.0, 109.4) + 0.18;
+      addBox(hubGeo, 23.95, floorTop - 0.1, 120.7, 1.5, 0.16, 1.7, 0, 0xdbe2ea);
+      hubGlass.add(boxGeo(1.4, 2.1, 0.06), trs(23.95, floorTop + 1.15, 119.82));
+      addBox(hubGeo, 23.95, floorTop + 2.32, 120.7, 1.6, 0.12, 1.9, 0, 0xf1f5f9);
+      addEscalator(25.15, floorTop, 120.5, 25.15, tramY, 109.5, 0xdc2626);
+      addBox(hubGeo, 24.4, tramY - 0.12, 110.6, 2.8, 0.08, 2.6, 0, 0xfacc15);
+      addSign('TRAM T1 · PERON 5', '#dc2626', 2.6, 0.38, 25.1, tramY + 2.25, 111.9, 0);
+      // escalator 2: hall -> MRT M1 south platform side (west-north)
+      const westTopY = getGroundY(world, 16.6, 102.8) + 0.18;
+      addBox(hubGeo, 17.15, floorTop - 0.1, 112.6, 1.5, 0.16, 1.7, 0, 0xdbe2ea);
+      addEscalator(16.6, floorTop, 112.6, 16.6, westTopY, 102.8, 0x2563eb);
+      addBox(hubGeo, 16.6, westTopY - 0.1, 102.6, 2.3, 0.08, 2.2, 0, 0xfacc15);
+      addSign('MRT M1 · PERON 1-2', '#2563eb', 2.6, 0.38, 16.6, westTopY + 2.35, 104.2, 0);
+      paintWalk(16.6, 102.8, 16.6, 108.4, 1.8);
+      paintWalk(16.6, 108.4, 13.4, 108.4, 1.8);
+      paintWalk(12.2, 105.2, 13.4, 108.2, 1.5);
+      // escalator 3: hall -> ground transfer gallery (west-south)
+      const galZ = 132.9;
+      const galY = getGroundY(world, 16.6, galZ) + 0.16;
+      addBox(hubGeo, 17.15, floorTop - 0.1, 121.4, 1.5, 0.16, 1.7, 0, 0xdbe2ea);
+      addEscalator(16.6, floorTop, 121.4, 16.6, galY, galZ, 0x16a34a);
+      // covered ground transfer gallery from escalator landing to MRT M1 north platform house
+      const galX0 = -13.4;
+      const galX1 = 16.6;
+      const galCx = (galX0 + galX1) / 2;
+      const galLen = galX1 - galX0;
+      const galFloorTop = galY + 0.12;
+      addBox(hubGeo, galCx, galY - 0.12, galZ, galLen + 0.6, 0.24, 2.9, 0, 0xdbe2ea);
+      addBox(hubGeo, galCx, galFloorTop, galZ, galLen, 0.035, 2.45, 0, 0xe2e8f0);
+      addBox(hubGeo, galCx, galFloorTop + 0.035, galZ, galLen - 0.6, 0.04, 0.5, 0, 0xfacc15);
+      addBox(hubGeo, galCx, galFloorTop, galZ - 0.95, galLen - 0.4, 0.04, 0.18, 0, 0x16a34a);
+      addBox(hubGeo, galCx, galFloorTop, galZ + 0.95, galLen - 0.4, 0.04, 0.18, 0, 0x16a34a);
+      const galRoofY = galFloorTop + 2.95;
+      addBox(hubGeo, galCx, galRoofY, galZ, galLen + 0.75, 0.18, 3.1, 0, 0xf1f5f9);
+      addBox(hubGeo, galCx, galRoofY + 0.18, galZ, galLen + 0.55, 0.1, 0.45, 0, 0x16a34a, 0.35);
+      addBox(hubGeo, galCx, galRoofY - 0.08, galZ, galLen - 1.2, 0.05, 0.3, 0, 0xfff4cf, 0.95);
+      for (let px = galX0 + 1.2; px < galX1; px += 4.2) {
+        for (const pz of [galZ - 1.32, galZ + 1.32]) {
+          const pgy = getGroundY(world, px, pz);
+          addBox(hubGeo, px, pgy, pz, 0.14, galRoofY - pgy, 0.14, 0, 0x475569);
+        }
+      }
+      for (let gx = galX0 + 1.6; gx < galX1 - 1.8; gx += 3.9) {
+        for (const pz of [galZ - 1.31, galZ + 1.31]) {
+          const gy0 = getGroundY(world, gx, pz);
+          hubGlass.add(boxGeo(3.2, Math.max(1.6, galRoofY - gy0 - 0.55), 0.06), trs(gx, gy0 + 0.25 + Math.max(1.6, galRoofY - gy0 - 0.55) / 2, pz));
+          addBox(hubGeo, gx - 1.7, gy0, pz, 0.13, Math.max(1.9, galRoofY - gy0 - 0.5), 0.13, 0, 0x475569);
+          addBox(hubGeo, gx + 1.7, gy0, pz, 0.13, Math.max(1.9, galRoofY - gy0 - 0.5), 0.13, 0, 0x475569);
+        }
+      }
+      addSign('TRANSFER · MRT M1 <-> M2 <-> TRAM', '#0f172a', 4.8, 0.38, 1.2, galRoofY + 0.72, galZ, 0);
+      addSign('TRANSFER GALLERY', '#16a34a', 3.0, 0.34, 14.2, galRoofY + 0.72, galZ, 0);
+      addBox(hubGeo, galX1 + 0.6, galFloorTop - 0.05, galZ, 1.5, 0.1, 2.2, 0, 0xfacc15);
+    }
+
+    // ===== Transit 1 — Stasiun Utara: four platforms across two levels =====
+    {
+      const pTop = ELEVATED_RAIL_Y.mrt + RIDE_FLOOR_Y;
+      const px = -5;
+      const pz = -346.2;
+      const gy = getGroundY(world, px, pz);
+      const roofY = pTop + 3.1;
+      // mirrored island platform between inner and outer MRT tracks
+      addBox(hubGeo, px, pTop - 0.32, pz, 3.0, 0.32, 12.8, 0, 0xc7cdd5);
+      for (const sx of [-1, 1]) {
+        addBox(hubGeo, px + sx * 1.24, pTop + 0.01, pz, 0.34, 0.05, 12.6, 0, 0xfacc15);
+        addBox(hubGeo, px + sx * 0.82, pTop + 0.01, pz, 0.12, 0.03, 12.0, 0, 0xf8fafc);
+      }
+      for (const cz of [-4.6, 4.6]) {
+        addBox(hubGeo, px, gy, pz + cz, 0.55, pTop - gy - 0.32, 0.55, 0, 0x94a3b8);
+      }
+      for (const cz of [-5.75, -1.95, 1.95, 5.75]) {
+        addBox(hubGeo, px, pTop, pz + cz, 0.18, 3.0, 0.18, 0, 0x334155);
+      }
+      addBox(hubGeo, px, roofY - 0.12, pz, 3.9, 0.24, 13.2, 0, 0xf1f5f9);
+      addBox(hubGeo, px, roofY + 0.12, pz, 3.4, 0.07, 12.8, 0, 0x2563eb);
+      addBox(hubGeo, px, roofY - 0.25, pz, 0.28, 0.05, 10.4, 0, 0xfff4cf, 0.95);
+      // benches
+      for (const bz of [-2.6, 2.6]) {
+        addBox(hubGeo, px - 0.72, pTop + 0.27, pz + bz, 0.46, 0.08, 1.9, 0, 0xd9b382);
+        addBox(hubGeo, px - 0.93, pTop + 0.35, pz + bz, 0.07, 0.5, 1.9, 0, 0x64748b);
+        addBox(hubGeo, px - 0.72, pTop + 0.02, pz + bz - 0.65, 0.3, 0.22, 0.1, 0, 0x475569);
+        addBox(hubGeo, px - 0.72, pTop + 0.02, pz + bz + 0.65, 0.3, 0.22, 0.1, 0, 0x475569);
+      }
+      addSign('MRT M1 · PERON 3-4', '#2563eb', 3.2, 0.4, px, roofY + 0.48, pz + 6.5, 0);
+      addSign('MRT M1 · PERON 3-4', '#2563eb', 3.2, 0.4, px, roofY + 0.48, pz - 6.5, 0);
+      // south-end escalator alongside access stair corridor
+      const zTop = -339.8;
+      const zBottom = -326.9;
+      const rise = pTop - gy;
+      const steps = 42;
+      const dz = (zBottom - zTop) / steps;
+      const stepThick = Math.max(0.26, (rise / steps) * 1.35);
+      for (let i = 0; i < steps; i++) {
+        const t0 = i / steps;
+        const t1 = (i + 1) / steps;
+        const y = gy + rise * t1;
+        const z = zBottom + (zTop - zBottom) * (t0 + t1) * 0.5;
+        addBox(hubGeo, px, y - stepThick, z, ELEV_STATION.endStairW, stepThick, Math.abs(dz) + 0.04, 0, 0x94a3b8);
+      }
+      // stair side walls & handrails
+      for (const sx of [-1, 1]) {
+        const ox = px + sx * 0.88;
+        addBeam(hubGeo, ox, gy + 1.28, zBottom, ox, pTop + 1.28, zTop, 0.08, 0.09, 0x334155);
+        addBeam(hubGeo, ox, gy + 0.72, zBottom, ox, pTop + 0.72, zTop, 0.06, 0.72, 0x64748b);
+      }
+      // pitched stair canopy + accent spine + supports
+      addBeam(hubGeo, px, gy + 2.88, zBottom + 0.2, px, pTop + 2.92, zTop - 0.1, 1.95, 0.14, 0xf1f5f9);
+      addBeam(hubGeo, px, gy + 2.98, zBottom + 0.2, px, pTop + 3.02, zTop - 0.1, 0.26, 0.06, 0x2563eb, 0.65);
+      addBeam(hubGeo, px, gy + 2.76, zBottom + 0.3, px, pTop + 2.8, zTop - 0.2, 0.26, 0.04, 0xfff4cf, 0.95);
+      for (let i = 0; i <= 4; i++) {
+        const t = i / 4;
+        const pzz = zBottom + (zTop - zBottom) * t;
+        const pyy = gy + rise * t;
+        for (const sx of [-1, 1]) {
+          addBox(hubGeo, px + sx * 0.92, pyy, pzz, 0.07, 2.7, 0.07, 0, 0x334155);
+        }
+      }
+      // illuminated tap-out barriers + landing pad
+      addBox(hubGeo, px, gy, zBottom + 0.75, 2.6, 0.13, 2.3, 0, 0xdbe2ea);
+      addBox(hubGeo, px, gy + 0.13, zBottom + 0.75, 2.15, 0.04, 1.9, 0, 0xfacc15);
+      for (const sx of [-1, 1]) {
+        addBox(hubGeo, px + sx * 0.68, gy + 0.13, zBottom + 0.05, 0.2, 0.94, 0.72, 0, 0xcbd5e1);
+        addBox(hubGeo, px + sx * 0.68, gy + 1.07, zBottom - 0.1, 0.14, 0.04, 0.2, 0, 0x22c55e, 1.25);
+        addBox(hubGeo, px + sx * 0.68, gy + 1.07, zBottom + 0.2, 0.14, 0.04, 0.2, 0, 0x38bdf8, 1.25);
+        addBox(hubGeo, px + sx * 0.86, gy + 0.13, zBottom + 0.05, 0.07, 2.3, 0.07, 0, 0x334155);
+      }
+      addBox(hubGeo, px, gy + 2.4, zBottom + 0.05, 1.9, 0.16, 0.18, 0, 0x15803d);
+      addSign('MRT M1 · TAP OUT', '#15803d', 1.8, 0.28, px, gy + 2.95, zBottom + 0.05, 0);
+      // yellow ground walking link MRT <-> K1 commuter hub
+      paintWalk(px, zBottom + 1.4, 25.8, -326.8, 2.8);
+      paintWalk(13.4, -337.6, 25.8, -337.6, 2.2);
+      paintWalk(25.8, -326.8, 25.8, -408.2, 2.9);
+      paintWalk(25.8, -408.2, 37.2, -408.2, 2.7);
+      // wayfinding arches
+      const archX = (ax: number, az: number, span: number, label: string, bg: string) => {
+        const agy = getGroundY(world, ax, az);
+        for (const sx of [-1, 1]) {
+          addBox(hubGeo, ax + sx * (span / 2), agy, az, 0.18, 3.55, 0.18, 0, 0x334155);
+          addBox(hubGeo, ax + sx * (span / 2), agy, az, 0.34, 0.16, 0.34, 0, 0x64748b);
+        }
+        addBox(hubGeo, ax, agy + 3.55, az, span + 0.6, 0.26, 0.24, 0, 0xf1f5f9);
+        addBox(hubGeo, ax, agy + 3.66, az, span + 0.3, 0.1, 0.28, 0, 0x2563eb, 0.4);
+        addSign(label, bg, span - 0.25, 0.42, ax, agy + 3.2, az + 0.14, 0);
+        addSign(label, bg, span - 0.25, 0.42, ax, agy + 3.2, az - 0.14, Math.PI);
+      };
+      const archZ = (ax: number, az: number, span: number, label: string, bg: string) => {
+        const agy = getGroundY(world, ax, az);
+        for (const sz of [-1, 1]) {
+          addBox(hubGeo, ax, agy, az + sz * (span / 2), 0.18, 3.55, 0.18, 0, 0x334155);
+          addBox(hubGeo, ax, agy, az + sz * (span / 2), 0.34, 0.16, 0.34, 0, 0x64748b);
+        }
+        addBox(hubGeo, ax, agy + 3.55, az, 0.24, 0.26, span + 0.6, 0, 0xf1f5f9);
+        addBox(hubGeo, ax, agy + 3.66, az, 0.28, 0.1, span + 0.3, 0, 0xdb2777, 0.4);
+        addSign(label, bg, span - 0.25, 0.42, ax + 0.14, agy + 3.2, az, Math.PI / 2);
+        addSign(label, bg, span - 0.25, 0.42, ax - 0.14, agy + 3.2, az, -Math.PI / 2);
+      };
+      archX(25.8, -333.5, 4.6, 'MRT M1 · PERON 3-4', '#2563eb');
+      archX(25.8, -394.0, 4.8, 'STASIUN UTARA · HUB 2 LEVEL', '#1d4ed8');
+      archZ(34.0, -408.2, 4.4, 'K1 KOMUTER · PERON 1-2', '#db2777');
+      // K1 connection pad + hub sign at commuter house approach
+      const k1y = getGroundY(world, 37.2, -408.2);
+      addBox(hubGeo, 37.2, k1y, -408.2, 2.4, 0.12, 3.0, 0, 0xdbe2ea);
+      addBox(hubGeo, 37.2, k1y + 0.12, -408.2, 2.0, 0.04, 2.6, 0, 0xfacc15);
+      addSign('K1 · PERON 1-2', '#db2777', 2.4, 0.36, 36.0, k1y + 2.65, -408.2, Math.PI / 2);
+      // benches / lamps along ground link
+      for (const [lx, lz] of [
+        [24.0, -344.5],
+        [27.6, -353.5],
+        [24.0, -366.0],
+        [27.6, -377.0],
+        [24.0, -388.5],
+        [27.6, -399.5],
+      ] as const) {
+        const lgy = getGroundY(world, lx, lz);
+        addBox(hubGeo, lx, lgy, lz, 0.13, 3.15, 0.13, 0, 0x334155);
+        addBox(hubGeo, lx, lgy + 3.15, lz, 0.32, 0.32, 0.32, 0, 0xffe9a8, 1.15);
+        addBox(hubGeo, lx + (lx < 25.8 ? 0.85 : -0.85), lgy + 0.22, lz, 0.45, 0.08, 1.5, 0, 0xd9b382);
+        addBox(hubGeo, lx + (lx < 25.8 ? 0.64 : -0.64), lgy + 0.1, lz, 0.36, 0.2, 0.12, 0, 0x475569);
+      }
+    }
+  }
+  const hubArchMesh = spatialSolid(hubGeo, 0xffffff, { castShadow: false });
+  if (!hubGlass.empty) staticGlass.add(hubGlass.build());
+
   for (const l of world.lamps) {
     if (co.due()) await co.wait();
     const base = getGroundY(world, l.x, l.z);
@@ -3528,7 +4131,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
   if (!staticGlass.empty) scene.addChild(glassMesh(gfx, staticGlass.build(), 0xbfe4ff, 0.22));
 
   // every sign and landmark label in the world shares one atlas texture
-  const allSignSpecs = [...signs, ...extraSigns.map((e) => e.spec)];
+  const allSignSpecs = [...signs, ...extraSigns.map((e) => e.spec), ...hubSigns];
   const uniqueSigns = new Set(allSignSpecs.map((s) => `${s.text}|${s.bg}|${s.fg ?? '#ffffff'}`)).size;
   const atlas = new SpriteAtlas(gl, uniqueSigns, world.labels.length);
   const signFade = [VIEW.signFadeStart, VIEW.signFar];
@@ -3567,6 +4170,16 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       gfx.unlitTex.uniforms.uFade.value = signFade;
     });
     b.parent.addChild(mesh);
+  }
+  if (hubSigns.length) {
+    const gb = new GeoBuilder();
+    for (const sp of hubSigns) gb.add(atlas.quad(sp));
+    const mesh = new Mesh(gl, { geometry: makeGeometry(gl, gb.build(), { uv: true, tint: false }), program: gfx.unlitTex, frustumCulled: true });
+    mesh.onBeforeRender(() => {
+      gfx.unlitTex.uniforms.uTex.value = atlas.texture();
+      gfx.unlitTex.uniforms.uFade.value = signFade;
+    });
+    hubArchMesh.addChild(mesh);
   }
 
   if (artSpecs.length) {
