@@ -66,6 +66,7 @@ import {
   solid,
   sphereGeo,
   trs,
+  xformGeo,
   type Gfx,
   type RawGeo,
 } from './render';
@@ -272,8 +273,50 @@ interface BoxInstance {
   param: [number, number, number, number];
 }
 
+const DETAIL_TILES = 3;
+const DETAIL_TILE = CHUNK / DETAIL_TILES;
+
+// Chunk props are spread over the full 180m square, so one merged mesh per chunk would keep
+// re-drawing (and fading out) props well past the detail range. Bucketing by world position
+// lets each 60m sub-tile cull independently.
+class TiledDetail extends GeoBuilder {
+  readonly tiles: GeoBuilder[] = [];
+
+  constructor(
+    private ox: number,
+    private oz: number,
+  ) {
+    super();
+    for (let i = 0; i < DETAIL_TILES * DETAIL_TILES; i++) this.tiles.push(new GeoBuilder());
+  }
+
+  override get empty(): boolean {
+    return this.tiles.every((t) => t.empty);
+  }
+
+  override add(g: RawGeo, m?: Mat4, color?: number | number[], emissive = 0): this {
+    const gg = m ? xformGeo(g, m) : g;
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minZ = Infinity;
+    let maxZ = -Infinity;
+    for (let i = 0; i < gg.pos.length; i += 3) {
+      const x = gg.pos[i];
+      const z = gg.pos[i + 2];
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (z < minZ) minZ = z;
+      if (z > maxZ) maxZ = z;
+    }
+    const tx = Math.max(0, Math.min(DETAIL_TILES - 1, Math.floor(((minX + maxX) * 0.5 - this.ox) / DETAIL_TILE)));
+    const tz = Math.max(0, Math.min(DETAIL_TILES - 1, Math.floor(((minZ + maxZ) * 0.5 - this.oz) / DETAIL_TILE)));
+    this.tiles[tz * DETAIL_TILES + tx].add(gg, undefined, color, emissive);
+    return this;
+  }
+}
+
 interface Chunk {
-  detail: GeoBuilder;
+  detail: TiledDetail;
   decals: GeoBuilder;
   boxes: BoxInstance[];
   boxBounds: Aabb;
@@ -541,8 +584,10 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
 
   const chunks: Chunk[] = [];
   for (let i = 0; i < GRID * GRID; i++) {
+    const ix = i % GRID;
+    const iz = Math.floor(i / GRID);
     chunks.push({
-      detail: new GeoBuilder(),
+      detail: new TiledDetail(ix * CHUNK - HALF, iz * CHUNK - HALF),
       decals: new GeoBuilder(),
       boxes: [],
       boxBounds: new Aabb(),
@@ -3457,10 +3502,11 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       scene.addChild(mesh);
       pushLodAabb(mesh, c.pineBounds, VIEW.fadeEnd);
     }
-    if (!c.detail.empty) {
+    for (const tile of c.detail.tiles) {
+      if (tile.empty) continue;
       // Buildings, trees and vehicles cast the readable shadows; chunk props are too big to
       // cull against the small shadow frustum and would re-rasterize 40k+ triangles per chunk.
-      const mesh = solid(gfx, c.detail.build(), 0xffffff, { castShadow: false });
+      const mesh = solid(gfx, tile.build(), 0xffffff, { castShadow: false });
       setFade(mesh, gfx.lit, VIEW.detailFadeStart, VIEW.detailFar);
       scene.addChild(mesh);
       mesh.geometry.computeBoundingSphere();
