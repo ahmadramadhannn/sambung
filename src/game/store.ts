@@ -185,6 +185,7 @@ interface GameState {
   showHelp: boolean;
   showMissions: boolean;
   showScorecard: boolean;
+  guideSeen: boolean;
   locked: boolean;
   ambientMuted: boolean;
   lang: Lang;
@@ -246,6 +247,7 @@ interface GameState {
   savePlayer: (player: PlayerSnapshot) => void;
   openJourneyPicker: (picker: JourneyPickerState) => void;
   closeJourneyPicker: () => void;
+  markGuideSeen: () => void;
   resetProgress: () => void;
   pushToast: (text: string, kind?: ToastKind) => void;
   dismissToast: (id: number) => void;
@@ -280,6 +282,7 @@ interface SavedProgress {
   missionsCompleted?: number;
   missionsFailed?: number;
   ghostCarTotals?: GhostCarTotals;
+  guideSeen?: boolean;
 }
 
 const VALID_PERSONAS: PersonaId[] = ['umum', 'lansia', 'shift-malam', 'pedagang'];
@@ -304,6 +307,7 @@ function loadProgress(): SavedProgress {
     missionsCompleted: 0,
     missionsFailed: 0,
     ghostCarTotals: { trips: 0, savedRp: 0, savedCo2Kg: 0, carCostRp: 0, transitCostRp: 0 },
+    guideSeen: false,
   };
   try {
     const raw = localStorage.getItem(PROGRESS_KEY) ?? localStorage.getItem(OLD_PROGRESS_KEY);
@@ -350,6 +354,7 @@ function loadProgress(): SavedProgress {
         data.ghostCarTotals && typeof data.ghostCarTotals.trips === 'number'
           ? data.ghostCarTotals
           : { trips: 0, savedRp: 0, savedCo2Kg: 0, carCostRp: 0, transitCostRp: 0 },
+      guideSeen: Boolean(data.guideSeen),
     };
   } catch {
     return empty;
@@ -385,6 +390,7 @@ export const useGame = create<GameState>((set, get) => {
           missionsCompleted: state.missionsCompleted,
           missionsFailed: state.missionsFailed,
           ghostCarTotals: state.ghostCarTotals,
+          guideSeen: state.guideSeen,
         } satisfies SavedProgress),
       );
     } catch {
@@ -417,6 +423,7 @@ export const useGame = create<GameState>((set, get) => {
     showHelp: false,
     showMissions: false,
     showScorecard: false,
+    guideSeen: Boolean(initial.guideSeen),
     locked: false,
     ambientMuted: Boolean(initial.ambientMuted),
     lang: initial.lang ?? DEFAULT_LANG,
@@ -445,7 +452,15 @@ export const useGame = create<GameState>((set, get) => {
     },
     comfortBoostNonce: 0,
 
-    start: () => set({ phase: 'playing' }),
+    start: () =>
+      set((state) => ({
+        phase: 'playing',
+        showHelp: state.guideSeen ? state.showHelp : true,
+        showMap: false,
+        showMissions: false,
+        showScorecard: false,
+        journeyPicker: null,
+      })),
     setLang: (lang) => {
       if (get().lang === lang) return;
       set({ lang });
@@ -965,6 +980,12 @@ export const useGame = create<GameState>((set, get) => {
       set({ journeyPicker, showMap: false, showHelp: false, showMissions: false, showScorecard: false }),
     closeJourneyPicker: () => set({ journeyPicker: null }),
 
+    markGuideSeen: () => {
+      if (get().guideSeen) return;
+      set({ guideSeen: true });
+      persist();
+    },
+
     resetProgress: () => {
       try {
         localStorage.removeItem(PROGRESS_KEY);
@@ -995,6 +1016,7 @@ export const useGame = create<GameState>((set, get) => {
         missionsFailed: 0,
         ghostCarLast: null,
         ghostCarTotals: { trips: 0, savedRp: 0, savedCo2Kg: 0, carCostRp: 0, transitCostRp: 0 },
+        guideSeen: false,
         fastTravelOffer: null,
       });
       get().pushToast(

@@ -653,7 +653,7 @@ export class GameEngine {
         : 'Selamat datang di Sambung! Dekati halte, lalu pilih tujuan perjalananmu.',
       'info',
     );
-    this.requestLock();
+    if (!useGame.getState().showHelp) this.requestLock();
   }
 
   private etaToStop(lineId: string, stop: StopInfo): number {

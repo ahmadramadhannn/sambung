@@ -1258,7 +1258,24 @@ function HelpOverlay({ onClose }: { onClose: () => void }) {
   const resetProgress = useGame((s) => s.resetProgress);
   const lang = useGame((s) => s.lang);
   const setLang = useGame((s) => s.setLang);
+  const guideSeen = useGame((s) => s.guideSeen);
+  const markGuideSeen = useGame((s) => s.markGuideSeen);
+  const [tab, setTab] = useState<'guide' | 'controls'>(() => (guideSeen ? 'controls' : 'guide'));
   const t = UI[lang];
+
+  useEffect(
+    () => () => {
+      markGuideSeen();
+    },
+    [markGuideSeen],
+  );
+
+  const guideSteps = [
+    { title: t.guideStep1Title, body: t.guideStep1Body },
+    { title: t.guideStep2Title, body: t.guideStep2Body },
+    { title: t.guideStep3Title, body: t.guideStep3Body },
+    { title: t.guideStep4Title, body: t.guideStep4Body },
+  ];
 
   return (
     <div className="overlay-backdrop" onClick={onClose}>
@@ -1281,117 +1298,222 @@ function HelpOverlay({ onClose }: { onClose: () => void }) {
             </button>
           </div>
         </div>
-        <div className="help-grid">
-          <section>
-            <h3>{t.helpControls}</h3>
-            <ul className="key-table">
-              <li>
-                <span>
-                  <kbd>W</kbd>
-                  <kbd>A</kbd>
-                  <kbd>S</kbd>
-                  <kbd>D</kbd>
-                </span>
-                {t.helpCtrlWalk}
-              </li>
-              <li>
-                <span>
-                  <kbd>Shift</kbd>
-                </span>
-                {t.helpCtrlSprint}
-              </li>
-              <li>
-                <span>
-                  <kbd>Space</kbd>
-                </span>
-                {t.helpCtrlJump}
-              </li>
-              <li>
-                <span>
-                  <kbd>Mouse</kbd>
-                </span>
-                {t.helpCtrlLook}
-              </li>
-              <li>
-                <span>
-                  <kbd>Scroll</kbd>
-                </span>
-                {t.helpCtrlZoom}
-              </li>
-              <li>
-                <span>
-                  <kbd>E</kbd>
-                </span>
-                {t.helpCtrlE}
-              </li>
-              <li>
-                <span>
-                  <kbd>T</kbd>
-                </span>
-                {t.helpCtrlT}
-              </li>
-              <li>
-                <span>
-                  <kbd>X</kbd>
-                </span>
-                {t.helpCtrlX}
-              </li>
-              <li>
-                <span>
-                  <kbd>J</kbd> / <kbd>K</kbd>
-                </span>
-                {t.helpCtrlJK}
-              </li>
-              <li>
-                <span>
-                  <kbd>V</kbd> / <kbd>M</kbd>
-                </span>
-                {t.helpCtrlVM}
-              </li>
-              <li>
-                <span>
-                  <kbd>H</kbd> / <kbd>N</kbd>
-                </span>
-                {t.helpCtrlHN}
-              </li>
-              <li>
-                <span>
-                  <kbd>Esc</kbd>
-                </span>
-                {t.helpCtrlEsc}
-              </li>
-            </ul>
-          </section>
-          <section>
-            <h3>{t.helpTransitTitle}</h3>
-            <ol className="help-steps">
-              <li>{t.helpStep1}</li>
-              <li>{t.helpStep2}</li>
-              <li>{t.helpStep3}</li>
-              <li>{t.helpStep4}</li>
-            </ol>
-            <h3>{t.helpBikeTitle}</h3>
-            <p className="help-p">
-              {t.helpBikePrefix}
-              <span className="inline-dot" style={{ background: '#22c55e' }} />
-              {t.helpBikeMid} <kbd>E</kbd> {t.helpBikeSuffix}
-            </p>
-            <h3>{t.helpLinesTitle}</h3>
-            <ul className="line-list">
-              {LINES.map((l) => (
-                <li key={l.id}>
-                  <span className="legend-dot" style={{ background: l.color }} />
-                  <b>{l.code}</b>
-                  <span>{localizeLineName(l.code, l.name, lang)}</span>
-                  <em>
-                    {modeLabel(l.mode, lang)}
-                    {l.isLoop ? t.helpLoop : ''}
-                  </em>
-                </li>
-              ))}
-            </ul>
-          </section>
+
+        <div className="help-tabs" role="tablist">
+          <button
+            role="tab"
+            aria-selected={tab === 'guide'}
+            className={tab === 'guide' ? 'active' : ''}
+            onClick={() => setTab('guide')}
+          >
+            {t.helpTabGuide}
+          </button>
+          <button
+            role="tab"
+            aria-selected={tab === 'controls'}
+            className={tab === 'controls' ? 'active' : ''}
+            onClick={() => setTab('controls')}
+          >
+            {t.helpTabControls}
+          </button>
         </div>
+
+        {tab === 'guide' ? (
+          <div className="guide-tab">
+            <div className="guide-hero">
+              <span className="guide-eyebrow">{t.guideEyebrow}</span>
+              <h3>{t.guideTitle}</h3>
+              <p>{t.guideIntro}</p>
+            </div>
+            <div className="guide-layout">
+              <div className="guide-steps">
+                {guideSteps.map((step, i) => (
+                  <article key={step.title} className="guide-step">
+                    <div className="guide-step-num">{i + 1}</div>
+                    <div>
+                      <h4>{step.title}</h4>
+                      <p>{step.body}</p>
+                    </div>
+                  </article>
+                ))}
+                <div className="guide-keys">
+                  <span className="guide-subhead">{t.guideKeysTitle}</span>
+                  <div className="guide-key-row">
+                    <span><kbd>E</kbd> {t.hintAction}</span>
+                    <span><kbd>M</kbd> {t.hintMap}</span>
+                    <span><kbd>T</kbd> ×5</span>
+                    <span><kbd>X</kbd> {t.cancel}</span>
+                    <span><kbd>H</kbd> {t.btnHelp}</span>
+                  </div>
+                </div>
+              </div>
+              <aside className="guide-side">
+                <h3>{t.guideHubsTitle}</h3>
+                <div className="guide-hub-card">
+                  <div className="guide-hub-head">
+                    <b>{t.guideHubUtaraName}</b>
+                    <span className="guide-hub-lines">
+                      <i style={{ background: '#2563eb' }}>M1</i>
+                      <i style={{ background: '#db2777' }}>K1</i>
+                    </span>
+                  </div>
+                  <em>{t.guideHubUtaraTag}</em>
+                  <p>{t.guideHubUtaraDesc}</p>
+                </div>
+                <div className="guide-hub-card">
+                  <div className="guide-hub-head">
+                    <b>{t.guideHubSelatanName}</b>
+                    <span className="guide-hub-lines">
+                      <i style={{ background: '#2563eb' }}>M1</i>
+                      <i style={{ background: '#7c3aed' }}>M2</i>
+                      <i style={{ background: '#dc2626' }}>T1</i>
+                    </span>
+                  </div>
+                  <em>{t.guideHubSelatanTag}</em>
+                  <p>{t.guideHubSelatanDesc}</p>
+                </div>
+                <div className="guide-hub-card">
+                  <div className="guide-hub-head">
+                    <b>{t.guideHubPersatuanName}</b>
+                    <span className="guide-hub-lines">
+                      <i style={{ background: '#2563eb' }}>M1</i>
+                      <i style={{ background: '#0d9488' }}>L1</i>
+                    </span>
+                  </div>
+                  <em>{t.guideHubPersatuanTag}</em>
+                  <p>{t.guideHubPersatuanDesc}</p>
+                </div>
+                <h3>{t.guideLegendTitle}</h3>
+                <ul className="guide-legend">
+                  <li><span className="gl-icon gl-ring" />{t.guideLegendStop}</li>
+                  <li><span className="gl-icon gl-path" />{t.guideLegendPath}</li>
+                  <li><span className="gl-icon gl-gate" />{t.guideLegendGate}</li>
+                  <li><span className="gl-icon gl-sign">Aa</span>{t.guideLegendSign}</li>
+                  <li><span className="gl-icon gl-lift" />{t.guideLegendLift}</li>
+                </ul>
+              </aside>
+            </div>
+            <div className="guide-actions">
+              <button className="guide-start-btn" onClick={onClose}>
+                {t.guideStartBtn}
+              </button>
+              <span>{t.guideReopenHint}</span>
+            </div>
+          </div>
+        ) : (
+          <div className="help-grid">
+            <section>
+              <h3>{t.helpControls}</h3>
+              <ul className="key-table">
+                <li>
+                  <span>
+                    <kbd>W</kbd>
+                    <kbd>A</kbd>
+                    <kbd>S</kbd>
+                    <kbd>D</kbd>
+                  </span>
+                  {t.helpCtrlWalk}
+                </li>
+                <li>
+                  <span>
+                    <kbd>Shift</kbd>
+                  </span>
+                  {t.helpCtrlSprint}
+                </li>
+                <li>
+                  <span>
+                    <kbd>Space</kbd>
+                  </span>
+                  {t.helpCtrlJump}
+                </li>
+                <li>
+                  <span>
+                    <kbd>Mouse</kbd>
+                  </span>
+                  {t.helpCtrlLook}
+                </li>
+                <li>
+                  <span>
+                    <kbd>Scroll</kbd>
+                  </span>
+                  {t.helpCtrlZoom}
+                </li>
+                <li>
+                  <span>
+                    <kbd>E</kbd>
+                  </span>
+                  {t.helpCtrlE}
+                </li>
+                <li>
+                  <span>
+                    <kbd>T</kbd>
+                  </span>
+                  {t.helpCtrlT}
+                </li>
+                <li>
+                  <span>
+                    <kbd>X</kbd>
+                  </span>
+                  {t.helpCtrlX}
+                </li>
+                <li>
+                  <span>
+                    <kbd>J</kbd> / <kbd>K</kbd>
+                  </span>
+                  {t.helpCtrlJK}
+                </li>
+                <li>
+                  <span>
+                    <kbd>V</kbd> / <kbd>M</kbd>
+                  </span>
+                  {t.helpCtrlVM}
+                </li>
+                <li>
+                  <span>
+                    <kbd>H</kbd> / <kbd>N</kbd>
+                  </span>
+                  {t.helpCtrlHN}
+                </li>
+                <li>
+                  <span>
+                    <kbd>Esc</kbd>
+                  </span>
+                  {t.helpCtrlEsc}
+                </li>
+              </ul>
+            </section>
+            <section>
+              <h3>{t.helpTransitTitle}</h3>
+              <ol className="help-steps">
+                <li>{t.helpStep1}</li>
+                <li>{t.helpStep2}</li>
+                <li>{t.helpStep3}</li>
+                <li>{t.helpStep4}</li>
+              </ol>
+              <h3>{t.helpBikeTitle}</h3>
+              <p className="help-p">
+                {t.helpBikePrefix}
+                <span className="inline-dot" style={{ background: '#22c55e' }} />
+                {t.helpBikeMid} <kbd>E</kbd> {t.helpBikeSuffix}
+              </p>
+              <h3>{t.helpLinesTitle}</h3>
+              <ul className="line-list">
+                {LINES.map((l) => (
+                  <li key={l.id}>
+                    <span className="legend-dot" style={{ background: l.color }} />
+                    <b>{l.code}</b>
+                    <span>{localizeLineName(l.code, l.name, lang)}</span>
+                    <em>
+                      {modeLabel(l.mode, lang)}
+                      {l.isLoop ? t.helpLoop : ''}
+                    </em>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          </div>
+        )}
+
         <div className="help-footer">
           <span>{t.helpFooter}</span>
           <button className="help-reset" onClick={() => resetProgress()}>
