@@ -1400,7 +1400,8 @@ export async function createGfx(gl: GL): Promise<Gfx> {
         uExposure: env.exposure,
         uTime: env.time,
       },
-      depthTest: false,
+      // depth-tested against the opaque scene (drawn before the sky) to skip covered cloud pixels
+      depthTest: true,
       depthWrite: false,
       cullFace: false,
     }),

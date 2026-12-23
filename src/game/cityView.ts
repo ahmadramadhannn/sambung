@@ -562,11 +562,12 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
 
   // ---------- sky & ground ----------
 
+  // drawn after the opaque scene so depth testing rejects sky fragments the city already covers
   const sky = new Mesh(gl, {
     geometry: makeGeometry(gl, sphereGeo(VIEW.skyRadius, 24, 14)),
     program: gfx.sky,
     frustumCulled: false,
-    renderOrder: -10,
+    renderOrder: 50,
   });
   scene.addChild(sky);
 
