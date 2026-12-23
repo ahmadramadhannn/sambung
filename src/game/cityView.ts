@@ -3694,7 +3694,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
   const MAX_ACTIVE_SIGNAL_SLOTS = 96;
   const makeBulbGeo = (r: number) => {
     const gb = new GeoBuilder();
-    gb.add(sphereGeo(r, 10, 6), trs(0, 0, 0), 0xffffff, 2.6);
+    gb.add(sphereGeo(r, 6, 4), trs(0, 0, 0), 0xffffff, 2.6);
     return gb.build();
   };
   const vehBulbGeo = makeBulbGeo(0.19);
@@ -3711,18 +3711,11 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
     scene.addChild(m);
     return m;
   };
-  for (let i = 0; i < MAX_ACTIVE_SIGNAL_SLOTS; i++) {
-    sigRedData.setMatrix(i, carZeroMat);
-    sigAmberData.setMatrix(i, carZeroMat);
-    sigGreenData.setMatrix(i, carZeroMat);
-    pedStopData.setMatrix(i, carZeroMat);
-    pedWalkData.setMatrix(i, carZeroMat);
-  }
-  sigRedData.flush();
-  sigAmberData.flush();
-  sigGreenData.flush();
-  pedStopData.flush();
-  pedWalkData.flush();
+  sigRedData.geometry.setInstancedCount(0);
+  sigAmberData.geometry.setInstancedCount(0);
+  sigGreenData.geometry.setInstancedCount(0);
+  pedStopData.geometry.setInstancedCount(0);
+  pedWalkData.geometry.setInstancedCount(0);
   makeBulbMesh(sigRedData, 0xff3b30);
   makeBulbMesh(sigAmberData, 0xfbbf24);
   makeBulbMesh(sigGreenData, 0x22c55e);
@@ -4088,11 +4081,11 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
           }
         }
       }
-      for (let i = redCount; i < MAX_ACTIVE_SIGNAL_SLOTS; i++) sigRedData.setMatrix(i, carZeroMat);
-      for (let i = amberCount; i < MAX_ACTIVE_SIGNAL_SLOTS; i++) sigAmberData.setMatrix(i, carZeroMat);
-      for (let i = greenCount; i < MAX_ACTIVE_SIGNAL_SLOTS; i++) sigGreenData.setMatrix(i, carZeroMat);
-      for (let i = pedStopCount; i < MAX_ACTIVE_SIGNAL_SLOTS; i++) pedStopData.setMatrix(i, carZeroMat);
-      for (let i = pedWalkCount; i < MAX_ACTIVE_SIGNAL_SLOTS; i++) pedWalkData.setMatrix(i, carZeroMat);
+      sigRedData.geometry.setInstancedCount(redCount);
+      sigAmberData.geometry.setInstancedCount(amberCount);
+      sigGreenData.geometry.setInstancedCount(greenCount);
+      pedStopData.geometry.setInstancedCount(pedStopCount);
+      pedWalkData.geometry.setInstancedCount(pedWalkCount);
       sigRedData.flush();
       sigAmberData.flush();
       sigGreenData.flush();
