@@ -1262,7 +1262,7 @@ export async function createGfx(gl: GL): Promise<Gfx> {
   // OGL caches depthFunc=LEQUAL from startup and never sets it, while real GL defaults to LESS;
   // sync the actual state so later layers pass on quantized depth ties at long range.
   gl.depthFunc(gl.LEQUAL);
-  const shadowSize = 2048;
+  const shadowSize = 1024;
   const shadowExtent = 78;
   const shadowTarget = new RenderTarget(gl, {
     width: shadowSize,
