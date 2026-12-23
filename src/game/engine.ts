@@ -319,7 +319,7 @@ export class GameEngine {
     this.gl = this.renderer.gl;
     this.scene = new Transform();
     this.camera = new Camera(this.gl, {
-      fov: 62,
+      fov: 56,
       aspect: window.innerWidth / window.innerHeight,
       near: 0.3,
       far: VIEW.far,

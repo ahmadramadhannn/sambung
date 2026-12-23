@@ -772,7 +772,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         gb.add(planeXZ(0.14, maxZ - minZ), trs(cx + stripeOff, Y_BL_LINE, (minZ + maxZ) / 2), 0xfacc15);
       }
     }
-    const mesh = decalMesh(gfx, gb.build(), 280, 480);
+    const mesh = decalMesh(gfx, gb.build(), VIEW.decalFadeStart, VIEW.decalFar);
     mesh.renderOrder = 3;
     mesh.visible = false;
     scene.addChild(mesh);
