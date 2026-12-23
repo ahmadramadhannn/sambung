@@ -289,8 +289,8 @@ export function isDowntownStop(name: string): boolean {
   return Boolean(stopDemographics(name).downtown);
 }
 
-/** 1 real second = 0.25 simulated minutes (15 sim seconds/sec; 4 real sec = 1 sim minute) */
-export const SIM_MIN_PER_REAL_SEC = 0.25;
+/** 1 real second = 1 simulated minute (full day/night cycle = 24 real minutes) */
+export const SIM_MIN_PER_REAL_SEC = 1;
 
 export function formatClock(minutes: number): string {
   const m = ((Math.floor(minutes) % 1440) + 1440) % 1440;
