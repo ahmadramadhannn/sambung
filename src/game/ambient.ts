@@ -7,7 +7,7 @@ import { instancedMesh, lin3, makeInstanced, setLitMaterial, type Gfx, type Inst
 import { buildCyclistParts, buildPedArm, buildPedHead, buildPedLeg, buildPedTorso, NPC_CYC_RIG } from './npc';
 import { solve2Bone, solveArmTarget } from './rig';
 import { SIGNAL_INTERSECTIONS, getSignalPhase } from './signals';
-import { VIEW } from './worldMeta';
+import { BIKE_LANE, VIEW } from './worldMeta';
 
 export interface Ambient {
   update(dt: number, camX: number, camZ: number, infra?: InfraConfig, policies?: PolicyState, signalTime?: number): void;
@@ -29,8 +29,8 @@ const PED_INSET = 1.7;
 const TRUNK_INSET = 4.4;
 const OUTER_PEDS = 3;
 const INNER_PEDS = 1;
-const CYCLISTS = 18;
-const BIKE_END = 446;
+const CYCLISTS = 20;
+const BIKE_FADE = 9;
 // the lit shader discards fragments past VIEW.fadeEnd, so entities beyond a slightly smaller
 // radius are already invisible and can be skipped entirely (CPU loop and GPU instance draw)
 const RANGE = VIEW.fadeEnd - 4;
@@ -93,6 +93,7 @@ interface Ped {
 }
 
 interface Cyclist {
+  segIdx: number;
   x: number;
   z: number;
   dir: number;
@@ -431,12 +432,16 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
 
   const cyclists: Cyclist[] = [];
   for (let i = 0; i < CYCLISTS; i++) {
-    const dir = i % 2 === 0 ? 1 : -1;
+    const segIdx = i % BIKE_LANE.segments.length;
+    const [x0, x1] = BIKE_LANE.segments[segIdx];
+    const dir = Math.floor(i / BIKE_LANE.segments.length) % 2 === 0 ? 1 : -1;
+    const span = x1 - x0;
     cyclists.push({
-      x: -BIKE_END + ((i + rng() * 0.8) / CYCLISTS) * BIKE_END * 2,
-      z: dir > 0 ? 5.18 : -5.18,
+      segIdx,
+      x: x0 + ((i * 0.37 + rng() * 0.63) % 1) * span,
+      z: dir > 0 ? BIKE_LANE.rideZ : -BIKE_LANE.rideZ,
       dir,
-      speed: 5.2 + rng() * 2.2,
+      speed: 5.0 + rng() * 2.1,
       phase: rng() * Math.PI * 2,
       wheelAngle: rng() * Math.PI * 2,
       hidden: false,
@@ -558,9 +563,10 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
     const headCount = HAIR_KINDS.map(() => 0);
     for (let i = 0; i < CYCLISTS; i++) {
       const c = cyclists[i];
+      const [x0, x1] = BIKE_LANE.segments[c.segIdx];
       c.x += c.dir * c.speed * dt;
-      if (c.x > BIKE_END) c.x -= BIKE_END * 2;
-      if (c.x < -BIKE_END) c.x += BIKE_END * 2;
+      if (c.x > x1) c.x = x0 + ((c.x - x1) % (x1 - x0));
+      if (c.x < x0) c.x = x1 - ((x0 - c.x) % (x1 - x0));
       if (!inRange(c.x, c.z, camX, camZ)) {
         c.hidden = true;
         continue;
@@ -584,7 +590,9 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
         upperArmD.setColorRGB(pslot, o.jacket[0], o.jacket[1], o.jacket[2]);
         forearmD.setColorRGB(pslot, o.jacket[0], o.jacket[1], o.jacket[2]);
       }
-      const s = Math.min(1, Math.max(0, (BIKE_END - Math.abs(c.x)) / 14));
+      const [segX0, segX1] = BIKE_LANE.segments[c.segIdx];
+      const edgeDist = Math.min(c.x - segX0, segX1 - c.x);
+      const s = Math.min(1, Math.max(0, edgeDist / BIKE_FADE));
       c.phase += dt * c.speed * 1.15;
       c.wheelAngle += dt * (c.speed / NPC_CYC_RIG.wheelR);
 
@@ -1015,7 +1023,8 @@ export function buildAmbient(gfx: Gfx, scene: Transform, world: WorldData, sims:
         }
         for (let i = 0; i < CYCLISTS; i++) {
           const c = cyclists[i];
-          if (c.hidden || Math.abs(c.x) > BIKE_END - 2) continue;
+          const [segX0, segX1] = BIKE_LANE.segments[c.segIdx];
+          if (c.hidden || c.x < segX0 + 2 || c.x > segX1 - 2) continue;
           if (Math.abs(x - c.x) > 2.2 || Math.abs(z - c.z) > 1.5) continue;
           [x, z] = resolveCircleObb(x, z, r, c.x, c.z, 0.85, 0.34);
         }

@@ -1,5 +1,5 @@
 import { type CSSProperties, useEffect, useMemo, useRef, useState } from 'react';
-import { DAY_PASS_PRICE, TASKS, useGame } from './game/store';
+import { DAY_PASS_PRICE, TASKS, useGame, type Lang } from './game/store';
 import type { GameEngine } from './game/engine';
 import { Minimap } from './game/minimap';
 import { LINES } from './game/transit';
@@ -165,6 +165,198 @@ function MissionChip({
   );
 }
 
+function formatDurationShort(sec: number, lang: Lang): string {
+  const s = Math.max(0, Math.round(sec));
+  if (s < 60) return `${s}${lang === 'en' ? 's' : ' dtk'}`;
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${m}${lang === 'en' ? 'm' : ' mnt'} ${rem}${lang === 'en' ? 's' : ' dtk'}`;
+}
+
+function VillageDayChip({
+  onCancel,
+  onOpenSummary,
+}: {
+  onCancel: () => void;
+  onOpenSummary: () => void;
+}) {
+  const vd = useGame((s) => s.villageDay);
+  const clock = useGame((s) => s.clockMinutes);
+  const lang = useGame((s) => s.lang);
+  const en = lang === 'en';
+  if (vd.stage === 'idle') return null;
+
+  const isDone = vd.stage === 'done';
+  const isLateForSchool = vd.stage === 'to-school' && clock > vd.schoolDeadlineMin;
+  const isPastCutoff = vd.stage !== 'done' && clock >= vd.cutoffMin;
+
+  const stageTitle =
+    vd.stage === 'to-school'
+      ? en
+        ? '1/3 · Reach North Campus'
+        : '1/3 · Ke Kampus Utara'
+      : vd.stage === 'to-market'
+        ? en
+          ? '2/3 · Buy groceries at Old Market'
+          : '2/3 · Belanja di Pasar Lama'
+        : vd.stage === 'to-home'
+          ? en
+            ? '3/3 · Carry groceries home'
+            : '3/3 · Pulang bawa belanjaan'
+          : en
+            ? 'Village Day Complete'
+            : 'Hari Desa Selesai';
+
+  const stageSub =
+    vd.stage === 'to-school'
+      ? en
+        ? 'Class starts 09:00 · via L1 Kampus Utara'
+        : 'Kelas mulai 09:00 · lewat L1 Kampus Utara'
+      : vd.stage === 'to-market'
+        ? en
+          ? 'Via M2 Pasar Lama · walk 65 m to door'
+          : 'Lewat M2 Pasar Lama · jalan 65 m ke pintu'
+        : vd.stage === 'to-home'
+          ? en
+            ? `Angkot ends ${formatClock(vd.cutoffMin)} · D3 Desa Cikaret`
+            : `Angkot tutup ${formatClock(vd.cutoffMin)} · D3 Desa Cikaret`
+          : en
+            ? 'Click to view Day Summary'
+            : 'Klik untuk lihat Ringkasan Hari';
+
+  return (
+    <div
+      className={`mission-chip ${isLateForSchool || isPastCutoff ? 'mission-urgent' : ''}`}
+      style={{
+        borderColor: isDone ? '#10b981' : isLateForSchool || isPastCutoff ? '#f59e0b' : '#f97316',
+        cursor: isDone ? 'pointer' : undefined,
+      }}
+      onClick={isDone ? onOpenSummary : undefined}
+    >
+      <div className="mission-chip-body">
+        <span className="mission-chip-label">
+          {en ? 'VILLAGE DAY' : 'HARI DESA'}
+          {vd.carryingGoods ? (en ? ' · CARRYING LOAD' : ' · BAWA BELANJAAN') : ''}
+          {!isDone ? ` · ${formatDurationShort(vd.walkSec, lang)}` : ''}
+        </span>
+        <b>{stageTitle}</b>
+        <span>{stageSub}</span>
+      </div>
+      <button
+        className="journey-cancel"
+        onClick={(e) => {
+          e.stopPropagation();
+          onCancel();
+        }}
+        title={en ? 'Close Village Day' : 'Tutup Hari Desa'}
+      >
+        ×
+      </button>
+    </div>
+  );
+}
+
+function VillageDaySummaryOverlay({
+  onClose,
+  onRestart,
+}: {
+  onClose: () => void;
+  onRestart: () => void;
+}) {
+  const vd = useGame((s) => s.villageDay);
+  const lang = useGame((s) => s.lang);
+  const en = lang === 'en';
+  if (!vd.summaryOpen) return null;
+
+  return (
+    <div className="overlay-backdrop" onClick={onClose}>
+      <div
+        className="overlay-card max-w-md w-full p-5 rounded-2xl bg-slate-900/95 border border-slate-700/80 text-slate-100 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-3 mb-4">
+          <div>
+            <div className="text-[11px] font-bold tracking-widest uppercase text-amber-400">
+              {en ? 'End-of-Day Summary' : 'Ringkasan Hari Desa'}
+            </div>
+            <h2 className="text-xl font-bold mt-0.5">
+              {en ? 'Home → School → Market → Home' : 'Rumah → Kampus → Pasar → Rumah'}
+            </h2>
+          </div>
+          <button
+            className="text-slate-400 hover:text-white text-xl leading-none px-1.5 py-0.5"
+            onClick={onClose}
+            aria-label={en ? 'Close' : 'Tutup'}
+          >
+            ×
+          </button>
+        </div>
+
+        <div className="grid grid-cols-2 gap-2.5 mb-4">
+          <div className="rounded-xl bg-slate-800/80 border border-slate-700/60 p-3">
+            <div className="text-[11px] text-slate-400 uppercase tracking-wide">{en ? 'Walking Time' : 'Waktu Jalan'}</div>
+            <div className="text-lg font-bold text-sky-300 mt-0.5">{formatDurationShort(vd.walkSec, lang)}</div>
+          </div>
+          <div className="rounded-xl bg-slate-800/80 border border-slate-700/60 p-3">
+            <div className="text-[11px] text-slate-400 uppercase tracking-wide">{en ? 'Waiting Time' : 'Waktu Tunggu'}</div>
+            <div className="text-lg font-bold text-amber-300 mt-0.5">{formatDurationShort(vd.waitSec, lang)}</div>
+          </div>
+          <div className="rounded-xl bg-slate-800/80 border border-slate-700/60 p-3">
+            <div className="text-[11px] text-slate-400 uppercase tracking-wide">{en ? 'Total Fare' : 'Total Ongkos'}</div>
+            <div className="text-lg font-bold text-emerald-300 mt-0.5">{formatRupiah(vd.fareRp, lang)}</div>
+          </div>
+          <div className="rounded-xl bg-slate-800/80 border border-slate-700/60 p-3">
+            <div className="text-[11px] text-slate-400 uppercase tracking-wide">{en ? 'Arrived Home' : 'Tiba di Rumah'}</div>
+            <div className={`text-lg font-bold mt-0.5 ${vd.gotHome && !vd.reachedAfterCutoff ? 'text-emerald-400' : 'text-amber-400'}`}>
+              {vd.endedAtMin !== null ? formatClock(vd.endedAtMin) : '—'}
+            </div>
+          </div>
+        </div>
+
+        <div className="space-y-2 text-sm mb-5">
+          <div className="flex items-center justify-between py-1.5 px-3 rounded-lg bg-slate-800/50">
+            <span className="text-slate-300">{en ? 'Class start (09:00)' : 'Jam masuk kampus (09:00)'}</span>
+            <span className={vd.arrivedSchoolOnTime ? 'font-semibold text-emerald-400' : 'font-semibold text-amber-400'}>
+              {vd.arrivedSchoolOnTime
+                ? en ? 'On time' : 'Tepat waktu'
+                : en ? 'Late' : 'Terlambat'}
+            </span>
+          </div>
+          <div className="flex items-center justify-between py-1.5 px-3 rounded-lg bg-slate-800/50">
+            <span className="text-slate-300">{en ? 'Groceries carried home' : 'Belanjaan dibawa pulang'}</span>
+            <span className={vd.boughtMarketGoods ? 'font-semibold text-emerald-400' : 'font-semibold text-slate-400'}>
+              {vd.boughtMarketGoods ? (en ? 'Yes' : 'Ya') : (en ? 'No' : 'Tidak')}
+            </span>
+          </div>
+          <div className="flex items-center justify-between py-1.5 px-3 rounded-lg bg-slate-800/50">
+            <span className="text-slate-300">{en ? `Before last angkot (${formatClock(vd.cutoffMin)})` : `Sebelum angkot tutup (${formatClock(vd.cutoffMin)})`}</span>
+            <span className={vd.gotHome && !vd.reachedAfterCutoff ? 'font-semibold text-emerald-400' : 'font-semibold text-amber-400'}>
+              {vd.gotHome && !vd.reachedAfterCutoff
+                ? en ? 'Got home!' : 'Tepat waktu!'
+                : en ? 'After cutoff' : 'Lewat batas'}
+            </span>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-end gap-2">
+          <button
+            className="px-4 py-2 rounded-xl bg-slate-700 hover:bg-slate-600 text-sm font-semibold transition-colors"
+            onClick={onClose}
+          >
+            {en ? 'Continue Exploring' : 'Lanjut Jelajah'}
+          </button>
+          <button
+            className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-sm font-bold transition-colors"
+            onClick={onRestart}
+          >
+            {en ? 'Play Village Day Again' : 'Ulangi Hari Desa'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function formatWayDist(m: number): string {
   if (m >= 1000) return `${(m / 1000).toFixed(1)} km`;
   return `${Math.max(5, Math.round(m / 5) * 5)} m`;
@@ -275,6 +467,10 @@ export function GameHud({ engine }: { engine: GameEngine }) {
   const persona = useGame((s) => s.persona);
   const stopBoard = useGame((s) => s.stopBoard);
   const activeMission = useGame((s) => s.activeMission);
+  const villageDay = useGame((s) => s.villageDay);
+  const startVillageDay = useGame((s) => s.startVillageDay);
+  const resetVillageDay = useGame((s) => s.resetVillageDay);
+  const setVillageDaySummaryOpen = useGame((s) => s.setVillageDaySummaryOpen);
   const ghostCarLast = useGame((s) => s.ghostCarLast);
   const toasts = useGame((s) => s.toasts);
   const tasks = useGame((s) => s.tasks);
@@ -319,7 +515,7 @@ export function GameHud({ engine }: { engine: GameEngine }) {
 
   const doneCount = TASKS.filter((tItem) => tasks[tItem.id]).length;
   const playing = phase === 'playing';
-  const anyModal = showMap || showHelp || showMissions || showScorecard || !!journeyPicker;
+  const anyModal = showMap || showHelp || showMissions || showScorecard || !!journeyPicker || villageDay.summaryOpen;
 
   const personaDef = personaText(persona, lang, getPersona(persona));
   const alertText = disruptions.floodCisambung
@@ -351,6 +547,7 @@ export function GameHud({ engine }: { engine: GameEngine }) {
             />
 
             {activeMission && <MissionChip activeMission={activeMission} onCancel={() => cancelMission()} />}
+            <VillageDayChip onCancel={() => resetVillageDay()} onOpenSummary={() => setVillageDaySummaryOpen(true)} />
 
             {activeJourney && !riding && (
               <div className="journey-chip" style={{ borderColor: activeJourney.color }}>
@@ -380,6 +577,12 @@ export function GameHud({ engine }: { engine: GameEngine }) {
               </button>
               <button className={`mini-btn ${activeMission ? 'mini-btn-active' : ''}`} onClick={() => toggleMissions()}>
                 {t.btnMissions} <kbd>J</kbd>
+              </button>
+              <button
+                className={`mini-btn ${villageDay.stage !== 'idle' && villageDay.stage !== 'done' ? 'mini-btn-active' : ''}`}
+                onClick={() => (villageDay.stage === 'done' ? setVillageDaySummaryOpen(true) : startVillageDay())}
+              >
+                {lang === 'en' ? 'Village Day' : 'Hari Desa'}
               </button>
               <button className="mini-btn" onClick={() => toggleScorecard()}>
                 {t.btnScorecard} <kbd>K</kbd>
@@ -713,6 +916,12 @@ export function GameHud({ engine }: { engine: GameEngine }) {
       {playing && showScorecard && <ScorecardOverlay engine={engine} onClose={closeOverlays} />}
       {playing && showHelp && <HelpOverlay onClose={closeOverlays} />}
       {playing && journeyPicker && <JourneyOverlay engine={engine} onClose={closeOverlays} />}
+      {playing && villageDay.summaryOpen && (
+        <VillageDaySummaryOverlay
+          onClose={() => setVillageDaySummaryOpen(false)}
+          onRestart={() => startVillageDay()}
+        />
+      )}
     </>
   );
 }

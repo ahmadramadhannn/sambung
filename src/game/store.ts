@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { TASKS } from './tasks';
 import type { WayKind } from './wayfinding';
 import type { JourneyOption, JourneyPlan } from './journey';
+import { INITIAL_VILLAGE_DAY, type PlaceId, type VillageDayState } from './places';
 import {
   computeGhostCarComparison,
   DAILY_MISSIONS,
@@ -44,7 +45,7 @@ export interface Toast {
   kind: ToastKind;
 }
 
-export type PromptTone = 'board' | 'wait' | 'dock' | 'coffee' | 'alight' | 'cancel' | 'plan' | 'gate' | 'ticket' | 'warn';
+export type PromptTone = 'board' | 'wait' | 'dock' | 'coffee' | 'alight' | 'cancel' | 'plan' | 'gate' | 'ticket' | 'warn' | 'place';
 
 export interface PromptState {
   text: string;
@@ -229,7 +230,13 @@ interface GameState {
   ghostCarTotals: GhostCarTotals;
   comfort: ComfortHudState;
   comfortBoostNonce: number;
+  villageDay: VillageDayState;
   start: () => void;
+  startVillageDay: () => void;
+  resetVillageDay: () => void;
+  setVillageDaySummaryOpen: (open: boolean) => void;
+  tickVillageDay: (walkDt: number, waitDt: number) => void;
+  visitPlace: (placeId: PlaceId) => { droppedBike?: boolean; comfortBoost?: boolean };
   setLang: (lang: Lang) => void;
   toggleLang: () => void;
   toggleMap: () => void;
@@ -467,6 +474,7 @@ export const useGame = create<GameState>((set, get) => {
     missionsFailed: initial.missionsFailed ?? 0,
     ghostCarLast: null,
     ghostCarTotals: initial.ghostCarTotals ?? { trips: 0, savedRp: 0, savedCo2Kg: 0, carCostRp: 0, transitCostRp: 0 },
+    villageDay: { ...INITIAL_VILLAGE_DAY },
     comfort: {
       level: 100,
       feelsLikeC: 30,
@@ -578,7 +586,13 @@ export const useGame = create<GameState>((set, get) => {
         );
         return false;
       }
-      set({ wallet: state.wallet - amount });
+      set((cur) => ({
+        wallet: cur.wallet - amount,
+        villageDay:
+          transitFare && cur.villageDay.stage !== 'idle' && cur.villageDay.stage !== 'done'
+            ? { ...cur.villageDay, fareRp: cur.villageDay.fareRp + amount }
+            : cur.villageDay,
+      }));
       persist();
       return true;
     },
@@ -1057,6 +1071,7 @@ export const useGame = create<GameState>((set, get) => {
         missionsFailed: 0,
         ghostCarLast: null,
         ghostCarTotals: { trips: 0, savedRp: 0, savedCo2Kg: 0, carCostRp: 0, transitCostRp: 0 },
+        villageDay: { ...INITIAL_VILLAGE_DAY },
         guideSeen: false,
         fastTravelOffer: null,
       });
@@ -1064,6 +1079,190 @@ export const useGame = create<GameState>((set, get) => {
         get().lang === 'en' ? 'Progress reset — starting fresh.' : 'Progres direset — mulai lagi dari nol.',
         'info',
       );
+    },
+
+    startVillageDay: () => {
+      const state = get();
+      const cutoffMin = state.policies.ruralNightService ? 22 * 60 : 19 * 60;
+      set({
+        clockMinutes: 7 * 60,
+        villageDay: {
+          ...INITIAL_VILLAGE_DAY,
+          stage: 'to-school',
+          startedAtMin: 7 * 60,
+          schoolDeadlineMin: 9 * 60,
+          cutoffMin,
+          summaryOpen: false,
+        },
+        showMissions: false,
+        showScorecard: false,
+        showHelp: false,
+        showMap: false,
+      });
+      state.pushToast(
+        state.lang === 'en'
+          ? 'Village Day started (07:00)! Reach North Campus before 09:00, then Old Market, then home.'
+          : 'Hari Desa dimulai (07:00)! Ke Kampus Utara sebelum 09:00, lalu Pasar Lama, lalu pulang ke rumah.',
+        'info',
+      );
+    },
+
+    resetVillageDay: () => {
+      set({ villageDay: { ...INITIAL_VILLAGE_DAY } });
+    },
+
+    setVillageDaySummaryOpen: (open) => {
+      set((state) => ({ villageDay: { ...state.villageDay, summaryOpen: open } }));
+    },
+
+    tickVillageDay: (walkDt, waitDt) => {
+      if (walkDt <= 0 && waitDt <= 0) return;
+      const cur = get().villageDay;
+      if (cur.stage === 'idle' || cur.stage === 'done') return;
+      set({
+        villageDay: {
+          ...cur,
+          walkSec: cur.walkSec + walkDt,
+          waitSec: cur.waitSec + waitDt,
+        },
+      });
+    },
+
+    visitPlace: (placeId) => {
+      const state = get();
+      const vd = state.villageDay;
+      const en = state.lang === 'en';
+      const cutoffMin = state.policies.ruralNightService ? 22 * 60 : 19 * 60;
+
+      if (placeId === 'park') {
+        set((cur) => ({ comfortBoostNonce: cur.comfortBoostNonce + 1 }));
+        state.pushToast(
+          en
+            ? 'Resting in the shade at South City Park — comfort restored!'
+            : 'Beristirahat di bawah pohon teduh Taman Kota — kenyamanan pulih!',
+          'success',
+        );
+        return { comfortBoost: true };
+      }
+
+      if (placeId === 'clinic') {
+        if (state.activeMission?.def.id === 'clinic-cikaret' && state.activeMission.stage === 'to-dropoff') {
+          state.completeActiveMission();
+          return { comfortBoost: true };
+        }
+        set((cur) => ({ comfortBoostNonce: cur.comfortBoostNonce + 1 }));
+        state.pushToast(
+          en
+            ? 'Checked in at Cikaret Village Clinic — feeling refreshed.'
+            : 'Singgah di Klinik Desa Cikaret — tubuh terasa segar kembali.',
+          'success',
+        );
+        return { comfortBoost: true };
+      }
+
+      if (placeId === 'home') {
+        if (vd.stage === 'idle' || vd.stage === 'done') {
+          get().startVillageDay();
+          return {};
+        }
+        if (vd.stage === 'to-home') {
+          const afterCutoff = state.clockMinutes >= cutoffMin;
+          set({
+            villageDay: {
+              ...vd,
+              stage: 'done',
+              endedAtMin: state.clockMinutes,
+              carryingGoods: false,
+              gotHome: true,
+              reachedAfterCutoff: afterCutoff,
+              cutoffMin,
+              summaryOpen: true,
+            },
+          });
+          state.addPoints(afterCutoff ? 120 : 200);
+          state.pushToast(
+            afterCutoff
+              ? en
+                ? 'You made it home with groceries — though after the last angkot!'
+                : 'Tiba di rumah membawa belanjaan — meski melewati jam angkot terakhir!'
+              : en
+                ? 'Home before dark with the groceries! Village Day complete.'
+                : 'Sampai di rumah sebelum angkot tutup! Hari Desa selesai.',
+            afterCutoff ? 'warn' : 'success',
+          );
+          return {};
+        }
+        state.pushToast(
+          vd.stage === 'to-school'
+            ? en
+              ? 'Next stop: North Campus before 09:00!'
+              : 'Tujuan berikutnya: Kampus Utara sebelum 09:00!'
+            : en
+              ? 'Next stop: buy groceries at Old Market!'
+              : 'Tujuan berikutnya: beli belanjaan di Pasar Lama!',
+          'info',
+        );
+        return {};
+      }
+
+      if (placeId === 'school') {
+        if (vd.stage === 'to-school') {
+          const onTime = state.clockMinutes <= vd.schoolDeadlineMin;
+          set({
+            villageDay: {
+              ...vd,
+              stage: 'to-market',
+              arrivedSchoolAtMin: state.clockMinutes,
+              arrivedSchoolOnTime: onTime,
+              cutoffMin,
+            },
+          });
+          state.pushToast(
+            onTime
+              ? en
+                ? 'Arrived at North Campus on time! Next: pick up groceries at Old Market.'
+                : 'Tiba di Kampus Utara tepat waktu! Berikutnya: belanja ke Pasar Lama.'
+              : en
+                ? 'Arrived at North Campus late (after 09:00). Next: pick up groceries at Old Market.'
+                : 'Tiba terlambat di Kampus Utara (lewat 09:00). Berikutnya: ke Pasar Lama.',
+            onTime ? 'success' : 'warn',
+          );
+          return {};
+        }
+        state.pushToast(
+          en ? 'North Campus — main campus gate.' : 'Kampus Utara — gerbang utama kampus.',
+          'info',
+        );
+        return {};
+      }
+
+      if (placeId === 'market') {
+        if (vd.stage === 'to-market') {
+          set({
+            villageDay: {
+              ...vd,
+              stage: 'to-home',
+              boughtMarketGoods: true,
+              carryingGoods: true,
+              cutoffMin,
+            },
+          });
+          state.pushToast(
+            en
+              ? 'Groceries packed! Carrying a load slows walking & disables bikes — get home before angkot ends.'
+              : 'Belanjaan dibawa! Beban memperlambat jalan & menonaktifkan sepeda — pulang sebelum angkot tutup.',
+            'info',
+          );
+          return { droppedBike: true };
+        }
+        state.pushToast(
+          en ? 'Old Market — bustling neighborhood market.' : 'Pasar Lama — pasar rakyat kota.',
+          'info',
+        );
+        return {};
+      }
+
+      return {};
     },
 
     pushToast: (text, kind = 'info') => {

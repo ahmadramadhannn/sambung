@@ -16,7 +16,7 @@ export const DAILY_MISSIONS: DailyMissionDef[] = [
   {
     id: 'clinic-cikaret',
     title: 'Antar Obat ke Klinik Desa Cikaret',
-    story: 'Puskesmas Desa Cikaret kehabisan stok obat demam. Gunakan jaringan MRT & Angkot Desa sebelum batas waktu.',
+    story: 'Puskesmas Desa Cikaret kehabisan stok obat demam. Naik MRT & Angkot Desa lalu jalan kaki hingga pintu Klinik Desa Cikaret sebelum batas waktu.',
     originStopName: 'Stasiun Selatan',
     destinationStopName: 'Desa Cikaret',
     budgetMinutes: 55,

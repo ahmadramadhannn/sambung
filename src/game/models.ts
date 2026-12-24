@@ -13,6 +13,7 @@ import {
   type StopInfo,
 } from './transit';
 import type { CircleCollider, ColliderDef, DockDef, WarungDef } from './layout';
+import type { PlaceDef } from './places';
 import {
   GeoBuilder,
   addChildren,
@@ -1282,6 +1283,7 @@ export function streetHouseLx(stop: StopInfo): number {
   let out = STREET_HOUSE_OUT;
   if (stop.lineId === 'mrt') out = isFourTrackStation(stop) ? 6.5 : 3.5;
   else if (stop.lineId === 'lrt') out = isFourTrackStation(stop) ? 6.6 : 3.6;
+  else if (stop.lineId === 'm2') out = 7.0;
   return -stopFrame(stop).sideSign * out;
 }
 
@@ -2054,8 +2056,8 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
         const eastWallZ0 = is4 && stop.lineId !== 'm2' ? 4.3 : 6.32;
         addConcourseFence(concourseU1, eastWallZ0, concourseU1, gateZ, 1.35);
         const backEndU = is4 && stop.lineId !== 'm2' ? concourseU1 : stop.lineId === 'm2' ? 3.2 : stop.lineId === 'mrt' ? 1.4 : 1.5;
-        addConcourseFence(M.inU0, 4.3, -3.08, 4.3, 1.32);
-        addConcourseFence(-1.52, 4.3, backEndU, 4.3, 1.32);
+        addConcourseFence(M.inU0, 4.3, -5.05, 4.3, 1.32);
+        addConcourseFence(-3.35, 4.3, backEndU, 4.3, 1.32);
         addConcourseFence(-1.42, -6.32, 1.42, -6.32, 1.24);
         addConcourseFence(-1.32, -6.32, -1.32, -5.75, 1.24);
         if ((is4 && stop.lineId !== 'm2') || (!isMrtStop && stop.lineId === 'm2')) {
@@ -2403,8 +2405,8 @@ export function stationColliders(stops: readonly StopInfo[]): { boxes: ColliderD
         const eastWallZ0 = is4 && stop.lineId !== 'm2' ? 4.3 : 6.32;
         addBox(s * concU1, (eastWallZ0 + gz) * 0.5, 0.08, (gz - eastWallZ0) * 0.5);
         const backEndU = is4 && stop.lineId !== 'm2' ? concU1 : stop.lineId === 'm2' ? 3.2 : stop.lineId === 'mrt' ? 1.4 : 1.5;
-        addBox(s * ((M.inU0 - 3.08) * 0.5), 4.3, (-3.08 - M.inU0) * 0.5, 0.08);
-        addBox(s * ((-1.52 + backEndU) * 0.5), 4.3, (backEndU + 1.52) * 0.5, 0.08);
+        addBox(s * ((M.inU0 - 5.05) * 0.5), 4.3, (-5.05 - M.inU0) * 0.5, 0.08);
+        addBox(s * ((-3.35 + backEndU) * 0.5), 4.3, (backEndU + 3.35) * 0.5, 0.08);
         addBox(0, -6.32, 1.42, 0.08);
         addBox(-s * 1.32, -6.035, 0.08, 0.285);
         if ((is4 && stop.lineId !== 'm2') || (!isMrt && stop.lineId === 'm2')) {
@@ -2490,6 +2492,162 @@ export function warungPropParts(warung: WarungDef, groundY: number): PropParts {
     z: p[14],
     rotY: warung.rot,
   });
+  return parts;
+}
+
+export function placePropParts(place: PlaceDef, groundY: number, stopGroundY: number): PropParts {
+  const parts = emptyParts();
+  const base = trs(place.x, groundY, place.z, place.rotY);
+  const L = (x: number, y: number, z: number, ry = 0, rx = 0, rz = 0) =>
+    new Mat4().copy(base).multiply(trs(x, y, z, ry, 1, rx, rz));
+  const W = (x: number, y: number, z: number): [number, number, number] => {
+    const m = new Mat4().copy(base).multiply(trs(x, y, z));
+    return [m[12], m[13], m[14]];
+  };
+
+  const w = place.hw * 2;
+  const d = place.hd * 2;
+  const frontZ = place.hd;
+
+  if (place.id === 'park') {
+    // Open-air emerald park gazebo & resting benches (no solid blocking walls)
+    parts.solid.add(boxGeo(w + 1.2, 0.12, d + 1.2), L(0, 0.06, 0), 0xd6d3d1);
+    parts.solid.add(boxGeo(w + 0.6, 0.16, d + 0.6), L(0, 0.14, 0), 0xe7e5e4);
+    for (const sx of [-place.hw + 0.25, place.hw - 0.25]) {
+      for (const sz of [-place.hd + 0.25, place.hd - 0.25]) {
+        parts.solid.add(boxGeo(0.22, 3.0, 0.22), L(sx, 1.65, sz), 0x57534e);
+      }
+    }
+    // Two-tier pyramid roof
+    parts.solid.add(boxGeo(w + 1.4, 0.26, d + 1.4), L(0, 3.25, 0), place.roofHex);
+    parts.solid.add(boxGeo(w * 0.68, 0.42, d * 0.68), L(0, 3.58, 0), 0x15803d);
+    parts.solid.add(boxGeo(0.45, 0.45, 0.45), L(0, 3.92, 0), 0xfde047);
+    // Resting benches inside the shade
+    parts.solid.add(boxGeo(2.2, 0.1, 0.55), L(0, 0.62, -1.25), 0xb45309);
+    parts.solid.add(boxGeo(2.2, 0.42, 0.1), L(0, 0.88, -1.5), 0x92400e);
+    parts.solid.add(boxGeo(0.55, 0.1, 2.0), L(-1.3, 0.62, 0), 0xb45309);
+    parts.solid.add(boxGeo(0.55, 0.1, 2.0), L(1.3, 0.62, 0), 0xb45309);
+    const [sx, sy, sz] = W(0, 2.75, frontZ + 0.72);
+    parts.signs.push({
+      text: place.signText,
+      bg: place.signBg,
+      fg: place.signFg,
+      w: 3.0,
+      h: 0.68,
+      x: sx,
+      y: sy,
+      z: sz,
+      rotY: place.rotY,
+    });
+  } else {
+    // Foundation plinth + accessible entrance ramp
+    parts.solid.add(boxGeo(w + 0.9, 0.18, d + 0.9), L(0, 0.09, 0), 0x94a3b8);
+    parts.solid.add(boxGeo(w + 0.4, 0.2, d + 0.4), L(0, 0.12, 0), 0xcbd5e1);
+    // Wide ramp apron facing front door
+    parts.solid.add(boxGeo(2.4, 0.14, 1.5), L(0, 0.07, frontZ + 0.85, 0, -0.07), 0xdbeafe);
+    // Main building body
+    const wallH = place.id === 'school' ? 4.4 : 3.5;
+    parts.solid.add(boxGeo(w, wallH, d), L(0, 0.2 + wallH / 2, 0), place.wallHex);
+    // Accent base wainscot trim
+    parts.solid.add(boxGeo(w + 0.08, 0.72, d + 0.08), L(0, 0.56, 0), place.accentHex);
+
+    // Distinct roof silhouette per place
+    if (place.id === 'home' || place.id === 'clinic') {
+      parts.solid.add(boxGeo(w + 1.0, 0.26, d + 1.0), L(0, wallH + 0.3, 0), place.roofHex);
+      parts.solid.add(boxGeo(w * 0.76, 0.55, d * 0.68), L(0, wallH + 0.7, 0), place.roofHex);
+      parts.solid.add(boxGeo(w * 0.45, 0.42, d * 0.38), L(0, wallH + 1.15, 0), place.accentHex);
+    } else if (place.id === 'school') {
+      parts.solid.add(boxGeo(w + 1.1, 0.36, d + 1.0), L(0, wallH + 0.36, 0), place.roofHex);
+      parts.solid.add(boxGeo(3.2, 1.1, 1.6), L(0, wallH + 1.05, frontZ * 0.45), 0xf8fafc);
+      parts.solid.add(boxGeo(3.6, 0.28, 2.0), L(0, wallH + 1.68, frontZ * 0.45), place.accentHex);
+      // School clock face accent
+      parts.solid.add(cylGeo(0.36, 0.36, 0.14, 12), L(0, wallH + 1.05, frontZ * 0.45 + 0.82, 0, Math.PI / 2), 0xfef08a);
+      // Colonnade pillars flanking entrance
+      for (const px of [-2.4, -1.35, 1.35, 2.4]) {
+        parts.solid.add(boxGeo(0.28, wallH - 0.1, 0.28), L(px, 0.2 + (wallH - 0.1) / 2, frontZ + 0.55), 0xf8fafc);
+      }
+    } else if (place.id === 'market') {
+      parts.solid.add(boxGeo(w + 1.4, 0.34, d + 1.2), L(0, wallH + 0.32, 0), place.roofHex);
+      // Striped market awning overhanging entrance
+      for (let i = 0; i < 8; i++) {
+        const ax = -w / 2 + (i + 0.5) * (w / 8);
+        parts.solid.add(
+          boxGeo(w / 8, 0.1, 1.8),
+          L(ax, 2.7, frontZ + 0.82, 0, 0.14),
+          i % 2 === 0 ? 0xd97706 : 0xfef3c7,
+        );
+      }
+      // Colorful produce crates beside market entrance
+      parts.solid.add(boxGeo(0.95, 0.55, 0.65), L(-2.4, 0.48, frontZ + 0.55), 0x22c55e);
+      parts.solid.add(boxGeo(0.95, 0.55, 0.65), L(2.4, 0.48, frontZ + 0.55), 0xf97316);
+      parts.solid.add(boxGeo(0.85, 0.42, 0.55), L(-2.4, 0.92, frontZ + 0.55), 0xeab308);
+      parts.solid.add(boxGeo(0.85, 0.42, 0.55), L(2.4, 0.92, frontZ + 0.55), 0xef4444);
+    }
+
+    // Clinic medical cross emblem above canopy
+    if (place.id === 'clinic') {
+      parts.solid.add(boxGeo(1.15, 0.34, 0.12), L(0, 3.35, frontZ + 0.16), 0xef4444);
+      parts.solid.add(boxGeo(0.34, 1.15, 0.12), L(0, 3.35, frontZ + 0.16), 0xef4444);
+    }
+
+    // Recognizable front door + warm glowing transom + porch awning
+    parts.solid.add(boxGeo(1.55, 2.45, 0.16), L(0, 1.42, frontZ + 0.04), 0x334155);
+    parts.solid.add(boxGeo(1.18, 2.15, 0.18), L(0, 1.28, frontZ + 0.06), place.id === 'clinic' ? 0x38bdf8 : 0x78350f);
+    parts.solid.add(boxGeo(0.12, 0.12, 0.24), L(0.42, 1.25, frontZ + 0.12), 0xfacc15);
+    parts.solid.add(boxGeo(1.26, 0.26, 0.16), L(0, 2.42, frontZ + 0.08), 0xfef08a, 1.4);
+    // Entrance porch canopy
+    parts.solid.add(boxGeo(2.8, 0.14, 1.5), L(0, 2.72, frontZ + 0.72), place.accentHex);
+    for (const sx of [-1.25, 1.25]) {
+      parts.solid.add(cylGeo(0.065, 0.065, 2.58, 6), L(sx, 1.4, frontZ + 1.32), 0x475569);
+    }
+
+    // Flanking windows with warm interior glow hint
+    for (const wx of [-w * 0.34, w * 0.34]) {
+      parts.solid.add(boxGeo(1.3, 1.1, 0.12), L(wx, 1.85, frontZ + 0.04), 0x1e293b);
+      parts.solid.add(boxGeo(1.12, 0.92, 0.14), L(wx, 1.85, frontZ + 0.06), 0xbae6fd, 0.55);
+    }
+
+    // Crisp place name sign mounted above the front porch
+    const [sx, sy, sz] = W(0, place.id === 'school' ? 3.85 : 3.25, frontZ + 1.38);
+    parts.signs.push({
+      text: place.signText,
+      bg: place.signBg,
+      fg: place.signFg,
+      w: Math.min(4.2, Math.max(2.6, place.signText.length * 0.26)),
+      h: 0.72,
+      x: sx,
+      y: sy,
+      z: sz,
+      rotY: place.rotY,
+    });
+  }
+
+  // Paved stop-to-door walking path with subtle kerb + shade trees along the walk
+  const dx = place.stopX - place.doorX;
+  const dz = place.stopZ - place.doorZ;
+  const pathLen = Math.hypot(dx, dz);
+  if (pathLen > 1.5) {
+    const midX = (place.doorX + place.stopX) * 0.5;
+    const midZ = (place.doorZ + place.stopZ) * 0.5;
+    const pathYaw = Math.atan2(dx, dz);
+    const midY = (groundY + stopGroundY) * 0.5;
+    const pMat = trs(midX, midY, midZ, pathYaw);
+    parts.solid.add(boxGeo(2.35, 0.07, pathLen + 0.8), pMat, 0xe2e8f0);
+    parts.solid.add(boxGeo(0.18, 0.085, pathLen + 0.6), new Mat4().copy(pMat).multiply(trs(-1.05, 0, 0)), place.accentHex);
+    parts.solid.add(boxGeo(0.18, 0.085, pathLen + 0.6), new Mat4().copy(pMat).multiply(trs(1.05, 0, 0)), place.accentHex);
+    if (place.shadedPath && pathLen > 8) {
+      const steps = Math.max(1, Math.floor(pathLen / 9.5));
+      for (let i = 1; i <= steps; i++) {
+        const t = i / (steps + 1);
+        const side = i % 2 === 0 ? 1 : -1;
+        const treeMat = new Mat4().copy(pMat).multiply(trs(side * 1.95, 0, (t - 0.5) * pathLen));
+        parts.solid.add(cylGeo(0.16, 0.22, 2.3, 6), new Mat4().copy(treeMat).multiply(trs(0, 1.15, 0)), 0x78350f);
+        parts.solid.add(boxGeo(1.9, 1.45, 1.9), new Mat4().copy(treeMat).multiply(trs(0, 2.85, 0, 0.4)), 0x15803d);
+        parts.solid.add(boxGeo(1.35, 1.0, 1.35), new Mat4().copy(treeMat).multiply(trs(0.25, 3.65, -0.15, 0.9)), 0x22c55e);
+      }
+    }
+  }
+
   return parts;
 }
 

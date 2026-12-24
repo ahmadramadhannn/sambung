@@ -1088,6 +1088,10 @@ kbd {
   border-left-color: #fbbf24;
 }
 
+.prompt-place {
+  border-left-color: #f97316;
+}
+
 .prompt-alight {
   border-left-color: #a78bfa;
 }

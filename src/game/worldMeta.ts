@@ -33,3 +33,18 @@ export const VIEW = {
   vehicleFar: 200,
   roadCarFar: 230,
 } as const;
+
+/** Separated green bike lanes along the East-West boulevard (z = 0), strictly stopping clear of every station platform, 4-track apron, and K1 rail crossing. */
+export const BIKE_LANE = {
+  zMin: 4.65,
+  zMax: 5.75,
+  rideZ: 5.2,
+  segments: [
+    [-312, -210],
+    [-150, -34],
+    [34, 150],
+    [210, 312],
+    [368, 452],
+  ] as readonly (readonly [number, number])[],
+} as const;
+

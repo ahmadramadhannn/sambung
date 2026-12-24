@@ -446,7 +446,7 @@ function buildRing(): LineDef {
       [-120, 120],
     ],
     stopSpecs: [
-      ringStop('Alun-Alun Utara', 24, -123.2),
+      ringStop('Alun-Alun Utara', 30, -123.2),
       ringStop('Harapan Tengah', 123.2, -68),
       ringStop('Pusat Kota', 123.2, 28),
       ringStop('Menara Lestari', 84, 123.2),
@@ -476,7 +476,7 @@ function buildLrt(): LineDef {
   const LF = 720;
   // at Persatuan the two platforms slide to either side of the MRT corridor
   const stations: { name: string; x: number; xPos?: number; xNeg?: number }[] = [
-    { name: 'Harapan Barat', x: -350 },
+    { name: 'Harapan Barat', x: -332 },
     { name: 'Kampus Utara', x: -180 },
     { name: 'Persatuan', x: 0, xPos: -16, xNeg: 16 },
     { name: 'Pusat Kota', x: 180 },

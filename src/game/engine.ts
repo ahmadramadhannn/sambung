@@ -17,6 +17,7 @@ import {
   type WarungDef,
 } from './layout';
 import { VIEW } from './worldMeta';
+import { PLACES, getPlaceById, placeColliders, type PlaceDef } from './places';
 import {
   LINES,
   VehicleSim,
@@ -137,7 +138,7 @@ const CAM = {
 
 const SPAWN = { x: 22, z: 110, yaw: Math.atan2(-22, 10) };
 
-const INTERACT_R = { stop: 6.5, dock: 4.8, warung: 4.6, gate: 2.6, ticket: 2.5 };
+const INTERACT_R = { stop: 6.5, dock: 4.8, warung: 4.6, gate: 2.6, ticket: 2.5, place: 4.8 };
 
 const MODE_WORD: Record<string, string> = { mrt: 'MRT', lrt: 'LRT', train: 'Kereta', tram: 'Trem', bus: 'bus', angkot: 'angkot' };
 const MODE_LABEL: Record<string, string> = { mrt: 'MRT', lrt: 'LRT', train: 'Kereta Komuter', tram: 'Trem', bus: 'TransKota', angkot: 'Angkot Desa' };
@@ -147,7 +148,8 @@ type Target =
   | { kind: 'gate'; stop: StopInfo; role: 'in' | 'out' }
   | { kind: 'ticket'; stop: StopInfo }
   | { kind: 'dock'; dock: DockDef }
-  | { kind: 'warung'; warung: WarungDef };
+  | { kind: 'warung'; warung: WarungDef }
+  | { kind: 'place'; place: PlaceDef };
 
 interface StopView {
   stop: StopInfo;
@@ -217,6 +219,10 @@ export class GameEngine {
   private readonly fareBarriers: { stop: StopInfo; lz: number; minLx: number; maxLx: number; cos: number; sin: number }[] = [];
   private readonly dockViews: RingView[] = [];
   private readonly warungViews: RingView[] = [];
+  private readonly placeViews: { place: PlaceDef; ring: Mesh }[] = [];
+  private vdWalkAcc = 0;
+  private vdWaitAcc = 0;
+  private vdFlushTimer = 0.5;
   // in-world waypoint: a light column and bobbing arrow over the platform to walk to next
   private readonly guideGroup = new Transform();
   private readonly guideColor = [0.22, 0.74, 0.97];
@@ -368,6 +374,10 @@ export class GameEngine {
     for (const d of DOCK_DEFS) avoid.push({ x: d.x, z: d.z, r: 5 });
     for (const w of WARUNG_DEFS) avoid.push({ x: w.x, z: w.z, r: 4.5 });
     for (const f of FOUNTAIN_DEFS) avoid.push({ x: f.x, z: f.z, r: f.r + 2 });
+    for (const pl of PLACES) {
+      avoid.push({ x: pl.x, z: pl.z, r: Math.max(pl.hw, pl.hd) + 4.5 });
+      avoid.push({ x: pl.doorX, z: pl.doorZ, r: 4.5 });
+    }
     avoid.push({ x: TOWER_CENTER.x, z: TOWER_CENTER.z, r: 22 });
     this.world = generateWorld(avoid);
     this.comfortSampler = createComfortSampler(this.world, LINES);
@@ -375,7 +385,7 @@ export class GameEngine {
     if (this.disposed) return;
     const stCol = stationColliders(LINES.flatMap((line) => line.stops));
     this.collision = createCollision(
-      [...this.world.colliders, ...stCol.boxes],
+      [...this.world.colliders, ...stCol.boxes, ...placeColliders()],
       [...this.world.circles, ...stCol.circles],
     );
     for (const stop of LINES.flatMap((line) => line.stops)) {
@@ -529,6 +539,9 @@ export class GameEngine {
     for (const w of this.world.warungs) {
       this.warungViews.push({ x: w.x, z: w.z, ring: makeRing(w.x, w.z, 0xf59e0b) });
     }
+    for (const pl of PLACES) {
+      this.placeViews.push({ place: pl, ring: makeRing(pl.doorX, pl.doorZ, pl.accentHex, false, 0.14) });
+    }
   }
 
   private buildGuideMarker() {
@@ -601,32 +614,60 @@ export class GameEngine {
   }
 
   private updateMissionBeacon() {
-    const m = useGame.getState().activeMission;
-    if (!m) {
+    const st = useGame.getState();
+    const m = st.activeMission;
+    const vd = st.villageDay;
+
+    let targetX: number | null = null;
+    let targetZ: number | null = null;
+    let targetKey = '';
+    let colHex = 0x10b981;
+
+    if (m) {
+      if (m.def.id === 'clinic-cikaret' && m.stage === 'to-dropoff') {
+        const clinic = getPlaceById('clinic');
+        targetX = clinic.doorX;
+        targetZ = clinic.doorZ;
+        targetKey = `mission-clinic-door`;
+        colHex = 0x10b981;
+      } else {
+        const targetName = m.stage === 'to-pickup' ? m.def.originStopName : m.def.destinationStopName;
+        targetKey = `${m.def.id}|${m.stage}|${targetName}`;
+        let best: StopInfo | null = null;
+        let bestDist = Number.POSITIVE_INFINITY;
+        for (const sv of this.stopViews) {
+          if (sv.stop.name.toLowerCase() !== targetName.toLowerCase()) continue;
+          const d = Math.hypot(this.player.x - sv.stop.x, this.player.z - sv.stop.z);
+          if (d < bestDist) {
+            bestDist = d;
+            best = sv.stop;
+          }
+        }
+        if (best) {
+          targetX = best.x;
+          targetZ = best.z;
+          colHex = m.stage === 'to-pickup' ? 0xf59e0b : 0x10b981;
+        }
+      }
+    } else if (vd.stage === 'to-school' || vd.stage === 'to-market' || vd.stage === 'to-home') {
+      const placeId = vd.stage === 'to-school' ? 'school' : vd.stage === 'to-market' ? 'market' : 'home';
+      const pl = getPlaceById(placeId);
+      targetX = pl.doorX;
+      targetZ = pl.doorZ;
+      targetKey = `vday|${vd.stage}`;
+      colHex = pl.accentHex;
+    }
+
+    if (targetX === null || targetZ === null) {
       if (this.missionBeaconGroup.visible) this.missionBeaconGroup.visible = false;
       this.missionBeaconKey = '';
       return;
     }
-    const targetName = m.stage === 'to-pickup' ? m.def.originStopName : m.def.destinationStopName;
-    const targetKey = `${m.def.id}|${m.stage}|${targetName}`;
+
     if (this.missionBeaconKey !== targetKey) {
-      let best: StopInfo | null = null;
-      let bestDist = Number.POSITIVE_INFINITY;
-      for (const sv of this.stopViews) {
-        if (sv.stop.name.toLowerCase() !== targetName.toLowerCase()) continue;
-        const d = Math.hypot(this.player.x - sv.stop.x, this.player.z - sv.stop.z);
-        if (d < bestDist) {
-          bestDist = d;
-          best = sv.stop;
-        }
-      }
-      if (!best) {
-        this.missionBeaconGroup.visible = false;
-        return;
-      }
       this.missionBeaconKey = targetKey;
-      this.missionBeaconGroup.position.set(best.x, getGroundY(this.world, best.x, best.z), best.z);
-      const col = m.stage === 'to-pickup' ? lin3(0xf59e0b) : lin3(0x10b981);
+      this.missionBeaconGroup.position.set(targetX, getGroundY(this.world, targetX, targetZ), targetZ);
+      const col = lin3(colHex);
       this.missionBeaconColor[0] = col[0];
       this.missionBeaconColor[1] = col[1];
       this.missionBeaconColor[2] = col[2];
@@ -1160,6 +1201,15 @@ export class GameEngine {
       g.pushToast(`Tidak bisa bersepeda sambil membawa ${g.activeMission.def.cargoLabel}! Naik transit saja.`, 'warn');
       return;
     }
+    if (g.villageDay.carryingGoods) {
+      g.pushToast(
+        g.lang === 'en'
+          ? 'Cannot ride a bike while carrying market groceries! Walk or ride transit.'
+          : 'Tidak bisa bersepeda sambil membawa belanjaan pasar! Jalan kaki atau naik transit.',
+        'warn',
+      );
+      return;
+    }
     this.onBike = true;
     this.bikeSpeed = 0;
     g.completeTask('sepeda');
@@ -1242,6 +1292,10 @@ export class GameEngine {
     } else if (target.kind === 'dock') {
       if (this.onBike) this.returnBike();
       else this.rentBike();
+    } else if (target.kind === 'place') {
+      const res = st.visitPlace(target.place.id);
+      if (res.droppedBike && this.onBike) this.returnBike();
+      if (res.comfortBoost) this.comfort = 100;
     } else {
       this.buyCoffee(target.warung);
     }
@@ -1737,6 +1791,9 @@ export class GameEngine {
         carRatio: activeCarTrafficRatio(latestSt.policies, latestSt.disruptions, latestSt.infra),
         gridlock: latestSt.disruptions.rushHourGridlock,
         infra: latestSt.infra,
+        playerX: this.riding ? undefined : this.player.x,
+        playerZ: this.riding ? undefined : this.player.z,
+        onElevated: this.player.footY > getGroundY(this.world, this.player.x, this.player.z) + 0.8,
       },
     );
     if (this.crossingBellTimer > 0) this.crossingBellTimer -= dt;
@@ -1778,6 +1835,22 @@ export class GameEngine {
       if (this.comfortSyncTimer <= 0) {
         this.comfortSyncTimer = 0.25;
         this.syncComfort();
+      }
+      const vd = latestSt.villageDay;
+      if (vd.stage !== 'idle' && vd.stage !== 'done') {
+        if (this.waitingStop) this.vdWaitAcc += dt;
+        else if (!this.riding && !this.onBike && (this.keys.has('KeyW') || this.keys.has('KeyA') || this.keys.has('KeyS') || this.keys.has('KeyD') || this.keys.has('ArrowUp') || this.keys.has('ArrowDown') || this.keys.has('ArrowLeft') || this.keys.has('ArrowRight'))) {
+          this.vdWalkAcc += dt;
+        }
+        this.vdFlushTimer -= dt;
+        if (this.vdFlushTimer <= 0) {
+          this.vdFlushTimer = 0.5;
+          if (this.vdWalkAcc > 0 || this.vdWaitAcc > 0) {
+            latestSt.tickVillageDay(this.vdWalkAcc, this.vdWaitAcc);
+            this.vdWalkAcc = 0;
+            this.vdWaitAcc = 0;
+          }
+        }
       }
     }
     this.syncUi();
@@ -1956,7 +2029,8 @@ export class GameEngine {
     const st = useGame.getState();
     for (const { sim } of this.vehicles) {
       if (!sim.active || sim.offDuty) continue;
-      if (lineInfraGrade(sim.line, st.infra, st.policies) === 'elevated') continue;
+      const grade = lineInfraGrade(sim.line, st.infra, st.policies);
+      if (isRailMode(sim.line.mode) && (grade === 'elevated' || grade === 'underground')) continue;
       const line = sim.line;
       const hw = line.carW / 2;
       const hd = line.carLen / 2;
@@ -1992,7 +2066,9 @@ export class GameEngine {
     const prevElevForComfort = this.visuals.resolveInfraGround(prevX, prevZ, prevBaseGyForComfort, st.infra, this.player.footY);
     const onElevForComfort = prevElevForComfort > prevBaseGyForComfort + 0.8;
     const persona = getPersona(st.persona);
-    const carryingHeavy = !!st.activeMission?.def.heavyCargo && st.activeMission.stage === 'to-dropoff';
+    const carryingHeavy =
+      (!!st.activeMission?.def.heavyCargo && st.activeMission.stage === 'to-dropoff') ||
+      st.villageDay.carryingGoods;
 
     const cSample = this.comfortSampler?.sample(
       prevX,
@@ -2225,6 +2301,14 @@ export class GameEngine {
         targetRing = wv.ring;
       }
     }
+    for (const pv of this.placeViews) {
+      const d = Math.hypot(px - pv.place.doorX, pz - pv.place.doorZ);
+      if (d < INTERACT_R.place && d < bestD) {
+        bestD = d;
+        target = { kind: 'place', place: pv.place };
+        targetRing = pv.ring;
+      }
+    }
 
     if (this.activeJourney) {
       const leg = this.activeJourney.plan.legs[this.activeJourney.legIndex];
@@ -2328,6 +2412,18 @@ export class GameEngine {
       wv.ring.visible = near;
       if (near) setRing(wv.ring, wv.ring === targetRing ? pulse * 1.08 : pulse);
     }
+    for (const pv of this.placeViews) {
+      const vd = st.villageDay;
+      const isActivePlace =
+        (vd.stage === 'to-school' && pv.place.id === 'school') ||
+        (vd.stage === 'to-market' && pv.place.id === 'market') ||
+        (vd.stage === 'to-home' && pv.place.id === 'home') ||
+        (st.activeMission?.def.id === 'clinic-cikaret' && st.activeMission.stage === 'to-dropoff' && pv.place.id === 'clinic');
+      const d = Math.hypot(px - pv.place.doorX, pz - pv.place.doorZ);
+      const near = d < (isActivePlace ? 45 : 14);
+      pv.ring.visible = near;
+      if (near) setRing(pv.ring, pv.ring === targetRing ? pulse * 1.12 : isActivePlace && d >= 10 ? pulse * 1.3 : pulse);
+    }
 
     this.targetNow = target;
     let prompt: PromptState | null = null;
@@ -2418,6 +2514,14 @@ export class GameEngine {
           : { tone: 'warn', text: 'Sepeda tidak tersedia untuk profil ini', sub: `${getPersona(st.persona).name} hanya berjalan kaki / naik transit`, noKey: true };
     } else if (target?.kind === 'warung') {
       prompt = { tone: 'coffee', text: 'Beli kopi (Rp5.000)', sub: target.warung.name };
+    } else if (target?.kind === 'place') {
+      const pl = target.place;
+      const en = st.lang === 'en';
+      prompt = {
+        tone: 'place',
+        text: pl.name[st.lang],
+        sub: `${pl.actionHint[st.lang]} · ${en ? `${pl.stopToDoorDistM} m from ${pl.nearestLineCode} ${pl.nearestStopName}` : `${pl.stopToDoorDistM} m dari ${pl.nearestLineCode} ${pl.nearestStopName}`}`,
+      };
     } else if (this.onBike) {
       prompt = { tone: 'dock', text: 'Turun dari sepeda', sub: 'Sepeda dikembalikan otomatis' };
     }
@@ -2432,6 +2536,7 @@ export class GameEngine {
     for (const tv of this.ticketViews) tv.ring.visible = false;
     for (const dv of this.dockViews) dv.ring.visible = false;
     for (const wv of this.warungViews) wv.ring.visible = false;
+    for (const pv of this.placeViews) pv.ring.visible = false;
     this.targetNow = null;
     this.fastTravelNow = null;
     if (!this.riding) {
@@ -2920,6 +3025,15 @@ export class GameEngine {
 
     const px = this.player.x;
     const pz = this.player.z;
+    // Extend clinic-cikaret mission drop-off all the way to the Klinik Desa Cikaret front door!
+    if (m.def.id === 'clinic-cikaret' && m.stage === 'to-dropoff') {
+      const clinic = getPlaceById('clinic');
+      const dDoor = Math.hypot(px - clinic.doorX, pz - clinic.doorZ);
+      if (dDoor < 5.5 && !this.riding) {
+        st.completeActiveMission();
+      }
+      return;
+    }
     const targetName = m.stage === 'to-pickup' ? m.def.originStopName : m.def.destinationStopName;
     const nearStop = this.stopViews.some(
       (sv) => sv.stop.name.toLowerCase() === targetName.toLowerCase() && Math.hypot(px - sv.stop.x, pz - sv.stop.z) < 22,
