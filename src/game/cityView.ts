@@ -153,14 +153,14 @@ const ELEV_STATION = {
   platformW2Track: 4.4,
   platformL: 12.8,
   stairOffset: 3.3,
-  stairW: 2.6,
-  stairWMajor: 3.2,
+  stairW: 3.4,
+  stairWMajor: 4.0,
   steps: 36,
   zBottom: 7.8,
   zTop: -5.0,
   landingOffset: 2.95,
   landingW: 3.3,
-  landingL: 3.3,
+  landingL: 4.0,
   landingLz: -6.6,
   endStairW: 3.4,
   endStairLen: 14.0,
@@ -2655,14 +2655,10 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
 
         // Seal concourse JPO opening & dynamic ground-shelter edges when NOT at-grade (elevated / underground)
         const concU1 = lineId === 'm2' ? 4.0 : M.outU1;
-        const backEndHouseU = is4 && lineId !== 'm2' ? concU1 : lineId === 'm2' ? 3.2 : lineId === 'mrt' ? 1.4 : 1.5;
-        const nonAtGradeEdges: [number, number, number, number, number | undefined][] = [
-          [-outHouse - 5.05, 4.3, -outHouse - 3.35, 4.3, undefined], // close unused JPO stairU1 mouth
-        ];
+        const nonAtGradeEdges: [number, number, number, number, number | undefined][] = [];
         if (!is4 || lineId === 'm2') {
           nonAtGradeEdges.push(
-            [-outHouse + concU1, 4.3, -outHouse + concU1, M.gateZ, undefined],
-            [-outHouse + backEndHouseU, 4.3, -outHouse + concU1, 4.3, gy + 1.1],
+            [-outHouse + concU1, 4.3, -outHouse + concU1, M.gateZ, gy + 1.1],
           );
         }
         if (!is4 && lineId !== 'm2') {

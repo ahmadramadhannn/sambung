@@ -1788,14 +1788,17 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
   // platform pad with a darker kerb rim
   const isTrainStop = stop.mode === 'train';
   const isMrtStop = stop.mode === 'mrt';
+  const hideGroundShell = stop.mode === 'mrt' || stop.mode === 'lrt';
   const pw = isTrainStop ? 3.5 : canopy ? 3.0 : 2.7;
   const pl = isTrainStop ? 24.0 : canopy ? 12.8 : 6.0;
   const padZ = isTrainStop ? -4.5 : 0;
-  add(boxGeo(pw + 0.12, 0.06, pl + 0.12), L(0, 0.03, padZ), 0x9aa3ad);
-  add(boxGeo(pw, 0.12, pl), L(0, 0.06, padZ), 0xc7cdd5);
-  // tactile line-colour strip and white safety line on the track side
-  add(boxGeo(0.34, 0.05, pl - 0.2), L(s * (pw / 2 - 0.26), 0.135, padZ), lc);
-  add(boxGeo(0.12, 0.03, pl - 0.9), L(s * (pw / 2 - 0.68), 0.135, padZ), 0xf8fafc);
+  if (!hideGroundShell) {
+    add(boxGeo(pw + 0.12, 0.06, pl + 0.12), L(0, 0.03, padZ), 0x9aa3ad);
+    add(boxGeo(pw, 0.12, pl), L(0, 0.06, padZ), 0xc7cdd5);
+    // tactile line-colour strip and white safety line on the track side
+    add(boxGeo(0.34, 0.05, pl - 0.2), L(s * (pw / 2 - 0.26), 0.135, padZ), lc);
+    add(boxGeo(0.12, 0.03, pl - 0.9), L(s * (pw / 2 - 0.68), 0.135, padZ), 0xf8fafc);
+  }
 
   const header = (lx: number, ly: number, lz: number, w: number, h: number) => {
     const [x, y, z] = W(lx, ly, lz);
@@ -1820,6 +1823,8 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
   };
 
   if (canopy) {
+    const roofY = isTrainStop ? 3.76 : 3.3;
+    if (!hideGroundShell) {
     // ---- station: grand rail / metro canopy ----
     const rw = isTrainStop ? 4.4 : 3.9;
     const rd = isTrainStop ? 20.0 : 13.2;
@@ -1847,7 +1852,6 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
       add(boxGeo(0.03, 0.28, bl - 0.06), L(bx + s * 0.045, 1.15, bz), 0xe6edf5);
     }
 
-    const roofY = isTrainStop ? 3.76 : 3.3;
     add(boxGeo(rw, 0.28, rd), L(0, roofY, cz), white);
     if (isTrainStop) {
       // pitched railway station canopy ridge
@@ -1868,6 +1872,8 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
     add(boxGeo(0.05, 1.64, 1.3), L(wallX, 1.68, 3.85), dark);
     poster('posterRoute', posterX, 1.68, 3.85, 1.18, 1.53);
 
+    }
+
     // tall station totem (beside the Entrance building on all rail stations)
     const isRail = isRailMode(stop.mode);
     const pylonLx = isTrainStop ? s * TRAIN_HALL.pylonU : s * METRO_CONCOURSE.pylonU;
@@ -1877,7 +1883,7 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
     add(boxGeo(0.28, 0.14, 0.28), L(pylonLx, 0.19, pylonZ), steelMid);
     badge(pylonLx, pylonH + 0.44, pylonZ, isMrtStop || isTrainStop ? 0.82 : 0.62);
 
-    if (isMrtStop) {
+    if (!hideGroundShell && isMrtStop) {
       // half-height metro platform screen doors along the track edge (plus glazed door panels so track edge stays enclosed)
       const edgeX = s * (pw / 2 - 0.14);
       for (const [z0, z1] of [
@@ -1961,12 +1967,14 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
 
     if (isRail) {
       // ---- overhead digital departure display board (Papan Jadwal) under the platform canopy ----
-      const schedZ = isTrainStop ? 3.8 : 4.55;
-      add(boxGeo(1.72, 0.48, 0.12), L(0, roofY - 0.52, schedZ), 0x0f172a);
-      add(boxGeo(0.06, 0.32, 0.06), L(-0.62, roofY - 0.22, schedZ), steel);
-      add(boxGeo(0.06, 0.32, 0.06), L(0.62, roofY - 0.22, schedZ), steel);
-      for (const sy of [0.09, -0.05, -0.16]) {
-        add(boxGeo(1.42, 0.055, 0.14), L(0, roofY - 0.52 + sy, schedZ), sy > 0 ? 0xfbbf24 : 0x38bdf8, 1.2);
+      if (!hideGroundShell) {
+        const schedZ = isTrainStop ? 3.8 : 4.55;
+        add(boxGeo(1.72, 0.48, 0.12), L(0, roofY - 0.52, schedZ), 0x0f172a);
+        add(boxGeo(0.06, 0.32, 0.06), L(-0.62, roofY - 0.22, schedZ), steel);
+        add(boxGeo(0.06, 0.32, 0.06), L(0.62, roofY - 0.22, schedZ), steel);
+        for (const sy of [0.09, -0.05, -0.16]) {
+          add(boxGeo(1.42, 0.055, 0.14), L(0, roofY - 0.52 + sy, schedZ), sy > 0 ? 0xfbbf24 : 0x38bdf8, 1.2);
+        }
       }
 
       if (isTrainStop) {
@@ -2363,9 +2371,6 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
         addConcourseFence(M.inU0, 4.3, M.inU0, gateZ, 1.35);
         const eastWallZ0 = is4 && stop.lineId !== 'm2' ? 4.3 : 6.32;
         addConcourseFence(concourseU1, eastWallZ0, concourseU1, gateZ, 1.35);
-        const backEndU = is4 && stop.lineId !== 'm2' ? concourseU1 : stop.lineId === 'm2' ? 3.2 : stop.lineId === 'mrt' ? 1.4 : 1.5;
-        addConcourseFence(M.inU0, 4.3, -5.05, 4.3, 1.32);
-        addConcourseFence(-3.35, 4.3, backEndU, 4.3, 1.32);
         addConcourseFence(-1.42, -6.32, 1.42, -6.32, 1.24);
         addConcourseFence(-1.32, -6.32, -1.32, -5.75, 1.24);
         if ((is4 && stop.lineId !== 'm2') || (!isMrtStop && stop.lineId === 'm2')) {
@@ -2769,9 +2774,6 @@ export function stationColliders(stops: readonly StopInfo[]): { boxes: ColliderD
         addBox(s * M.inU0, (4.3 + gz) * 0.5, 0.08, (gz - 4.3) * 0.5);
         const eastWallZ0 = is4 && stop.lineId !== 'm2' ? 4.3 : 6.32;
         addBox(s * concU1, (eastWallZ0 + gz) * 0.5, 0.08, (gz - eastWallZ0) * 0.5);
-        const backEndU = is4 && stop.lineId !== 'm2' ? concU1 : stop.lineId === 'm2' ? 3.2 : stop.lineId === 'mrt' ? 1.4 : 1.5;
-        addBox(s * ((M.inU0 - 5.05) * 0.5), 4.3, (-5.05 - M.inU0) * 0.5, 0.08);
-        addBox(s * ((-3.35 + backEndU) * 0.5), 4.3, (backEndU + 3.35) * 0.5, 0.08);
         addBox(0, -6.32, 1.42, 0.08);
         addBox(-s * 1.32, -6.035, 0.08, 0.285);
         if ((is4 && stop.lineId !== 'm2') || (!isMrt && stop.lineId === 'm2')) {
