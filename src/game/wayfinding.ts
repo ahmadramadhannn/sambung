@@ -109,10 +109,23 @@ function hubStaticFeatures(world: WorldData): Record<string, WayFeature[]> {
     );
   }
 
+  const harapanBarat: WayFeature[] = [];
+  {
+    const key = 'harapan barat';
+    const gy = getGroundY(world, -368, -18);
+    harapanBarat.push(
+      t(key, 'hub-harapan-barat', 'transfer', -368, gy + 1.8, -18,
+        text('Transfer K1 ↔ D3 ↔ L1', 'K1 ↔ D3 ↔ L1 Transfer'),
+        text('Jalur beratap ke halte D3 & peron L1', 'Shaded walkway to D3 stop & L1 platform'),
+        '#db2777', 8),
+    );
+  }
+
   return {
     persatuan,
     'stasiun selatan': selatan,
     'stasiun utara': utara,
+    'harapan barat': harapanBarat,
   };
 }
 
@@ -120,6 +133,7 @@ const HUB_META: { key: string; name: string; center: { x: number; z: number }; r
   { key: 'persatuan', name: 'Persatuan', center: { x: 0, z: 0 }, radius: 42 },
   { key: 'stasiun selatan', name: 'Stasiun Selatan', center: { x: 13, z: 120 }, radius: 36 },
   { key: 'stasiun utara', name: 'Stasiun Utara', center: { x: 10, z: -362 }, radius: 58 },
+  { key: 'harapan barat', name: 'Harapan Barat', center: { x: -373, z: -18 }, radius: 42 },
 ];
 
 export function buildWayZones(world: WorldData, seeds: WayStopSeed[], dynamic: WayFeature[]): WayZone[] {
@@ -180,6 +194,9 @@ export function wayZoneLevel(zone: WayZone, footY: number, lang: Lang): string {
   if (zone.key === 'stasiun utara') {
     if (footY < 4.2) return en ? 'Ground Level · M1 & K1 Hub' : 'Lantai Dasar · Hub M1 & K1';
     return en ? 'Elevated Platform · M1 Platforms 3-4' : 'Peron Layang · MRT M1 Peron 3-4';
+  }
+  if (zone.key === 'harapan barat') {
+    return en ? 'K1 · D3 · L1 Transfer Corridor' : 'Koridor Transfer K1 · D3 · L1';
   }
   if (zone.rail) return en ? 'Station · Tap-In Required' : 'Stasiun · Wajib Tap-In';
   return en ? 'Stop · No Tap-In Needed' : 'Halte · Tanpa Tap-In';
