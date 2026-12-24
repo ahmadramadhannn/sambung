@@ -42,7 +42,7 @@ import {
   type JourneyOption,
   type JourneyPlan,
 } from './journey';
-import { buildCity, elevatedGroundExitPoint, type CityVisuals } from './cityView';
+import { buildCity, elevatedGroundExitPoint, elevatedLiftWorld, type CityVisuals } from './cityView';
 import {
   comfortDeltaPerSec,
   createComfortSampler,
@@ -145,6 +145,7 @@ const MODE_LABEL: Record<string, string> = { mrt: 'MRT', lrt: 'LRT', train: 'Ker
 
 type Target =
   | { kind: 'stop'; stop: StopInfo }
+  | { kind: 'lift'; stop: StopInfo; goingUp: boolean; gy: number; topY: number; padX: number; padZ: number }
   | { kind: 'gate'; stop: StopInfo; role: 'in' | 'out' }
   | { kind: 'ticket'; stop: StopInfo }
   | { kind: 'dock'; dock: DockDef }
@@ -161,6 +162,15 @@ interface GateView {
   ring: Mesh;
   role: 'in' | 'out';
   elevatedOnly?: boolean;
+}
+
+interface LiftView {
+  stop: StopInfo;
+  padX: number;
+  padZ: number;
+  gy: number;
+  topY: number;
+  ring: Mesh;
 }
 
 interface RingView {
@@ -215,6 +225,7 @@ export class GameEngine {
   private readonly altStopViews: { stop: StopInfo; x: number; z: number; ring: Mesh }[] = [];
   private readonly altTracks: AltTrackDef[] = [];
   private readonly gateViews: GateView[] = [];
+  private readonly liftViews: LiftView[] = [];
   private readonly ticketViews: StopView[] = [];
   private readonly fareBarriers: { stop: StopInfo; lz: number; minLx: number; maxLx: number; cos: number; sin: number }[] = [];
   private readonly dockViews: RingView[] = [];
@@ -519,6 +530,19 @@ export class GameEngine {
             });
           }
           this.ticketViews.push({ stop, ring: makeRing(layout.ticketX, layout.ticketZ, 0x0ea5e9, true, 0.14) });
+        }
+        if (stop.lineId === 'mrt' || stop.lineId === 'lrt' || stop.lineId === 'm2') {
+          const liftTop = elevatedRailY(stop.lineId) + RIDE_FLOOR_Y;
+          const useEnd = (stop.lineId === 'mrt' || stop.lineId === 'lrt') && stationHasFourTracks(stop);
+          const lw = elevatedLiftWorld(stop, gy, liftTop, useEnd);
+          this.liftViews.push({
+            stop,
+            padX: lw.padX,
+            padZ: lw.padZ,
+            gy: lw.gy,
+            topY: lw.topY,
+            ring: makeRing(lw.padX, lw.padZ, 0x38bdf8, true, 0.14),
+          });
         }
       }
     }
@@ -1263,6 +1287,34 @@ export class GameEngine {
     }
     if (target.kind === 'ticket') {
       this.openJourneyPicker(target.stop, true);
+    } else if (target.kind === 'lift') {
+      if (target.goingUp) {
+        if (!st.tappedIn) {
+          playTapBeep(false);
+          st.pushToast(`Tap-In kartu dulu di gerbang ${target.stop.name} sebelum naik lift!`, 'warn');
+          return;
+        }
+        this.player.x = target.padX;
+        this.player.z = target.padZ;
+        this.player.footY = target.topY;
+        playTapBeep(true);
+        st.pushToast(`Lift naik ke peron ${target.stop.name}.`, 'info');
+      } else {
+        this.player.x = target.padX;
+        this.player.z = target.padZ;
+        this.player.footY = target.gy;
+        if (st.tappedIn) {
+          playTapBeep(true);
+          st.tapOut();
+        }
+        st.pushToast(`Lift turun ke jalan ${target.stop.name}.`, 'info');
+      }
+      this.player.yOff = 0;
+      this.player.vy = 0;
+      this.player.air = false;
+      this.camSmoothInit = false;
+      this.lastSafe = { x: this.player.x, z: this.player.z, yaw: this.player.yaw };
+      this.targetNow = null;
     } else if (target.kind === 'gate') {
       if (st.tappedIn) {
         playTapBeep(true);
@@ -1761,6 +1813,7 @@ export class GameEngine {
       if (playing) {
         for (const sv of this.stopViews) sv.ring.visible = false;
         for (const gv of this.gateViews) gv.ring.visible = false;
+        for (const lv of this.liftViews) lv.ring.visible = false;
         for (const tv of this.ticketViews) tv.ring.visible = false;
         for (const dv of this.dockViews) dv.ring.visible = false;
         for (const wv of this.warungViews) wv.ring.visible = false;
@@ -2329,7 +2382,23 @@ export class GameEngine {
         targetRing = tv.ring;
       }
     }
-    if (target?.kind !== 'ticket') {
+    const kioskPicked = target?.kind === 'ticket';
+    let bestLiftD = Number.POSITIVE_INFINITY;
+    if (!kioskPicked) {
+      for (const lv of this.liftViews) {
+        if (lineInfraGrade({ id: lv.stop.lineId, mode: lv.stop.mode }, st.infra, st.policies) !== 'elevated') continue;
+        const d = Math.hypot(px - lv.padX, pz - lv.padZ);
+        if (d >= INTERACT_R.gate || d >= bestLiftD) continue;
+        const midY = (lv.gy + lv.topY) * 0.5;
+        const atTop = this.player.footY > midY;
+        const onLevel = atTop ? Math.abs(this.player.footY - lv.topY) < 1.4 : Math.abs(this.player.footY - lv.gy) < 1.4;
+        if (!onLevel) continue;
+        bestLiftD = d;
+        target = { kind: 'lift', stop: lv.stop, goingUp: !atTop, gy: lv.gy, topY: lv.topY, padX: lv.padX, padZ: lv.padZ };
+        targetRing = lv.ring;
+      }
+    }
+    if (!kioskPicked && target?.kind !== 'lift') {
       const legStopId = this.activeJourney?.plan.legs[this.activeJourney.legIndex]?.fromStop.id;
       let bestGateD = Number.POSITIVE_INFINITY;
       for (const gv of this.gateViews) {
@@ -2397,6 +2466,19 @@ export class GameEngine {
       gv.ring.visible = near;
       if (near) setRing(gv.ring, gv.ring === targetRing ? pulse * 1.08 : pulse);
     }
+    for (const lv of this.liftViews) {
+      if (lineInfraGrade({ id: lv.stop.lineId, mode: lv.stop.mode }, st.infra, st.policies) !== 'elevated') {
+        lv.ring.visible = false;
+        continue;
+      }
+      const near = Math.hypot(px - lv.padX, pz - lv.padZ) < 8;
+      lv.ring.visible = near;
+      if (near) {
+        const atTop = this.player.footY > (lv.gy + lv.topY) * 0.5;
+        lv.ring.position.y = (atTop ? lv.topY : lv.gy) + 0.14;
+        setRing(lv.ring, lv.ring === targetRing ? pulse * 1.08 : pulse);
+      }
+    }
     for (const tv of this.ticketViews) {
       const near = Math.hypot(px - tv.ring.position.x, pz - tv.ring.position.z) < 8;
       tv.ring.visible = near;
@@ -2441,6 +2523,23 @@ export class GameEngine {
         text: 'Mesin Tiket & Kartu Sambung',
         sub: `${target.stop.name} · Cek jadwal, isi saldo, & Tiket Terusan Harian`,
       };
+    } else if (target?.kind === 'lift') {
+      if (target.goingUp && !st.tappedIn) {
+        prompt = {
+          tone: 'warn',
+          text: 'Tap-In dulu untuk naik lift',
+          sub: `${target.stop.name} · Sentuhkan kartu di gerbang lalu naik lift ke peron`,
+          noKey: true,
+        };
+      } else {
+        prompt = {
+          tone: 'gate',
+          text: target.goingUp ? `Naik Lift ke Peron ${MODE_WORD[target.stop.mode]} ${target.stop.lineCode}` : 'Turun Lift ke Jalan',
+          sub: target.goingUp
+            ? `${target.stop.name} · Lift langsung ke peron layang`
+            : `${target.stop.name} · Keluar stasiun lewat lift`,
+        };
+      }
     } else if (target?.kind === 'gate') {
       if (st.tappedIn) {
         prompt = {
@@ -2533,6 +2632,7 @@ export class GameEngine {
     for (const sv of this.stopViews) sv.ring.visible = false;
     for (const asv of this.altStopViews) asv.ring.visible = false;
     for (const gv of this.gateViews) gv.ring.visible = false;
+    for (const lv of this.liftViews) lv.ring.visible = false;
     for (const tv of this.ticketViews) tv.ring.visible = false;
     for (const dv of this.dockViews) dv.ring.visible = false;
     for (const wv of this.warungViews) wv.ring.visible = false;

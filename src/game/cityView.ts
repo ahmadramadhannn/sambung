@@ -184,6 +184,18 @@ interface ElevStairFlight {
   yBottom: number;
   yTop: number;
   steps: number;
+  escalator?: boolean;
+}
+
+export interface ElevatedLiftLayout {
+  towerLx: number;
+  towerLz: number;
+  padLx: number;
+  padLz: number;
+  padW: number;
+  padL: number;
+  gy: number;
+  topY: number;
 }
 
 interface ElevStairLanding {
@@ -212,6 +224,7 @@ interface ElevatedStationAccess {
   endDir: number;
   flights: ElevStairFlight[];
   landings: ElevStairLanding[];
+  lift: ElevatedLiftLayout;
 }
 
 /** Shared elevated-station plan: full train-length platforms, wide stairs, 3.3 m landings and <=30° flights. */
@@ -230,6 +243,7 @@ export function computeElevStationLayout(
   endDir: number;
   flights: ElevStairFlight[];
   landings: ElevStairLanding[];
+  lift: ElevatedLiftLayout;
 } {
   const { sideSign: s } = stopFrame(stop);
   const isTerminalMrt = stop.lineId === 'mrt' && Math.abs(stop.z) > 300;
@@ -250,6 +264,8 @@ export function computeElevStationLayout(
   const segRise = rise / numFlights;
   const stepsPerFlight = Math.max(18, Math.ceil(segRise / 0.185));
   const landL = ELEV_STATION.landingL;
+  const escW = 1.5;
+  const hasEsc = rise > 8.2;
 
   if (useEndStair) {
     // Switchback end stairs: compact footprint beyond the platform end, wide 3.4 m flights.
@@ -294,11 +310,14 @@ export function computeElevStationLayout(
     const landW = stairW + 0.7;
     const flight1Lx = outerEdgeLx - s * (stairW * 0.5 + 0.15);
     const flight2Lx = flight1Lx - s * (stairW + 0.4);
+    const stairOuter = 2 * stairW + 0.6;
+    const escLaneCenter = stairOuter + 0.2 + escW * 0.5;
+    const accessW = hasEsc ? stairOuter + 0.4 + escW : landW;
     const topLandingLz = Math.max(pZ0 + landL * 0.5 + 0.2, Math.min(pZ1 - landL * 0.5 - 0.2, ELEV_STATION.landingLz));
     landings.push({
-      lx: outerEdgeLx - s * (landW * 0.5 - 0.05),
+      lx: outerEdgeLx - s * (accessW * 0.5 - 0.05),
       lz: topLandingLz,
-      w: landW,
+      w: accessW,
       l: landL,
       y: platformTop,
     });
@@ -322,9 +341,9 @@ export function computeElevStationLayout(
       if (fi < numFlights - 1) {
         const turnLz = zBot + curDir * (landL * 0.5);
         landings.push({
-          lx: (flight1Lx + flight2Lx) * 0.5,
+          lx: outerEdgeLx - s * (Math.max(stairOuter, accessW) * 0.5 - 0.05),
           lz: turnLz,
-          w: Math.abs(flight2Lx - flight1Lx) + stairW + 0.2,
+          w: Math.max(stairOuter, accessW),
           l: landL,
           y: nextY,
         });
@@ -333,8 +352,69 @@ export function computeElevStationLayout(
       }
       curY = nextY;
     }
+    if (hasEsc) {
+      const escLx = outerEdgeLx - s * escLaneCenter;
+      let eY = platformTop;
+      let eDir = 1;
+      let eTopZ = topLandingLz + eDir * (landL * 0.5);
+      for (let fi = 0; fi < numFlights; fi++) {
+        const nextY = fi === numFlights - 1 ? gy : eY - segRise;
+        const zBot = eTopZ + eDir * run;
+        flights.push({
+          lx: escLx,
+          w: escW,
+          zBottom: zBot,
+          zTop: eTopZ,
+          yBottom: nextY,
+          yTop: eY,
+          steps: stepsPerFlight,
+          escalator: true,
+        });
+        if (fi < numFlights - 1) {
+          const turnLz = zBot + eDir * (landL * 0.5);
+          eDir *= -1;
+          eTopZ = turnLz + eDir * (landL * 0.5);
+        }
+        eY = nextY;
+      }
+    }
   }
-  return { pw, pl, pCenterLx, pCenterLz, pZ0, pZ1, endDir, flights, landings };
+  let lift: ElevatedLiftLayout;
+  if (!useEndStair) {
+    const outerEdgeLx = pCenterLx - s * (pw * 0.5);
+    const stairW = ELEV_MAJOR_STATIONS.has(stop.name) ? ELEV_STATION.stairWMajor : ELEV_STATION.stairW;
+    const landW = stairW + 0.7;
+    const stairOuter = 2 * stairW + 0.6;
+    const accessW = hasEsc ? stairOuter + 0.4 + escW : landW;
+    const topL = landings[0];
+    const topNorth = topL.lz - topL.l * 0.5;
+    const towerD = hasEsc ? accessW - 1.25 : landW * 0.5;
+    const towerLx = outerEdgeLx - s * towerD;
+    lift = {
+      towerLx,
+      towerLz: topNorth - 1.05,
+      padLx: towerLx,
+      padLz: topNorth + 0.55,
+      padW: 1.9,
+      padL: 1.9,
+      gy,
+      topY: platformTop,
+    };
+  } else {
+    const outerEdgeLx = pCenterLx - s * (pw * 0.5);
+    const towerLz = pZ1 - 3.4;
+    lift = {
+      towerLx: outerEdgeLx - s * 1.3,
+      towerLz,
+      padLx: outerEdgeLx - s * 0.25,
+      padLz: towerLz,
+      padW: 1.6,
+      padL: 1.9,
+      gy,
+      topY: platformTop,
+    };
+  }
+  return { pw, pl, pCenterLx, pCenterLz, pZ0, pZ1, endDir, flights, landings, lift };
 }
 
 /** World position of the ground-level turnstile/entry at the foot of an elevated station's stairs. */
@@ -343,6 +423,14 @@ export function elevatedGroundExitPoint(stop: StopInfo, gy: number, platformTop:
   const gf = lay.flights[lay.flights.length - 1];
   const p = stopLocal(stop, gf.lx, ELEV_STATION.centerLz + gf.zBottom);
   return { x: p.x, z: p.z };
+}
+
+export function elevatedLiftWorld(stop: StopInfo, gy: number, platformTop: number, useEndStair: boolean) {
+  const lay = computeElevStationLayout(stop, gy, platformTop, useEndStair);
+  const lf = lay.lift;
+  const tw = stopLocal(stop, lf.towerLx, ELEV_STATION.centerLz + lf.towerLz);
+  const pd = stopLocal(stop, lf.padLx, ELEV_STATION.centerLz + lf.padLz);
+  return { towerX: tw.x, towerZ: tw.z, padX: pd.x, padZ: pd.z, gy: lf.gy, topY: lf.topY };
 }
 
 interface SkybridgeAccess {
@@ -1855,7 +1943,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       const L = (lx: number, y: number, lz: number, rx = 0) => new Mat4().copy(base).multiply(trs(lx, y, lz, 0, 1, rx));
       const gy = getGroundY(world, stop.x, stop.z);
       const lay = computeElevStationLayout(stop, gy, platformTop, useEndStair);
-      const { pw, pl, pCenterLx, pCenterLz, pZ0, pZ1, endDir, flights, landings } = lay;
+      const { pw, pl, pCenterLx, pCenterLz, pZ0, pZ1, endDir, flights, landings, lift } = lay;
 
       // Platform slab + safety strips
       gb.add(boxGeo(pw, 0.32, pl), L(pCenterLx, platformTop - 0.16, pCenterLz), 0xc7cdd5);
@@ -1937,6 +2025,45 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
 
       const rise = platformTop - gy;
       if (rise <= 0.5) return;
+
+      // Walkable escalator ramp: dark tread band, low balustrades, handrails and lit edges
+      const renderEscalatorFlight = (f: ElevStairFlight) => {
+        const fRise = f.yTop - f.yBottom;
+        const fLen = Math.abs(f.zBottom - f.zTop);
+        const sgnZ = f.zBottom >= f.zTop ? 1 : -1;
+        const midY = (f.yBottom + f.yTop) * 0.5;
+        const midZ = (f.zBottom + f.zTop) * 0.5;
+        const rx = sgnZ * Math.atan2(fRise, fLen);
+        const diag = Math.hypot(fLen, fRise);
+        const halfW = f.w * 0.5;
+        gb.add(boxGeo(f.w, 0.26, diag + 0.16), L(f.lx, midY - 0.2, midZ, rx), 0x1e293b);
+        gb.add(boxGeo(f.w - 0.26, 0.05, diag), L(f.lx, midY + 0.015, midZ, rx), 0x334155);
+        const treads = Math.max(12, Math.round(diag / 0.62));
+        for (let i = 1; i < treads; i++) {
+          const t = i / treads;
+          const y = f.yBottom + fRise * t + 0.045;
+          const z = f.zBottom + (f.zTop - f.zBottom) * t;
+          gb.add(boxGeo(f.w - 0.5, 0.025, 0.16), L(f.lx, y, z), i % 2 ? 0x94a3b8 : 0x64748b);
+        }
+        for (const hs of [-1, 1]) {
+          const hx = f.lx + hs * (halfW + 0.02);
+          gb.add(boxGeo(0.07, 0.78, diag + 0.06), L(hx, midY + 0.42, midZ, rx), 0x94a3b8);
+          gb.add(boxGeo(0.1, 0.08, diag + 0.14), L(hx, midY + 0.86, midZ, rx), accentHex);
+          gb.add(boxGeo(0.05, 0.05, diag - 0.3), L(f.lx + hs * (halfW - 0.16), midY + 0.12, midZ, rx), 0x38bdf8, 0.9);
+        }
+        for (const [tt, col] of [
+          [0.02, 0xf59e0b],
+          [0.98, 0xf59e0b],
+        ] as const) {
+          const y = f.yBottom + fRise * tt + 0.05;
+          const z = f.zBottom + (f.zTop - f.zBottom) * tt;
+          gb.add(boxGeo(f.w - 0.34, 0.04, 0.12), L(f.lx, y, z), col, 0.85);
+        }
+        if (Math.abs(f.yBottom - gy) < 0.25) {
+          gb.add(boxGeo(f.w + 0.5, 0.12, 2.1), L(f.lx, gy + 0.06, f.zBottom + sgnZ * 0.95), 0xdbe2ea);
+          gb.add(boxGeo(f.w + 0.2, 0.05, 0.3), L(f.lx, gy + 0.135, f.zBottom + sgnZ * 0.35), 0xf59e0b);
+        }
+      };
 
       // Helper to render one stair flight with solid carriage soffit, stringers, handrails, canopy & support posts
       const renderFlight = (f: ElevStairFlight, withTurnstile: boolean) => {
@@ -2042,31 +2169,44 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         }
       }
 
-      // Render all stair flights; the ground-touching flight carries the elevated fare gates
+      // Render all flights; the ground-touching stair flight carries elevated fare gates
       for (let i = 0; i < flights.length; i++) {
-        const isGroundFlight = i === flights.length - 1 && Math.abs(flights[i].yBottom - gy) < 0.25;
-        renderFlight(flights[i], useEndStair && isGroundFlight);
+        const f = flights[i];
+        if (f.escalator) {
+          renderEscalatorFlight(f);
+          continue;
+        }
+        const isGroundFlight = i === flights.length - 1 && Math.abs(f.yBottom - gy) < 0.25;
+        renderFlight(f, useEndStair && isGroundFlight);
       }
 
-      // Slim glass lift tower beside each stair system (aligned to the real platform level)
-      const renderLiftTower = (liftLx: number, liftLz: number) => {
-        const liftH = platformTop + 3.4 - gy;
-        gb.add(boxGeo(2.1, liftH, 2.1), L(liftLx, gy + liftH * 0.5, liftLz), 0x334155);
-        gb.add(boxGeo(1.75, liftH - 0.6, 1.75), L(liftLx, gy + liftH * 0.5, liftLz), 0x93c5fd, 0.25);
-        gb.add(boxGeo(2.35, 0.26, 2.35), L(liftLx, platformTop + 3.4, liftLz), 0xf1f5f9);
-        gb.add(boxGeo(2.42, 0.12, 2.42), L(liftLx, platformTop + 3.55, liftLz), accentHex);
-        gb.add(boxGeo(0.18, liftH - 1.0, 0.06), L(liftLx, gy + liftH * 0.5, liftLz - 1.06), 0x38bdf8, 0.9);
-        gb.add(boxGeo(0.06, liftH - 1.0, 0.18), L(liftLx + 1.06, gy + liftH * 0.5, liftLz), 0x38bdf8, 0.9);
-      };
+      // Open-frame glass lift tower with landing pad at ground and platform levels
       if (rise > 4.0) {
-        if (!useEndStair && landings[0]) {
-          renderLiftTower(landings[0].lx, landings[0].lz - landings[0].l * 0.5 - 1.35);
-        } else if (useEndStair && flights.length) {
-          const gf = flights[flights.length - 1];
-          const outLx = -s;
-          const zSign = gf.zBottom >= gf.zTop ? 1 : -1;
-          renderLiftTower(pCenterLx + outLx * 6.9, gf.zBottom + zSign * 1.1);
+        const { towerLx, towerLz, padLx, padLz, padW, padL } = lift;
+        const liftH = platformTop + 3.1 - gy;
+        gb.add(boxGeo(2.55, 0.16, 2.55), L(towerLx, gy + 0.02, towerLz), 0x94a3b8);
+        gb.add(boxGeo(padW, 0.16, padL), L(padLx, platformTop - 0.08, padLz), 0xdbe2ea);
+        gb.add(boxGeo(padW - 0.28, 0.04, padL - 0.28), L(padLx, platformTop + 0.025, padLz), accentHex);
+        for (const sx of [-1, 1]) {
+          for (const sz of [-1, 1]) {
+            gb.add(boxGeo(0.16, liftH, 0.16), L(towerLx + sx * 0.98, gy + liftH * 0.5, towerLz + sz * 0.98), 0x334155);
+          }
         }
+        // back panel + glass-like side panels framing the open cab
+        gb.add(boxGeo(1.84, liftH - 0.5, 0.1), L(towerLx, gy + liftH * 0.5, towerLz - 0.95), 0x93c5fd, 0.25);
+        gb.add(boxGeo(0.1, liftH - 0.5, 1.84), L(towerLx - 0.95, gy + liftH * 0.5, towerLz), 0x93c5fd, 0.25);
+        // glowing guides on two open faces
+        gb.add(boxGeo(0.06, liftH - 1.1, 0.12), L(towerLx + 0.98, gy + liftH * 0.5, towerLz), 0x38bdf8, 0.95);
+        gb.add(boxGeo(0.12, liftH - 1.1, 0.06), L(towerLx, gy + liftH * 0.5, towerLz + 0.98), 0x38bdf8, 0.95);
+        // roof cap + beacon + interior cab light
+        gb.add(boxGeo(2.35, 0.24, 2.35), L(towerLx, platformTop + 2.92, towerLz), 0xf1f5f9);
+        gb.add(boxGeo(2.44, 0.12, 2.44), L(towerLx, platformTop + 3.1, towerLz), accentHex);
+        gb.add(boxGeo(0.12, 0.42, 0.12), L(towerLx, platformTop + 3.38, towerLz), 0x334155);
+        gb.add(boxGeo(0.22, 0.22, 0.22), L(towerLx, platformTop + 3.68, towerLz), 0xef4444, 1.1);
+        gb.add(boxGeo(1.1, 0.05, 1.1), L(towerLx, platformTop + 2.76, towerLz), 0xfff4cf, 0.95);
+        // call-button pedestal at the ground pad and top pad
+        gb.add(boxGeo(0.12, 1.05, 0.12), L(padLx + s * 0.72, gy + 0.525, padLz), 0x334155);
+        gb.add(boxGeo(0.18, 0.2, 0.1), L(padLx + s * 0.72, gy + 1.12, padLz), 0x38bdf8, 1.15);
       }
     };
 
@@ -2624,6 +2764,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
           endDir: lay.endDir,
           flights: lay.flights,
           landings: lay.landings,
+          lift: lay.lift,
         });
       }
     }
@@ -5022,6 +5163,12 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         if (onPlatform) {
           consider(st.top);
           continue;
+        }
+        if (
+          Math.abs(lx - st.lift.padLx) <= st.lift.padW / 2 + pad &&
+          Math.abs(lz - st.lift.padLz) <= st.lift.padL / 2 + pad
+        ) {
+          consider(st.lift.topY);
         }
         for (const ld of st.landings) {
           if (Math.abs(lx - ld.lx) <= ld.w / 2 + pad && Math.abs(lz - ld.lz) <= ld.l / 2 + pad) {
