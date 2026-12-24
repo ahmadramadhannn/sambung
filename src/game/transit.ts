@@ -795,6 +795,13 @@ export function stopDestination(stop: StopInfo): string {
   return stop.toward;
 }
 
+/** Destination shown on a moving vehicle's next-stop LED sign. */
+export function stopVehicleDestination(stop: StopInfo | null | undefined, line: LineDef): string {
+  if (!stop) return line.name;
+  if (!line.isLoop && stop.toward === stop.name) return stop.name;
+  return stopDestination(stop);
+}
+
 /** Platform or concourse level label shown on hub/platform signage. */
 export function stopPlatform(stop: StopInfo): string {
   const at = stop.name;

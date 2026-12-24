@@ -27,6 +27,7 @@ import {
   isBoardable,
   isFourTrackStation,
   stationTrackCount,
+  stopVehicleDestination,
   type AltTrackDef,
   type StopInfo,
 } from './transit';
@@ -1630,6 +1631,16 @@ export class GameEngine {
       v.rig.root.visible = visible;
       if (!visible) continue;
 
+      const nextStop = v.sim.altTrack ? v.sim.altTrack.stops[v.sim.nextIdx]?.stop : v.sim.line.stops[v.sim.nextIdx];
+      v.rig.setDest(stopVehicleDestination(nextStop, v.sim.line));
+
+      const clockMin = latestSt.clockMinutes;
+      const night = clockMin < 6 * 60 || clockMin >= 18.5 * 60 || latestSt.weather === 'rain';
+      const peak = (clockMin >= 6 * 60 && clockMin < 9 * 60) || (clockMin >= 16 * 60 && clockMin < 19.5 * 60);
+      const lateNight = clockMin < 4.5 * 60 || clockMin > 23 * 60;
+      const doorsOpenNow = v.sim.atStop !== null && v.sim.dwell > 0 && !v.sim.offDuty;
+      const braking = doorsOpenNow || v.sim.accelNow < -0.5;
+
       const isRoad = v.sim.line.mode === 'bus' || v.sim.line.mode === 'angkot';
       const railY = grade === 'elevated' ? elevatedRailY(v.sim.line.id) : atGradeRailTopY(v.sim.line.mode);
 
@@ -1651,6 +1662,12 @@ export class GameEngine {
         car.group.rotation.z = pose.roll;
         // the sky-reflecting glass shell turns the inside view milky, so hide it while riding along
         car.glass.visible = !ridingThis;
+        car.doorsClosed.visible = !doorsOpenNow;
+        car.doorsOpen.visible = doorsOpenNow;
+        car.ridersDay.visible = !peak && !lateNight;
+        car.ridersPeak.visible = peak && !lateNight;
+        if (car.head) car.head.visible = night;
+        if (car.brake) car.brake.visible = braking;
       }
     }
 

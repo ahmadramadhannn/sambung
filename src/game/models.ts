@@ -6,6 +6,7 @@ import {
   stopDestination,
   stopDirLabel,
   stopDirWithPlatform,
+  stopVehicleDestination,
   vehicleWheelZ,
   type LineDef,
   type LineMode,
@@ -577,10 +578,15 @@ const GLASS_DARK = 0x2c4763;
 export function vehicleDoors(mode: LineMode, len: number): { z: number; w: number }[] {
   switch (mode) {
     case 'mrt':
+      return [
+        { z: len * 0.28, w: 1.55 },
+        { z: 0, w: 1.55 },
+        { z: -len * 0.28, w: 1.55 },
+      ];
     case 'train':
       return [
-        { z: len / 4, w: 1.5 },
-        { z: -len / 4, w: 1.5 },
+        { z: len / 4, w: 1.65 },
+        { z: -len / 4, w: 1.65 },
       ];
     case 'lrt':
       return [
@@ -651,13 +657,36 @@ export function frontDoorS(mode: LineMode, len: number): number {
 
 const vehicleSignTextures = new WeakMap<Gfx, Map<string, Texture>>();
 
-function buildVehicleSigns(gfx: Gfx, line: LineDef): Mesh {
+function vehicleWindow(mode: LineMode, h: number): { bottom: number; top: number } {
+  switch (mode) {
+    case 'tram':
+      return { bottom: 0.78, top: h - 0.4 };
+    case 'angkot':
+      return { bottom: 1.04, top: h - 0.52 };
+    case 'bus':
+      return { bottom: 1.18, top: h - 0.48 };
+    case 'lrt':
+      return { bottom: 1.08, top: h - 0.52 };
+    case 'mrt':
+      return { bottom: 1.12, top: h - 0.54 };
+    default:
+      return { bottom: 1.16, top: h - 0.55 };
+  }
+}
+
+function vehicleSignMetrics(line: LineDef) {
+  const { top } = vehicleWindow(line.mode, line.carH);
+  const band = line.carH - top;
+  return {
+    bandY: top + band * 0.52,
+    signH: Math.min(0.36, band * 0.72),
+    frontW: Math.min(1.86, line.carW - 0.36),
+    sideW: Math.min(2.75, line.carLen * 0.3),
+  };
+}
+
+function vehicleSignTexture(gfx: Gfx, line: LineDef, dest: string): Texture {
   const gl = gfx.gl;
-  const w = line.carW;
-  const len = line.carLen;
-  const h = line.carH;
-  const winTop = h - 0.62;
-  const bandY = winTop + (h - winTop) * 0.5;
   const W = 512;
   const H = 192;
   let cache = vehicleSignTextures.get(gfx);
@@ -665,32 +694,44 @@ function buildVehicleSigns(gfx: Gfx, line: LineDef): Mesh {
     cache = new Map();
     vehicleSignTextures.set(gfx, cache);
   }
-  let tex = cache.get(line.id);
-  if (!tex) {
-    const canvas = document.createElement('canvas');
-    canvas.width = W;
-    canvas.height = H;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
-    const label = `${line.code} · ${line.name}`;
-    // top strip: front destination LED
-    ctx.fillStyle = '#0a0d12';
-    ctx.fillRect(0, 0, W, 96);
-    ctx.fillStyle = '#ffb42e';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    setFittedFont(ctx, label, 800, 54, W - 44, FONT);
-    ctx.fillText(label, W / 2, 50);
-    // bottom strip: side route plate
-    ctx.fillStyle = line.color;
-    ctx.fillRect(0, 96, W, 96);
-    ctx.fillStyle = '#ffffff';
-    setFittedFont(ctx, label, 800, 48, W - 44, FONT);
-    ctx.fillText(label, W / 2, 146);
-    tex = canvasTexture(gl, canvas);
-    canvas.width = 0;
-    canvas.height = 0;
-    cache.set(line.id, tex);
-  }
+  const key = `${line.id}|${dest}`;
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+  const label = `${line.code} → ${dest}`;
+  // top strip: front destination LED
+  ctx.fillStyle = '#0a0d12';
+  ctx.fillRect(0, 0, W, 96);
+  ctx.fillStyle = '#ffb42e';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  setFittedFont(ctx, label, 800, 54, W - 44, FONT);
+  ctx.fillText(label, W / 2, 50);
+  // bottom strip: side direction plate
+  ctx.fillStyle = line.color;
+  ctx.fillRect(0, 96, W, 96);
+  ctx.fillStyle = '#ffffff';
+  setFittedFont(ctx, label, 800, 48, W - 44, FONT);
+  ctx.fillText(label, W / 2, 146);
+  const tex = canvasTexture(gl, canvas);
+  canvas.width = 0;
+  canvas.height = 0;
+  cache.set(key, tex);
+  return tex;
+}
+
+function buildVehicleSigns(gfx: Gfx, line: LineDef, initialDest: string): { mesh: Mesh; setDest: (dest: string) => void } {
+  const gl = gfx.gl;
+  const w = line.carW;
+  const len = line.carLen;
+  const { bandY, signH, frontW, sideW } = vehicleSignMetrics(line);
+  const W = 512;
+  const H = 192;
+  let curDest = initialDest;
+  let tex = vehicleSignTexture(gfx, line, curDest);
   const u0 = 2 / W;
   const u1 = 1 - 2 / W;
   const quad = (wq: number, hq: number, row: 0 | 1) => {
@@ -705,26 +746,38 @@ function buildVehicleSigns(gfx: Gfx, line: LineDef): Mesh {
   };
   const gb = new GeoBuilder();
   // nose LED panel sits just proud of its housing on the first car's front face (car-centered z = len / 2)
-  gb.add(quad(1.6, 0.3, 0), trs(0, bandY, len / 2 + 0.052));
+  gb.add(quad(frontW, signH, 0), trs(0, bandY, len / 2 + 0.066));
   const sideZ = Math.min(2.2, len / 2 - 1.45);
-  gb.add(quad(2.5, 0.34, 1), trs(w / 2 + 0.02, bandY, sideZ, Math.PI / 2));
-  gb.add(quad(2.5, 0.34, 1), trs(-(w / 2 + 0.02), bandY, sideZ, -Math.PI / 2));
+  gb.add(quad(sideW, signH, 1), trs(w / 2 + 0.035, bandY, sideZ, Math.PI / 2));
+  gb.add(quad(sideW, signH, 1), trs(-(w / 2 + 0.035), bandY, sideZ, -Math.PI / 2));
   const mesh = new Mesh(gl, { geometry: makeGeometry(gl, gb.build(), { uv: true, tint: false }), program: gfx.unlitTex, frustumCulled: true });
   mesh.onBeforeRender(() => {
     gfx.unlitTex.uniforms.uTex.value = tex;
     gfx.unlitTex.uniforms.uFade.value = LED_FADE;
   });
-  return mesh;
+  const setDest = (dest: string) => {
+    if (dest === curDest) return;
+    curDest = dest;
+    tex = vehicleSignTexture(gfx, line, dest);
+  };
+  return { mesh, setDest };
 }
 
 export interface VehicleCarRig {
   group: Transform;
   glass: Transform;
+  doorsClosed: Mesh;
+  doorsOpen: Mesh;
+  ridersDay: Mesh;
+  ridersPeak: Mesh;
+  head: Mesh | null;
+  brake: Mesh | null;
 }
 
 export interface VehicleRig {
   root: Transform;
   cars: VehicleCarRig[];
+  setDest: (dest: string) => void;
 }
 
 const LED_FADE = [VIEW.signFadeStart, VIEW.signFar];
@@ -739,23 +792,33 @@ export function buildVehicle(gfx: Gfx, line: LineDef): VehicleRig {
   const isTrain = line.mode === 'train';
   const isMrt = line.mode === 'mrt';
   const isLrt = line.mode === 'lrt';
-  const rail = isMrt || isLrt || isTrain || line.mode === 'tram';
+  const isTram = line.mode === 'tram';
+  const isBus = line.mode === 'bus';
+  const isAngkot = line.mode === 'angkot';
+  const rail = isMrt || isLrt || isTrain || isTram;
   const doors = vehicleDoors(line.mode, len);
   const wheelZ = vehicleWheelZ(line.mode, len);
   const seatRows = vehicleSeatRows(line.mode, len, w);
 
-  const winBottom = 1.14;
-  const winTop = h - 0.62;
+  const { bottom: winBottom, top: winTop } = vehicleWindow(line.mode, h);
   const winH = winTop - winBottom;
   const winMid = (winTop + winBottom) / 2;
+  const signM = vehicleSignMetrics(line);
 
   const at = (x: number, y: number, z: number, ry = 0, rx = 0, rz = 0) => trs(x, y, z, ry, 1, rx, rz);
 
   const cars: VehicleCarRig[] = [];
+  let setDest: (dest: string) => void = () => {};
   for (let k = 0; k < line.cars; k++) {
     const carGroup = new Transform();
     const solidB = new GeoBuilder();
     const glass = new GeoBuilder();
+    const doorClosedB = new GeoBuilder();
+    const doorOpenB = new GeoBuilder();
+    const ridersDayB = new GeoBuilder();
+    const ridersPeakB = new GeoBuilder();
+    const headB = new GeoBuilder();
+    const brakeB = new GeoBuilder();
 
     const addPantograph = (zc: number, topY: number) => {
       solidB.add(boxGeo(0.9, 0.06, 0.5), trs(0, topY + 0.02, zc), 0x3b4350);
@@ -835,16 +898,26 @@ export function buildVehicle(gfx: Gfx, line: LineDef): VehicleRig {
       for (const m of mullions) solidB.add(boxGeo(0.1, winH, 0.07), at(sx * (w / 2 - 0.05), winMid, m), isTrain ? 0x94a3b8 : 0xcbd5e1);
     }
 
-    // doors: dark surround with two tinted leaves per side
-    const doorH = winTop + 0.02 - winBottom;
+    // contrasting door surrounds; leaves and lit open doorways are separate meshes toggled at stops
+    const doorBot = isAngkot ? 0.44 : winBottom;
+    const doorTop = winTop + 0.02;
+    const doorH = doorTop - doorBot;
+    const doorMid = (doorTop + doorBot) / 2;
+    const trimColor = isBus || isAngkot ? 0xf8fafc : 0xfbbf24;
     for (const sx of [-1, 1]) {
       for (const d of doors) {
-        solidB.add(boxGeo(0.07, doorH, d.w + 0.1), at(sx * (w / 2 - 0.06), winMid + 0.01, d.z), DOOR_FRAME);
+        solidB.add(boxGeo(0.075, doorH + 0.02, d.w + 0.12), at(sx * (w / 2 + 0.005), doorMid, d.z), DOOR_FRAME);
+        solidB.add(boxGeo(0.09, 0.055, d.w + 0.2), at(sx * (w / 2 + 0.012), doorTop + 0.04, d.z), trimColor);
+        solidB.add(boxGeo(0.09, 0.055, d.w + 0.2), at(sx * (w / 2 + 0.012), doorBot - 0.035, d.z), trimColor);
         for (const s of [-1, 1]) {
-          solidB.add(boxGeo(0.06, doorH - 0.14, d.w * 0.42), at(sx * w / 2, winMid + 0.01, d.z + s * d.w * 0.24), GLASS_DARK);
+          solidB.add(boxGeo(0.09, doorH + 0.01, 0.05), at(sx * (w / 2 + 0.012), doorMid, d.z + s * (d.w / 2 + 0.07)), trimColor);
+          doorClosedB.add(boxGeo(0.05, doorH - 0.16, d.w * 0.41), at(sx * (w / 2 + 0.048), doorMid + 0.02, d.z + s * d.w * 0.225), GLASS_DARK);
         }
-        solidB.add(boxGeo(0.03, doorH - 0.1, 0.06), at(sx * (w / 2 + 0.032), winMid + 0.01, d.z), DOOR_FRAME);
-        solidB.add(boxGeo(0.03, 0.1, d.w + 0.1), at(sx * (w / 2 + 0.008), winBottom - 0.02, d.z), DOOR_FRAME);
+        doorClosedB.add(boxGeo(0.03, doorH - 0.12, 0.055), at(sx * (w / 2 + 0.068), doorMid + 0.02, d.z), DOOR_FRAME);
+        // open doorway: warm cabin light, slid leaf parked beside it and a bright threshold step
+        doorOpenB.add(boxGeo(0.03, doorH - 0.14, d.w * 0.9), at(sx * (w / 2 + 0.04), doorMid + 0.02, d.z), 0xffe6a3, 1.35);
+        doorOpenB.add(boxGeo(0.05, doorH - 0.16, d.w * 0.41), at(sx * (w / 2 + 0.056), doorMid + 0.02, d.z + d.w * 0.72), GLASS_DARK);
+        doorOpenB.add(boxGeo(0.09, 0.055, d.w * 0.93), at(sx * (w / 2 + 0.05), doorBot - 0.02, d.z), 0xfbbf24);
       }
     }
 
@@ -866,14 +939,54 @@ export function buildVehicle(gfx: Gfx, line: LineDef): VehicleRig {
       [-w / 2 + 0.3, h + 0.03],
       [-w / 2 - 0.01, winTop + 0.2],
     ];
-    solidB.add(extrudeZ(roofProfile, -len / 2, len / 2), undefined, isTrain ? 0xdbe2ea : 0xf8fafc);
-    solidB.add(boxGeo(w * 0.3, 0.03, len * 0.6), at(0, h - 0.19, 0), 0xfff4cf, 0.7);
+    const roofCap = isTrain ? 0xdbe2ea : isTram ? 0x3b4655 : 0xf8fafc;
+    solidB.add(extrudeZ(roofProfile, -len / 2, len / 2), undefined, roofCap);
+    solidB.add(boxGeo(w * 0.3, 0.03, len * 0.6), at(0, h - 0.19, 0), 0xfff4cf, isTram ? 0.25 : 0.7);
     for (const sx of [-1, 1]) {
       solidB.add(boxGeo(0.09, 0.03, len - 0.8), at(sx * (w / 2 - 0.42), h + 0.042, 0), lc);
     }
-    for (const pz of [-len * 0.22, len * 0.22]) {
-      solidB.add(boxGeo(w * 0.56, 0.2, len * 0.2), at(0, h + 0.13, pz), 0xd3dae2);
-      solidB.add(boxGeo(w * 0.4, 0.035, len * 0.14), at(0, h + 0.245, pz), 0x8b95a3);
+    if (isTram) {
+      solidB.add(boxGeo(w * 0.52, 0.14, len * 0.55), at(0, h + 0.1, 0), 0x2a333f);
+      solidB.add(boxGeo(w * 0.36, 0.05, len * 0.42), at(0, h + 0.195, 0), 0x64748b);
+    } else if (isAngkot) {
+      solidB.add(boxGeo(w * 0.46, 0.13, len * 0.2), at(0, h + 0.095, -len * 0.14), 0xd3dae2);
+      solidB.add(boxGeo(w * 0.34, 0.035, len * 0.14), at(0, h + 0.175, -len * 0.14), 0x8b95a3);
+    } else if (isBus) {
+      solidB.add(boxGeo(w * 0.66, 0.22, len * 0.52), at(0, h + 0.14, 0), 0xd3dae2);
+      solidB.add(boxGeo(w * 0.48, 0.04, len * 0.4), at(0, h + 0.265, 0), 0x8b95a3);
+    } else {
+      for (const pz of [-len * 0.22, len * 0.22]) {
+        solidB.add(boxGeo(w * 0.56, 0.2, len * 0.2), at(0, h + 0.13, pz), 0xd3dae2);
+        solidB.add(boxGeo(w * 0.4, 0.035, len * 0.14), at(0, h + 0.245, pz), 0x8b95a3);
+      }
+    }
+
+    // passenger silhouettes: sparse off-peak, fuller cabins during commute hours
+    {
+      const fy = RIDE_FLOOR_Y;
+      const tones = [0x334155, 0x475569, 0x7c5a3c, 0xb45309, 0x64748b, 0x1e293b, 0x9f5f3b];
+      const figure = (b: GeoBuilder, st: VehicleSeat, i: number, standing: boolean) => {
+        const tone = tones[i % tones.length];
+        const dims = isAngkot || isBus ? 0.86 : 1;
+        if (standing) {
+          b.add(boxGeo(0.28 * dims, 0.56, 0.2), at(0, fy + 1.2, st.z), tone);
+          b.add(boxGeo(0.19, 0.2, 0.18), at(0, fy + 1.62, st.z), 0x8c6a52);
+        } else {
+          b.add(boxGeo(0.32 * dims, 0.42, 0.2), at(st.x, fy + 0.79, st.z + 0.02), tone);
+          b.add(boxGeo(0.19, 0.21, 0.18), at(st.x, fy + 1.13, st.z + 0.02), 0x8c6a52);
+        }
+      };
+      seatRows.forEach((st, i) => {
+        figure(ridersPeakB, st, i, false);
+        if (i % 3 === 0 || i % 7 === 0) figure(ridersDayB, st, i, false);
+      });
+      if (!isAngkot) {
+        const standZ = isTram || isLrt ? [-len * 0.12, len * 0.16] : [-len * 0.3, 0, len * 0.3];
+        standZ.forEach((z, i) => {
+          figure(ridersPeakB, { x: 0, z }, i + 1, true);
+          if (i === 1) figure(ridersDayB, { x: 0, z }, i + 2, true);
+        });
+      }
     }
 
     // telescoping gangway bellows merged into the trailing end of each non-lead car (no extra draw calls)
@@ -888,13 +1001,14 @@ export function buildVehicle(gfx: Gfx, line: LineDef): VehicleRig {
     }
 
     const zf = len / 2;
+    let hasHead = false;
     if (k === 0) {
       // raked panoramic cab windshield, per-family nose fascia, destination housing, lights & mirrors
-      const noseExt = isTrain ? 0.55 : isMrt ? 0.36 : isLrt ? 0.46 : line.mode === 'tram' ? 0.48 : line.mode === 'angkot' ? 0.14 : 0.24;
+      const noseExt = isTrain ? 0.58 : isMrt ? 0.44 : isLrt ? 0.5 : isTram ? 0.36 : isBus ? 0.08 : isAngkot ? 0.12 : 0.24;
       const zFace = zf + noseExt;
       const yBot = 1.2;
       const zBot = zFace - 0.01;
-      const zTop = zf - 0.02;
+      const zTop = isTrain ? zf + 0.02 : isMrt ? zf - 0.3 : isLrt ? zf - 0.42 : isTram ? zf - 0.16 : isBus ? zf + 0.01 : isAngkot ? zf - 0.05 : zf - 0.02;
       const wb = w - 0.34;
       const wt = w - 0.44;
       // transparent windshield in glass shell so riders get an unobstructed view forward
@@ -911,22 +1025,50 @@ export function buildVehicle(gfx: Gfx, line: LineDef): VehicleRig {
       solidB.add(boxGeo(w - 0.36, 0.26, 0.42), at(0, yBot - 0.14, zf + 0.04), 0x1b222c);
 
       solidB.add(boxGeo(w - 0.12, 0.96, noseExt + 0.12), at(0, 0.72, zFace - (noseExt + 0.12) / 2), isTrain ? 0x1e293b : lc);
-      solidB.add(boxGeo(1.74, 0.38, 0.09), at(0, winTop + (h - winTop) * 0.5, zf), 0x0a0d12);
+      solidB.add(boxGeo(signM.frontW + 0.14, signM.signH + 0.08, 0.09), at(0, signM.bandY, zf + 0.012), 0x0a0d12);
       for (const sx of [-1, 1]) {
-        solidB.add(boxGeo(0.4, 0.17, 0.05), at(sx * (w / 2 - 0.4), 0.86, zFace + 0.015), 0xfff6d8, 1.5);
-        solidB.add(boxGeo(0.13, 0.12, 0.05), at(sx * (w / 2 - 0.15), 0.86, zFace + 0.015), 0xffa726, 0.7);
+        solidB.add(boxGeo(0.4, 0.17, 0.05), at(sx * (w / 2 - 0.4), 0.86, zFace + 0.015), 0xfff6d8, 0.35);
+        solidB.add(boxGeo(0.13, 0.12, 0.05), at(sx * (w / 2 - 0.15), 0.86, zFace + 0.015), 0xffa726, 0.5);
+        headB.add(boxGeo(0.41, 0.16, 0.04), at(sx * (w / 2 - 0.4), 0.86, zFace + 0.035), 0xfffbe6, 2.6);
+        headB.add(boxGeo(0.13, 0.12, 0.04), at(sx * (w / 2 - 0.15), 0.86, zFace + 0.035), 0xffb340, 1.6);
       }
+      hasHead = true;
       solidB.add(boxGeo(w - 0.08, 0.24, 0.16), at(0, 0.42, zFace - 0.03), 0x262c35);
 
       if (isTrain) {
         solidB.add(boxGeo(w - 0.3, 0.22, 0.05), at(0, 1.07, zFace + 0.01), 0xfbbf24);
         solidB.add(boxGeo(w * 0.72, 0.3, 0.34), at(0, 0.24, zFace - 0.1, 0, 0.35), 0x334155);
-        solidB.add(boxGeo(0.46, 0.2, 0.1), at(0, h - 0.12, zf + 0.03), 0xfff6d8, 1.9);
-      } else if (isMrt || isLrt || line.mode === 'tram') {
+        solidB.add(boxGeo(0.46, 0.2, 0.1), at(0, h - 0.12, zf + 0.06), 0xfff6d8, 0.6);
+        solidB.add(boxGeo(w - 0.02, 0.26, 0.18), at(0, 0.46, zFace - 0.02), 0x1e242c);
+      } else if (isMrt) {
         solidB.add(boxGeo(w * 0.62, 0.05, 0.04), at(0, 1.08, zFace + 0.012), 0x7dd3fc, 1.3);
-        solidB.add(boxGeo(w - 0.14, 0.07, 0.03), at(0, 0.66, zFace + 0.01), isMrt ? lc : 0x1e293b);
+        solidB.add(boxGeo(w - 0.14, 0.07, 0.03), at(0, 0.66, zFace + 0.01), lc);
+        solidB.add(boxGeo(w - 0.18, 0.22, 0.2), at(0, 0.5, zFace - 0.06), 0xe2e8f0);
+        for (const sx of [-1, 1]) {
+          solidB.add(boxGeo(0.32, 0.82, 0.36), at(sx * (w / 2 - 0.27), 0.94, zf + 0.18, sx * -0.55), upperColor);
+        }
+      } else if (isLrt) {
+        solidB.add(boxGeo(w * 0.62, 0.05, 0.04), at(0, 1.08, zFace + 0.012), 0x7dd3fc, 1.3);
+        solidB.add(boxGeo(w - 0.14, 0.07, 0.03), at(0, 0.66, zFace + 0.01), 0x1e293b);
+        solidB.add(boxGeo(w - 0.42, 0.12, noseExt * 0.78), at(0, winTop - 0.05, zf + noseExt * 0.34, 0, 0.28), upperColor);
+        solidB.add(boxGeo(w - 0.5, 0.1, 0.24), at(0, 0.62, zFace - 0.01), 0x1e293b);
+      } else if (isTram) {
+        solidB.add(boxGeo(w * 0.62, 0.05, 0.04), at(0, 1.08, zFace + 0.012), 0x7dd3fc, 1.3);
+        solidB.add(boxGeo(w - 0.14, 0.07, 0.03), at(0, 0.66, zFace + 0.01), 0x1e293b);
+        for (const sx of [-1, 1]) {
+          solidB.add(boxGeo(0.34, 1.18, 0.34), at(sx * (w / 2 - 0.2), 1.26, zFace - 0.04, sx * 0.58), 0xf1f5f9);
+          solidB.add(boxGeo(0.3, 0.5, 0.3), at(sx * (w / 2 - 0.18), 0.66, zFace - 0.04, sx * 0.58), lc);
+        }
+        solidB.add(boxGeo(w - 0.56, 0.18, 0.22), at(0, 0.5, zFace - 0.05), 0x1e293b);
+        solidB.add(boxGeo(w - 0.66, 0.06, 0.16), at(0, 0.62, zFace + 0.02), lc);
       } else {
         solidB.add(boxGeo(0.72, 0.2, 0.04), at(0, 0.74, zFace + 0.012), 0x1b2027);
+        if (isBus) {
+          solidB.add(boxGeo(w - 0.12, 0.12, 0.08), at(0, winTop + 0.05, zFace - 0.02), 0x0f172a);
+          solidB.add(boxGeo(w - 0.06, 0.14, 0.06), at(0, 0.56, zFace + 0.01), 0x334155);
+        } else if (isAngkot) {
+          solidB.add(boxGeo(w * 0.78, 0.08, 0.2), at(0, 1.02, zFace - 0.05), 0xf1f5f9);
+        }
       }
 
       for (const sx of [-1, 1]) {
@@ -939,17 +1081,27 @@ export function buildVehicle(gfx: Gfx, line: LineDef): VehicleRig {
         solidB.add(boxGeo(0.08, 0.28, 0.15), at(sx * (w / 2 + mSpan + 0.02), winTop - 0.13, zBot + 0.09), 0x1f2937);
       }
     }
+    let hasBrake = false;
     if (k === line.cars - 1) {
       // tail: rear pane, tail lights, plate and bumper
       const zr = -len / 2;
       solidB.add(boxGeo(w - 0.34, winH - 0.16, 0.06), at(0, winMid + 0.04, zr + 0.02), 0x141a22);
       solidB.add(boxGeo(w - 0.5, winH - 0.32, 0.05), at(0, winMid + 0.04, zr - 0.005), GLASS_DARK);
       for (const sx of [-1, 1]) {
-        solidB.add(boxGeo(0.3, 0.22, 0.06), at(sx * (w / 2 - 0.42), 0.95, zr - 0.02), 0xe11d2a, 0.9);
-        solidB.add(boxGeo(0.12, 0.12, 0.05), at(sx * (w / 2 - 0.14), 0.86, zr - 0.015), 0xffa726, 0.6);
+        solidB.add(boxGeo(0.3, 0.22, 0.06), at(sx * (w / 2 - 0.42), 0.95, zr - 0.02), 0xe11d2a, 0.5);
+        solidB.add(boxGeo(0.12, 0.12, 0.05), at(sx * (w / 2 - 0.14), 0.86, zr - 0.015), 0xffa726, 0.45);
+        brakeB.add(boxGeo(0.3, 0.2, 0.04), at(sx * (w / 2 - 0.42), 0.95, zr - 0.035), 0xff2b36, 2.4);
+        brakeB.add(boxGeo(0.12, 0.1, 0.04), at(sx * (w / 2 - 0.14), 0.86, zr - 0.032), 0xffb340, 1.5);
       }
+      hasBrake = true;
       solidB.add(boxGeo(0.5, 0.15, 0.03), at(0, 0.84, zr - 0.015), 0xe2e8f0);
       solidB.add(boxGeo(w - 0.04, 0.24, 0.14), at(0, 0.54, zr + 0.01), 0x262c35);
+      if (isTram) {
+        solidB.add(boxGeo(w - 0.36, 0.18, 0.18), at(0, 0.5, zr - 0.06), 0x1e293b);
+        for (const sx of [-1, 1]) {
+          solidB.add(boxGeo(0.3, 0.44, 0.28), at(sx * (w / 2 - 0.17), 0.68, zr - 0.02, sx * -0.58), lc);
+        }
+      }
     }
 
     if ((line.mode === 'tram' || isLrt) && k === 0) {
@@ -1007,19 +1159,39 @@ export function buildVehicle(gfx: Gfx, line: LineDef): VehicleRig {
       }
     }
 
-    const bodyMesh = setFade(solid(gfx, solidB.build(), 0xffffff, { castShadow: true }), gfx.lit, VEHICLE_FADE[0], VEHICLE_FADE[1]);
-    bodyMesh.frustumCulled = true;
+    const part = (b: GeoBuilder, shadow = false) => {
+      const m = setFade(solid(gfx, b.build(), 0xffffff, { castShadow: shadow }), gfx.lit, VEHICLE_FADE[0], VEHICLE_FADE[1]);
+      m.frustumCulled = true;
+      return m;
+    };
+    const bodyMesh = part(solidB, true);
     const glassShell = glassMesh(gfx, glass.build(), 0x23384f, 0.6, VIEW.vehicleFadeStart, VIEW.vehicleFadeEnd);
     glassShell.frustumCulled = true;
     glassShell.name = 'glass';
-    addChildren(carGroup, bodyMesh, glassShell);
-    if (k === 0) carGroup.addChild(buildVehicleSigns(gfx, line));
+    const doorsClosed = part(doorClosedB);
+    const doorsOpen = part(doorOpenB);
+    doorsOpen.visible = false;
+    const ridersDay = part(ridersDayB);
+    const ridersPeak = part(ridersPeakB);
+    ridersPeak.visible = false;
+    const head = hasHead ? part(headB) : null;
+    if (head) head.visible = false;
+    const brake = hasBrake ? part(brakeB) : null;
+    if (brake) brake.visible = false;
+    addChildren(carGroup, bodyMesh, glassShell, doorsClosed, doorsOpen, ridersDay, ridersPeak);
+    if (head) carGroup.addChild(head);
+    if (brake) carGroup.addChild(brake);
+    if (k === 0) {
+      const signs = buildVehicleSigns(gfx, line, stopVehicleDestination(line.stops[0], line));
+      carGroup.addChild(signs.mesh);
+      setDest = signs.setDest;
+    }
 
     root.addChild(carGroup);
-    cars.push({ group: carGroup, glass: glassShell });
+    cars.push({ group: carGroup, glass: glassShell, doorsClosed, doorsOpen, ridersDay, ridersPeak, head, brake });
   }
 
-  return { root, cars };
+  return { root, cars, setDest };
 }
 
 // ---------- static props (world-space geometry, merged per chunk by the city builder) ----------
