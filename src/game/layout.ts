@@ -14,6 +14,7 @@ export type BlockKind =
 export type ZoneKind = 'village' | 'remote' | 'sawah' | 'plantation' | 'pasture' | 'forest' | 'lake';
 
 import { WORLD } from './worldMeta';
+import { LINES } from './transit';
 
 export { WORLD };
 
@@ -1701,6 +1702,42 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
     if (sp.kind !== 'tree-ring') continue;
     const hasTree = trees.some((t) => Math.abs(t.x - sp.x) < 0.4 && Math.abs(t.z - sp.z) < 0.4);
     if (!hasTree) streetProps.splice(i, 1);
+  }
+
+  // ---------- transit stop shade trees: canopy cover around every stop approach ----------
+  const stopShadeRng = mulberry32(97531);
+  const seenStopClusters = new Set<string>();
+  for (const line of LINES) {
+    for (const stop of line.stops) {
+      const key = stop.name.toLowerCase();
+      if (seenStopClusters.has(key)) continue;
+      seenStopClusters.add(key);
+      for (let i = 0; i < 8; i++) {
+        const ang = (i / 8) * Math.PI * 2;
+        for (const dist of [9, 16]) {
+          const tx = stop.x + Math.cos(ang) * dist;
+          const tz = stop.z + Math.sin(ang) * dist;
+          const tries: [number, number][] = [[0, 0]];
+          for (const r of [2.4, 4.2, 6.2]) {
+            for (let k = 0; k < 8; k++) {
+              tries.push([Math.cos((k * Math.PI) / 4) * r, Math.sin((k * Math.PI) / 4) * r]);
+            }
+          }
+          for (const [ox, oz] of tries) {
+            const px = tx + ox;
+            const pz = tz + oz;
+            if (Math.abs(px) > WORLD.playHalf - 4 || Math.abs(pz) > WORLD.playHalf - 4) continue;
+            if (onRoadAsphaltOrDirt(px, pz) || onBridgeZone(px, pz)) continue;
+            if (nearUrbanRoad(px, 7.2) || nearUrbanRoad(pz, 7.2)) continue;
+            if (isOnUrbanSidewalk(px, pz)) continue;
+            if (isUnderCanopy(px, pz, 1.5) || isUnderVillageCanopy(px, pz, 1.2)) continue;
+            const before = trees.length;
+            addTree(px, pz, stopShadeRng, 2.0 + stopShadeRng() * 0.15, false);
+            if (trees.length > before) break;
+          }
+        }
+      }
+    }
   }
 
   const labels: LabelDef[] = [

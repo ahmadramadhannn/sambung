@@ -16,6 +16,7 @@ import {
   type WorldData,
 } from './layout';
 import {
+  LINES,
   ELEVATED_DECK_Y,
   ELEVATED_RAIL_Y,
   EXPRESS_OUTER_OFFSET,
@@ -2597,6 +2598,87 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       }
       mark(r.x - 4.3, r.x - 0.3, r.z - 9.15, r.z - 8.8, ry);
       mark(r.x + 0.3, r.x + 4.3, r.z + 8.8, r.z + 9.15, ry);
+    }
+  }
+
+  // zebra crossings & pedestrian crossing signs at transit stop curbsides
+  {
+    const crossKeys = new Set<string>();
+    const addStopZebra = (
+      cx: number,
+      cz: number,
+      roadRun: 'ns' | 'ew',
+      halfRoad: number,
+      y: number,
+      rural: boolean,
+    ) => {
+      const key = `${roadRun}:${Math.round(cx)}:${Math.round(cz)}`;
+      if (crossKeys.has(key)) return;
+      crossKeys.add(key);
+      const barY = y + 0.004;
+      if (roadRun === 'ns') {
+        for (let x = cx - halfRoad + 0.5; x < cx + halfRoad - 0.6; x += 1.25) {
+          mark(x, x + 0.6, cz - 1.25, cz + 1.25, barY);
+        }
+      } else {
+        for (let z = cz - halfRoad + 0.5; z < cz + halfRoad - 0.6; z += 1.25) {
+          mark(cx - 1.25, cx + 1.25, z, z + 0.6, barY);
+        }
+      }
+      const baseY = rural ? Math.max(0.05, getGroundY(world, cx, cz)) : WORLD.slabH;
+      const signOff = halfRoad + 1.7;
+      const signSpots: [number, number][] =
+        roadRun === 'ns'
+          ? [
+              [cx - signOff, cz + 2.6],
+              [cx + signOff, cz - 2.6],
+            ]
+          : [
+              [cx - 2.6, cz - signOff],
+              [cx + 2.6, cz + signOff],
+            ];
+      for (const [sx, sz] of signSpots) {
+        const c = chunkAt(sx, sz);
+        c.detail.add(cylGeo(0.06, 0.07, 2.35, 6), trs(sx, baseY + 1.18, sz), 0x334155);
+        c.detail.add(boxGeo(0.58, 0.58, 0.08), trs(sx, baseY + 2.35, sz, roadRun === 'ns' ? Math.PI / 2 : 0), 0xfbbf24);
+        c.detail.add(boxGeo(0.34, 0.34, 0.1), trs(sx, baseY + 2.35, sz, roadRun === 'ns' ? Math.PI / 2 : 0), 0x1f2937);
+      }
+    };
+
+    const seenCrossStops = new Set<string>();
+    for (const line of LINES) {
+      for (const stop of line.stops) {
+        const nameKey = stop.name.toLowerCase();
+        if (seenCrossStops.has(nameKey)) continue;
+        seenCrossStops.add(nameKey);
+        if (Math.abs(stop.x) <= 366 && Math.abs(stop.z) <= 366) {
+          for (const rd of ROADS) {
+            if (Math.abs(stop.x - rd) <= 12 && !ROADS.some((rz) => Math.abs(stop.z - rz) < 12)) {
+              addStopZebra(rd, stop.z, 'ns', 5.2, Y_MARK, false);
+            }
+            if (Math.abs(stop.z - rd) <= 12 && !ROADS.some((rx) => Math.abs(stop.x - rx) < 12)) {
+              addStopZebra(stop.x, rd, 'ew', 5.2, Y_MARK, false);
+            }
+          }
+        } else {
+          for (const rd of world.ruralRoads) {
+            if (rd.kind !== 'paved') continue;
+            const w = rd.x1 - rd.x0;
+            const d = rd.z1 - rd.z0;
+            if (w > d) {
+              const cz = (rd.z0 + rd.z1) / 2;
+              if (stop.x >= rd.x0 && stop.x <= rd.x1 && Math.abs(stop.z - cz) <= 12 && riverClearance(stop.x, cz) > 4) {
+                addStopZebra(stop.x, cz, 'ew', 5.0, Y_ROAD, true);
+              }
+            } else {
+              const cx = (rd.x0 + rd.x1) / 2;
+              if (stop.z >= rd.z0 && stop.z <= rd.z1 && Math.abs(stop.x - cx) <= 12 && riverClearance(cx, stop.z) > 4) {
+                addStopZebra(cx, stop.z, 'ns', 5.0, Y_ROAD, true);
+              }
+            }
+          }
+        }
+      }
     }
   }
 
