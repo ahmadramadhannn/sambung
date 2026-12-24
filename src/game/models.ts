@@ -2516,6 +2516,63 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
 
     add(cylGeo(0.24, 0.21, 0.62, 10), L(-s * 1.02, 0.43, -5.95), steel);
     add(cylGeo(0.26, 0.26, 0.06, 10), L(-s * 1.02, 0.77, -5.95), steelMid);
+  } else if (stop.mode === 'angkot') {
+    // ---- rural / village angkot stop: warm shaded timber shelter, footpath, route board & shade tree ----
+    const rw = 2.6;
+    const rd = 5.2;
+    const rx = -s * 0.25;
+    const edgeX = rx + s * (rw / 2);
+    const timber = 0x6b4a2f;
+    const timberDark = 0x4b3524;
+    const roofCol = 0xa8442e;
+
+    // Paved approach footpath behind the shelter so commuters don't wait on bare grass
+    add(boxGeo(4.8, 0.08, 2.2), L(-s * 2.6, 0.04, 0), 0xcbc3b4);
+    add(boxGeo(2.8, 0.09, 5.8), L(-s * 0.45, 0.045, 0), 0xd4ccc0);
+
+    // Timber shelter frame & crossbeams
+    for (const pz of [-2.2, 2.2]) {
+      for (const px of [-s * 1.15, s * 0.6]) {
+        add(boxGeo(0.14, 2.48, 0.14), L(px, 1.32, pz), timber);
+        add(boxGeo(0.24, 0.14, 0.24), L(px, 0.16, pz), 0x78716c);
+      }
+      add(boxGeo(1.9, 0.14, 0.14), L(-s * 0.28, 2.52, pz), timberDark);
+    }
+    for (const px of [-s * 1.15, s * 0.6]) {
+      add(boxGeo(0.14, 0.16, 4.55), L(px, 2.52, 0), timberDark);
+    }
+
+    // Back windscreen panel framed in wood
+    parts.glass.add(boxGeo(0.05, 1.45, 4.0), L(-s * 1.12, 1.56, 0));
+    add(boxGeo(0.08, 0.08, 4.15), L(-s * 1.12, 0.82, 0), timber);
+    add(boxGeo(0.08, 0.08, 4.15), L(-s * 1.12, 2.3, 0), timber);
+
+    // Pitched terracotta-and-line-accented shade roof + warm lantern strip
+    add(boxGeo(rw + 0.35, 0.14, rd + 0.35), L(rx, 2.72, 0, 0, 0, s * -0.14), roofCol);
+    add(boxGeo(rw * 0.55, 0.12, rd + 0.42), L(rx - s * 0.18, 2.94, 0), timberDark);
+    add(boxGeo(0.16, 0.08, rd + 0.2), L(edgeX + s * 0.12, 2.56, 0), lc);
+    add(boxGeo(0.26, 0.05, 3.6), L(rx, 2.48, 0), 0xffe8a3, 0.9);
+    header(edgeX + s * 0.18, 2.66, -0.2, 3.4, 0.597);
+
+    // Wooden bench, route board, line badge pole & trash bin
+    bench(-s * 0.66, -0.25, 2.6);
+    add(boxGeo(0.06, 1.32, 1.08), L(-s * 1.05, 1.58, 1.55), dark);
+    poster('posterRoute', -s * 1.01, 1.58, 1.55, 0.95, 1.232);
+
+    add(boxGeo(0.1, 2.35, 0.1), L(-s * 1.12, 1.28, 3.0), timberDark);
+    add(boxGeo(0.22, 0.12, 0.22), L(-s * 1.12, 0.16, 3.0), 0x78716c);
+    badge(-s * 1.12, 2.7, 3.0, 0.58);
+
+    add(cylGeo(0.22, 0.19, 0.58, 10), L(-s * 1.0, 0.41, -2.75), steel);
+    add(cylGeo(0.24, 0.24, 0.05, 10), L(-s * 1.0, 0.725, -2.75), steelMid);
+
+    // Companion shade tree beside the shelter so rural angkot stops always feel welcoming & shaded
+    const tx = -s * 2.55;
+    const tz = -3.45;
+    add(cylGeo(0.18, 0.28, 2.9, 7), L(tx, 1.45, tz), 0x6b4a2f);
+    add(boxGeo(2.8, 1.55, 2.8), L(tx, 3.45, tz), 0x3f8f47);
+    add(boxGeo(2.1, 1.15, 2.1), L(tx, 4.35, tz), 0x4ea353);
+    add(boxGeo(1.2, 0.65, 1.2), L(tx + s * 0.25, 4.95, tz - 0.15), 0x5fb85c);
   } else {
     // ---- curbside stop: 6 m shelter for buses and trams ----
     const rw = 2.3;

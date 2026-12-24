@@ -4342,13 +4342,15 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
     scene.addChild(solid(gfx, hedgeGb.build()));
   }
 
+  const stopShelters = new SpatialBuilder(90);
   const mergeProps = (
     x: number,
     z: number,
     parts: { solid: GeoBuilder; glass: GeoBuilder; signs: SignSpec[]; art: ArtSpec[] },
+    toStopLayer = false,
   ) => {
-    const c = chunkAt(x, z);
-    c.detail.add(parts.solid.build());
+    if (toStopLayer) stopShelters.add(parts.solid.build());
+    else chunkAt(x, z).detail.add(parts.solid.build());
     if (!parts.glass.empty) staticGlass.add(parts.glass.build());
     for (const s of parts.signs) signs.push(s);
     for (const a of parts.art) artSpecs.push(a);
@@ -4383,7 +4385,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       if (co.due()) await co.wait();
       const house = stationHouseAnchor(stop);
       const gy = getGroundY(world, house.x, house.z);
-      mergeProps(house.x, house.z, stopPropParts(stop, gy, line.name, route));
+      mergeProps(house.x, house.z, stopPropParts(stop, gy, line.name, route), true);
       const layout = railStationLayout(stop, gy);
       if (layout) {
         flapGroups.push({
@@ -4521,6 +4523,13 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
     }
   }
 
+  if (!stopShelters.empty) {
+    spatialSolid(stopShelters, 0xffffff, {
+      castShadow: false,
+      far: VIEW.fadeEnd,
+      fade: [VIEW.fadeStart, VIEW.fadeEnd],
+    });
+  }
   if (!staticGlass.empty) scene.addChild(glassMesh(gfx, staticGlass.build(), 0xbfe4ff, 0.22));
 
   // every sign and landmark label in the world shares one atlas texture
