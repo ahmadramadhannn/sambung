@@ -1163,7 +1163,7 @@ function ScorecardOverlay({ engine, onClose }: { engine: GameEngine; onClose: ()
                     className={policies.ruralFleetBoost === level ? 'active' : ''}
                     onClick={() => setPolicy('ruralFleetBoost', level)}
                   >
-                    {level + 1} {t.unitWord}
+                    {level + 3} {t.unitWord}
                   </button>
                 ))}
               </div>

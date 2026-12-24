@@ -365,7 +365,6 @@ export function localizeBudgetLabel(label: string, lang: Lang): string {
   return label
     .replace(/^Operasional dasar (\d+) lin transit$/, 'Base operations ($1 transit lines)')
     .replace(/^Ekstra armada angkot \(\+(\d+) unit\/lin\)$/, 'Extra minibus fleet (+$1 units/line)')
-    .replace('Shift malam angkot desa (19:00–23:30)', 'Night-shift rural minibuses (19:00–23:30)')
     .replace('Shift malam angkot desa (22:00–23:30)', 'Night-shift rural minibuses (22:00–23:30)')
     .replace('Kompensasi Tarif Terintegrasi & diskon', 'Integrated fare cap & discount subsidy')
     .replace('Cicilan infrastruktur (BRT/Layang/Bawah Tanah)', 'Infrastructure upkeep (BRT/Viaduct/Subway)');
@@ -546,17 +545,17 @@ export const UI = {
     perDay: '/hari',
     policyHeading: 'Ubah Kebijakan Operasi & Tarif',
     fleetTitle: 'Armada Angkot Pedesaan (D1–D3)',
-    fleetDesc: 'Tambah unit dari 1 → 3 angkot per lin untuk memangkas tunggu & kepadatan (+Rp950rb/tingkat).',
+    fleetDesc: 'Tambah unit dari 3 → 5 angkot per lin untuk memangkas tunggu & kepadatan (+Rp28,5jt/tingkat).',
     unitWord: 'unit',
-    nightTitle: 'Perpanjang Angkot Desa s.d. 23:30 (+Rp1,35jt/hari)',
+    nightTitle: 'Perpanjang Angkot Desa s.d. 23:30 (+Rp40,5jt/hari)',
     nightDesc: 'Mencegah warga & pekerja shift malam terdampar setelah pkl 22:00.',
     nightOn: 'Aktif (23:30)',
     nightOff: 'Tutup 22:00',
-    fareTitle: 'Tarif Terintegrasi & Batas Rp10.000 (+Rp1,4jt kompensasi)',
+    fareTitle: 'Tarif Terintegrasi & Batas Rp10.000 (+Rp42jt kompensasi)',
     fareDesc: 'Diskon 50% etape transfer agar perjalanan kota–desa tetap terjangkau warga.',
     fareOn: 'Aktif',
     fareOff: 'Tarif Normal',
-    brtTitle: 'Jalur Khusus Semua Bus/Trem (+Rp1,35jt/hari)',
+    brtTitle: 'Jalur Khusus Semua Bus/Trem (+Rp40,5jt/hari)',
     brtDesc: 'Mengaktifkan lajur merah khusus pada B1, B2, dan T1 sekaligus (+22% kecepatan & bebas macet).',
     brtOn: 'Aktif (BRT)',
     brtOff: 'Nonaktif',
@@ -896,17 +895,17 @@ export const UI = {
     perDay: '/day',
     policyHeading: 'Operations & Fare Policies',
     fleetTitle: 'Rural Minibus Fleet (D1–D3)',
-    fleetDesc: 'Increase fleet from 1 → 3 minibuses per line to cut waits & crowding (+Rp950k/tier).',
+    fleetDesc: 'Increase fleet from 3 → 5 minibuses per line to cut waits & crowding (+Rp28.5M/tier).',
     unitWord: 'units',
-    nightTitle: 'Extend Rural Service to 23:30 (+Rp1.35M/day)',
+    nightTitle: 'Extend Rural Service to 23:30 (+Rp40.5M/day)',
     nightDesc: 'Prevents residents & night-shift workers from being stranded after 22:00.',
     nightOn: 'Active (23:30)',
     nightOff: 'Closes 22:00',
-    fareTitle: 'Integrated Fare & Rp10,000 Cap (+Rp1.4M subsidy)',
+    fareTitle: 'Integrated Fare & Rp10,000 Cap (+Rp42M subsidy)',
     fareDesc: '50% transfer discount so city–village trips stay affordable.',
     fareOn: 'Active',
     fareOff: 'Normal Fare',
-    brtTitle: 'Dedicated Bus/Tram Lanes (+Rp1.35M/day)',
+    brtTitle: 'Dedicated Bus/Tram Lanes (+Rp40.5M/day)',
     brtDesc: 'Activates red priority lanes on B1, B2, and T1 together (+22% speed & jam bypass).',
     brtOn: 'Active (BRT)',
     brtOff: 'Off',

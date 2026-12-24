@@ -164,7 +164,7 @@ export const INFRA_META: Record<InfraGrade, InfraMetaDef> = {
     short: 'Jalur Khusus',
     speedMult: 1.22,
     capMult: 1.25,
-    dailyCostRp: 450000,
+    dailyCostRp: 13500000,
     gridlockImmune: true,
     weatherImmune: false,
     desc: 'Lajur merah terpisah & prioritas lampu lalu lintas — bebas macet jalan raya.',
@@ -175,7 +175,7 @@ export const INFRA_META: Record<InfraGrade, InfraMetaDef> = {
     short: 'Layang',
     speedMult: 1.14,
     capMult: 1.32,
-    dailyCostRp: 1800000,
+    dailyCostRp: 54000000,
     gridlockImmune: true,
     weatherImmune: true,
     desc: 'Lintas melayang di atas jalan raya & persimpangan Persatuan — cepat & steril macet.',
@@ -186,7 +186,7 @@ export const INFRA_META: Record<InfraGrade, InfraMetaDef> = {
     short: 'Bawah Tanah',
     speedMult: 1.28,
     capMult: 1.48,
-    dailyCostRp: 4200000,
+    dailyCostRp: 126000000,
     gridlockImmune: true,
     weatherImmune: true,
     desc: 'Terowongan eksklusif berkapasitas terbesar & tahan cuaca, tapi investasi harian tinggi.',
@@ -542,7 +542,7 @@ export function computeBudgetSummary(
   clockMinutes = 480,
   weather: WeatherKind = 'clear',
 ): BudgetSummary {
-  const subsidyPoolRp = 11500000;
+  const subsidyPoolRp = 85000000;
   let fareRevenueRp = 0;
 
   for (const line of TRANSIT_LINES) {
@@ -553,10 +553,10 @@ export function computeBudgetSummary(
   }
   fareRevenueRp = Math.round(fareRevenueRp / 1000) * 1000;
 
-  const baseNetworkOps = 8000000;
-  const fleetExtraOps = policies.ruralFleetBoost * 950000;
-  const nightOps = policies.ruralNightService ? 1350000 : 0;
-  const fareClearingOps = policies.integratedFare ? 1400000 : 0;
+  const baseNetworkOps = 240000000;
+  const fleetExtraOps = policies.ruralFleetBoost * 28500000;
+  const nightOps = policies.ruralNightService ? 40500000 : 0;
+  const fareClearingOps = policies.integratedFare ? 42000000 : 0;
 
   let infraDailyCost = 0;
   const seenBrt = new Set<string>();
@@ -578,7 +578,7 @@ export function computeBudgetSummary(
     costBreakdown.push({ label: `Ekstra armada angkot (+${policies.ruralFleetBoost} unit/lin)`, amountRp: fleetExtraOps });
   }
   if (nightOps > 0) {
-    costBreakdown.push({ label: 'Shift malam angkot desa (19:00–23:30)', amountRp: nightOps });
+    costBreakdown.push({ label: 'Shift malam angkot desa (22:00–23:30)', amountRp: nightOps });
   }
   if (fareClearingOps > 0) {
     costBreakdown.push({ label: 'Kompensasi Tarif Terintegrasi & diskon', amountRp: fareClearingOps });
@@ -591,7 +591,7 @@ export function computeBudgetSummary(
   const totalRevenueRp = subsidyPoolRp + fareRevenueRp;
   const balanceRp = totalRevenueRp - operatingCostRp;
   const overBudget = balanceRp < 0;
-  const fareboxRecoveryPct = Math.max(15, Math.min(125, Math.round((fareRevenueRp / Math.max(1, operatingCostRp)) * 100)));
+  const fareboxRecoveryPct = Math.max(15, Math.round((fareRevenueRp / Math.max(1, operatingCostRp)) * 100));
 
   return {
     subsidyPoolRp,
