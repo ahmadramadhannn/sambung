@@ -1,6 +1,4 @@
 import { getGroundY, type WorldData } from './layout';
-import { RIDE_FLOOR_Y } from './models';
-import { ELEVATED_RAIL_Y } from './transit';
 import type { Lang } from './i18n';
 
 export type WayKind =
@@ -76,88 +74,30 @@ function hubStaticFeatures(world: WorldData): Record<string, WayFeature[]> {
   {
     const key = 'persatuan';
     const gy = getGroundY(world, 11.5, -27.5);
-    const escGy = getGroundY(world, 17.4, -37.5);
     persatuan.push(
       t(key, 'hub-persatuan-pavilion', 'shops', 11.5, gy + 1.7, -27.5,
         text('Paviliun · Toko & Info', 'Pavilion · Shops & Info'),
-        text('Lantai dasar · area tunggu, toko, dan papan info', 'Ground floor · waiting area, shops & info board'),
+        text('Lantai dasar · gerbang menuju peron M1 & L1', 'Ground floor · gates to M1 & L1 platforms'),
         '#f59e0b', 5),
-      t(key, 'hub-persatuan-lift', 'lift', 13.5, getGroundY(world, 13.5, -20.5) + 2.2, -20.5,
-        text('Lift 3 Level · → M1 & L1', '3-Level Lift · → M1 & L1'),
-        text('Lantai dasar ↔ Skydeck M1 ↔ Mezzanine L1', 'Ground ↔ M1 Skydeck ↔ L1 Mezzanine'),
-        '#0ea5e9', 8),
-      t(key, 'hub-persatuan-esc-skydeck', 'escalator', 17.4, (escGy + 0.22 + 5.62) / 2, -30.0,
-        text('Eskalator → Skydeck M1', 'Escalator → M1 Skydeck'),
-        text('Naik ke Level 1 · M1 → Selatan Permai / Stasiun Utara', 'Up to Level 1 · M1 → Selatan Permai / Stasiun Utara'),
-        '#38bdf8', 8, 'M1'),
-      t(key, 'hub-persatuan-skydeck', 'hall', 15.0, 6.35, -20.2,
-        text('Skydeck MRT M1', 'M1 Skydeck'),
-        text('Level 1 · M1 → Selatan Permai · M1 → Stasiun Utara', 'Level 1 · M1 → Selatan Permai · M1 → Stasiun Utara'),
-        '#2563eb', 7, 'M1'),
-      t(key, 'hub-persatuan-esc-mezz', 'escalator', 11.4, (5.62 + 11.85) / 2, -24.85,
-        text('Eskalator → Mezzanine L1', 'Escalator → L1 Mezzanine'),
-        text('Naik ke Level 2 · L1 → Harapan Timur / Harapan Barat', 'Up to Level 2 · L1 → Harapan Timur / Harapan Barat'),
-        '#2dd4bf', 8, 'L1'),
-      t(key, 'hub-persatuan-mezz', 'hall', 11.4, 12.35, -32.8,
-        text('Mezzanine · LRT L1', 'Mezzanine · LRT L1'),
-        text('Level 2 · L1 → Harapan Timur · L1 → Harapan Barat', 'Level 2 · L1 → Harapan Timur · L1 → Harapan Barat'),
-        '#0d9488', 7, 'L1'),
     );
   }
 
   const selatan: WayFeature[] = [];
   {
     const key = 'stasiun selatan';
-    const floorTop = 5.6;
-    const tramY = getGroundY(world, 25.0, 109.4) + 0.18;
-    const westTopY = getGroundY(world, 16.6, 102.8) + 0.18;
-    const galY = getGroundY(world, 16.6, 132.9) + 0.16;
+    const gy = getGroundY(world, 20.4, 119.2);
     selatan.push(
-      t(key, 'hub-selatan-hall', 'hall', 20.4, floorTop + 1.8, 119.2,
-        text('Walking Hall · 5 Peron', 'Walking Hall · 5 Platforms'),
-        text('Lantai 1 · M1 Peron 1-2 · M2 Peron 3-4 · T1 Peron 5', 'Level 1 · M1 Peron 1-2 · M2 Peron 3-4 · T1 Peron 5'),
-        '#7c3aed', 9),
-      t(key, 'hub-selatan-lift-a', 'lift', 25.35, floorTop + 2.6, 127.9,
-        text('Lift A · M2 → Pasar Lama · Peron 3', 'Lift A · M2 → Pasar Lama · Peron 3'),
-        text('Hall ↔ M2 Peron 3 (elevasi)', 'Hall ↔ M2 Platform 3 (elevated)'),
-        '#7c3aed', 8, 'M2'),
-      t(key, 'hub-selatan-lift-b', 'lift', 11.7, floorTop + 2.3, 104.9,
-        text('Lift B · M2 → Pasar Lama · Peron 4', 'Lift B · M2 → Pasar Lama · Peron 4'),
-        text('Hall ↔ M2 Peron 4 (elevasi)', 'Hall ↔ M2 Platform 4 (elevated)'),
-        '#2563eb', 8, 'M2'),
-      t(key, 'hub-selatan-esc-tram', 'escalator', 25.15, (floorTop + tramY) / 2, 115.0,
-        text('Eskalator → T1 Menara Lestari · Peron 5', 'Escalator → T1 Menara Lestari · Peron 5'),
-        text('Turun ke Peron 5 · Tram T1', 'Down to Platform 5 · T1 Tram'),
-        '#dc2626', 8, 'T1'),
-      t(key, 'hub-selatan-esc-mrt', 'escalator', 16.6, (floorTop + westTopY) / 2, 107.7,
-        text('Eskalator → M1 · Peron 1-2', 'Escalator → M1 · Peron 1-2'),
-        text('Turun ke Peron 1-2 · M1 → Selatan Permai / Stasiun Utara', 'Down to Peron 1-2 · M1 → Selatan Permai / Stasiun Utara'),
-        '#2563eb', 8, 'M1'),
-      t(key, 'hub-selatan-esc-gallery', 'escalator', 16.6, (floorTop + galY) / 2, 127.15,
-        text('Eskalator ke Galeri', 'Escalator to Gallery'),
-        text('Turun ke MRT M1, M2 & Tram', 'Down to M1 MRT, M2 & Tram'),
-        '#16a34a', 8),
-      t(key, 'hub-selatan-gallery', 'transfer', 8.0, getGroundY(world, 8, 132.9) + 1.9, 132.9,
-        text('Galeri Transfer', 'Transfer Gallery'),
-        text('Jalur darat tertutup antar peron', 'Covered ground link between platforms'),
-        '#16a34a', 7),
+      t(key, 'hub-selatan-transfer', 'transfer', 20.4, gy + 1.8, 119.2,
+        text('Transfer M1 · M2 · T1', 'M1 · M2 · T1 Transfer'),
+        text('Ikuti jalur ungu dari pintu keluar stasiun ke peron lain', 'Follow the purple path between station exits and platforms'),
+        '#7c3aed', 8),
     );
   }
 
   const utara: WayFeature[] = [];
   {
     const key = 'stasiun utara';
-    const pTop = ELEVATED_RAIL_Y.mrt + RIDE_FLOOR_Y;
-    const gyPlatform = getGroundY(world, -5, -346.2);
     utara.push(
-      t(key, 'hub-utara-platform-m1', 'platform', -5, pTop + 1.1, -346.2,
-        text('Peron M1 → Selatan Permai', 'M1 Platform → Selatan Permai'),
-        text('MRT M1 · Peron 3-4 di lintasan layang', 'M1 MRT · Peron 3-4 on elevated track'),
-        '#2563eb', 8, 'M1'),
-      t(key, 'hub-utara-stairs', 'stairs', -5, (gyPlatform + pTop) / 2 + 1.0, -333.35,
-        text('Tangga → M1 Selatan Permai · Peron 3-4', 'Stairs → M1 Selatan Permai · Peron 3-4'),
-        text('Naik dari lantai dasar ke peron layang', 'Up from ground to elevated platform'),
-        '#38bdf8', 9, 'M1'),
       t(key, 'hub-utara-link', 'transfer', 25.8, getGroundY(world, 25.8, -367.5) + 1.9, -367.5,
         text('Jalur M1 ↔ K1', 'M1 ↔ K1 Walking Link'),
         text('Ikuti jalur kuning ±400 m ke hub K1 Komuter', 'Follow the yellow path ±400 m to the K1 Commuter hub'),
