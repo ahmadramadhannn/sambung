@@ -4070,6 +4070,63 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         addBox(hubGeo, lx + (lx < 25.8 ? 0.64 : -0.64), lgy + 0.1, lz, 0.36, 0.2, 0.12, 0, 0x475569);
       }
     }
+
+    // ===== Transit 4 — Harapan Barat: shaded & signed K1 ↔ D3 ↔ L1 transfer corridor =====
+    {
+      const addCoveredLink = (x0: number, z0: number, x1: number, z1: number, width: number, accent: number) => {
+        const dx = x1 - x0;
+        const dz = z1 - z0;
+        const len = Math.hypot(dx, dz);
+        const mx = (x0 + x1) * 0.5;
+        const mz = (z0 + z1) * 0.5;
+        const yaw = Math.atan2(dx, dz);
+        const gy = getGroundY(world, mx, mz);
+        const c = Math.cos(yaw);
+        const s = Math.sin(yaw);
+        // Paved walkway & yellow tactile strip
+        addBox(hubGeo, mx, gy + 0.04, mz, width, 0.12, len + 0.4, yaw, 0xdbe2ea);
+        addBox(hubGeo, mx, gy + 0.11, mz, 0.42, 0.03, len - 0.6, yaw, 0xfacc15);
+        // Shaded white/accent canopy roof + warm LED light strip
+        const roofY = gy + 3.05;
+        addBox(hubGeo, mx, roofY, mz, width + 0.65, 0.16, len + 0.6, yaw, 0xf1f5f9);
+        addBox(hubGeo, mx, roofY + 0.13, mz, 0.36, 0.08, len + 0.4, yaw, accent);
+        addBox(hubGeo, mx, roofY - 0.09, mz, 0.28, 0.04, Math.max(2, len - 1.2), yaw, 0xfff4cf, 0.9);
+        // Outer steel support posts + resting bench halfway
+        const spans = Math.max(2, Math.round(len / 7.5));
+        for (let i = 0; i <= spans; i++) {
+          const t = i / spans - 0.5;
+          const px = mx + dx * t;
+          const pz = mz + dz * t;
+          const pgy = getGroundY(world, px, pz);
+          for (const side of [-1, 1]) {
+            const ox = side * (width * 0.5 + 0.12);
+            addBox(hubGeo, px + ox * c, pgy, pz - ox * s, 0.13, roofY - pgy, 0.13, yaw, 0x334155);
+          }
+        }
+      };
+
+      // West shaded corridor: K1 Harapan Barat (-404, -32) -> D3 Harapan Barat (-368, -18)
+      addCoveredLink(-404.0, -32.0, -368.0, -18.0, 2.8, 0xdb2777);
+      // Ground yellow crosswalk link across the -360 road (clear of traffic)
+      paintWalk(-368.0, -18.0, -352.0, -12.5, 2.6);
+      // East shaded corridor: road edge (-352, -12.5) -> L1 Harapan Barat (-332, -9.8)
+      addCoveredLink(-352.0, -12.5, -332.0, -9.8, 2.8, 0x0d9488);
+
+      // Clear wayfinding portals at K1, D3, and L1 transfer mouths
+      const hbArch = (ax: number, az: number, label: string, bg: string, rotY: number) => {
+        const agy = getGroundY(world, ax, az);
+        const c = Math.cos(rotY);
+        const s = Math.sin(rotY);
+        for (const side of [-1, 1]) {
+          addBox(hubGeo, ax + side * 1.85 * c, agy, az - side * 1.85 * s, 0.16, 3.65, 0.16, rotY, 0x334155);
+        }
+        addBox(hubGeo, ax, agy + 3.65, az, 4.1, 0.24, 0.24, rotY, 0xf1f5f9);
+        addSign(label, bg, 3.7, 0.42, ax, agy + 3.25, az, rotY);
+      };
+      hbArch(-403.5, -31.8, '→ D3 & L1 · TRANSFER HARAPAN BARAT', '#db2777', Math.PI / 2);
+      hbArch(-368.5, -18.2, '← K1 · → L1 · HALTE D3', '#0f172a', Math.PI / 2);
+      hbArch(-333.0, -9.9, '← K1 & D3 · TRANSFER HARAPAN BARAT', '#0d9488', Math.PI / 2);
+    }
   }
   const hubArchMesh = spatialSolid(hubGeo, 0xffffff, { castShadow: false });
   if (!hubGlass.empty) staticGlass.add(hubGlass.build());
