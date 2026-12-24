@@ -852,6 +852,7 @@ function MissionsOverlay({ onClose }: { onClose: () => void }) {
   const persona = useGame((s) => s.persona);
   const setPersona = useGame((s) => s.setPersona);
   const clockMinutes = useGame((s) => s.clockMinutes);
+  const jumpToMorning = useGame((s) => s.jumpToMorning);
   const jumpToEvening = useGame((s) => s.jumpToEvening);
   const startMission = useGame((s) => s.startMission);
   const cancelMission = useGame((s) => s.cancelMission);
@@ -870,6 +871,9 @@ function MissionsOverlay({ onClose }: { onClose: () => void }) {
             <p>{t.missionsStats(missionsCompleted, missionsFailed, formatClock(clockMinutes))}</p>
           </div>
           <div className="overlay-head-actions">
+            <button className="policy-toggle" onClick={() => jumpToMorning()} title={t.test0630Title}>
+              {t.test0630}
+            </button>
             <button className="policy-toggle" onClick={() => jumpToEvening()} title={t.test1845Title}>
               {t.test1845}
             </button>
@@ -949,6 +953,7 @@ function ScorecardOverlay({ engine, onClose }: { engine: GameEngine; onClose: ()
   const persona = useGame((s) => s.persona);
   const setPersona = useGame((s) => s.setPersona);
   const clockMinutes = useGame((s) => s.clockMinutes);
+  const jumpToMorning = useGame((s) => s.jumpToMorning);
   const jumpToMidday = useGame((s) => s.jumpToMidday);
   const jumpToEvening = useGame((s) => s.jumpToEvening);
   const weather = useGame((s) => s.weather);
@@ -1209,6 +1214,9 @@ function ScorecardOverlay({ engine, onClose }: { engine: GameEngine; onClose: ()
                 <p>{t.weatherDesc}</p>
               </div>
               <div className="policy-actions-inline">
+                <button className="policy-toggle" onClick={() => jumpToMorning()} title={t.test0630Title}>
+                  {t.test0630}
+                </button>
                 <button className="policy-toggle" onClick={() => jumpToMidday()}>
                   {t.test1230}
                 </button>

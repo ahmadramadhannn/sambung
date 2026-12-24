@@ -251,6 +251,7 @@ interface GameState {
   completeJourney: (plan: JourneyPlan, actualTransitMin: number, paidFareRp: number, expectedNormalMin?: number) => void;
   dismissGhostCar: () => void;
   advanceClock: (simMinutes: number) => void;
+  jumpToMorning: () => void;
   jumpToMidday: () => void;
   jumpToEvening: () => void;
   setWeather: (weather: WeatherKind) => void;
@@ -721,6 +722,20 @@ export const useGame = create<GameState>((set, get) => {
       } else {
         set({ clockMinutes: next });
       }
+    },
+
+    jumpToMorning: () => {
+      const cur = get().clockMinutes;
+      const mDay = ((cur % 1440) + 1440) % 1440;
+      const targetM = 6 * 60 + 30;
+      const delta = mDay < targetM ? targetM - mDay : 1440 - mDay + targetM;
+      get().advanceClock(delta);
+      get().pushToast(
+        get().lang === 'en'
+          ? 'Time skipped to 06:30 morning — a fresh start for the day!'
+          : 'Waktu dilompatkan ke pagi 06:30 — awal hari yang segar!',
+        'warn',
+      );
     },
 
     jumpToMidday: () => {
