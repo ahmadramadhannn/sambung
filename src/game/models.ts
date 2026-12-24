@@ -1551,9 +1551,12 @@ export function stopPeopleSpots(stop: StopInfo): StopPeopleSpots {
   const face = yaw + (sideSign * Math.PI) / 2;
   const dim = MODE_CAR_DIM[stop.mode];
   const dz = stopDz(stop);
-  const lx = stop.canopy ? 0.42 : 0.3;
-  const lz = stop.canopy ? [-4.55, -2.85, 2.95] : [-1.75, 1.55];
-  const tweak = [0.16, -0.12, 0.06];
+  const lx = stop.canopy ? 0.88 : 0.58;
+  const doors = vehicleDoors(stop.mode, dim.len);
+  const lz = stop.canopy
+    ? [doors[0].z - dz - 0.65, doors[doors.length - 1].z - dz + 0.65, (doors[0].z + doors[doors.length - 1].z) * 0.5 - dz + 0.85]
+    : [-1.75, 1.55];
+  const tweak = [0.12, -0.08, 0.04];
   const wait = lz.map((z, i) => {
     const p = stopLocal(stop, sideSign * lx, dz + z);
     return { x: p.x, z: p.z, yaw: face + tweak[i % tweak.length] };
