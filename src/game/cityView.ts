@@ -28,7 +28,7 @@ import {
   buildK1AltTrack,
   buildM2AltTrack,
   catenaryWireY,
-  isFourTrackStation,
+  stationHasFourTracks,
   type LineDef,
   type PolyPath,
   type StopInfo,
@@ -149,21 +149,32 @@ const LRT_GALLERY_SEGMENTS: [number, number][] = [
 // Shared by the viaduct builder and the walkable height resolver so stairs and platforms line up.
 const ELEV_STATION = {
   centerLz: -4.2,
-  platformW: 3.2,
+  platformW: 4.4,
   platformW2Track: 4.4,
   platformL: 12.8,
   stairOffset: 3.3,
-  stairW: 2.2,
+  stairW: 2.6,
+  stairWMajor: 3.2,
   steps: 36,
   zBottom: 7.8,
   zTop: -5.0,
   landingOffset: 2.95,
-  landingW: 3.0,
-  landingL: 3.2,
+  landingW: 3.3,
+  landingL: 3.3,
   landingLz: -6.6,
-  endStairW: 2.8,
+  endStairW: 3.4,
   endStairLen: 14.0,
 } as const;
+
+const ELEV_MAJOR_STATIONS = new Set(['Persatuan', 'Stasiun Selatan', 'Stasiun Utara']);
+
+function getEndStairDir(stop: StopInfo): number {
+  if (stop.lineId === 'mrt') {
+    if (stop.z < -300) return 1;
+    if (stop.z > 300) return -1;
+  }
+  return -1;
+}
 
 interface ElevStairFlight {
   lx: number;
@@ -201,6 +212,137 @@ interface ElevatedStationAccess {
   endDir: number;
   flights: ElevStairFlight[];
   landings: ElevStairLanding[];
+}
+
+/** Shared elevated-station plan: full train-length platforms, wide stairs, 3.3 m landings and <=30° flights. */
+export function computeElevStationLayout(
+  stop: StopInfo,
+  gy: number,
+  platformTop: number,
+  useEndStair: boolean,
+): {
+  pw: number;
+  pl: number;
+  pCenterLx: number;
+  pCenterLz: number;
+  pZ0: number;
+  pZ1: number;
+  endDir: number;
+  flights: ElevStairFlight[];
+  landings: ElevStairLanding[];
+} {
+  const { sideSign: s } = stopFrame(stop);
+  const isTerminalMrt = stop.lineId === 'mrt' && Math.abs(stop.z) > 300;
+  const pw = ELEV_STATION.platformW;
+  const pl = stop.lineId === 'mrt' ? 49.6 : stop.lineId === 'm2' ? 28.7 : 24.6;
+  // Keep the stopped-track edge fixed at 1.5 m from the track centre; widen the platform away from it.
+  const pCenterLx = -s * ((pw - 3.0) * 0.5);
+  // M1 non-terminals align the train nose (+2.2) with the platform front and fit all 3 cars behind.
+  const pCenterLz =
+    stop.lineId === 'mrt' && !isTerminalMrt ? 2.2 - pl * 0.5 - ELEV_STATION.centerLz : 0;
+  const pZ0 = pCenterLz - pl * 0.5;
+  const pZ1 = pCenterLz + pl * 0.5;
+  const rise = Math.max(0.5, platformTop - gy);
+  const endDir = getEndStairDir(stop);
+  const flights: ElevStairFlight[] = [];
+  const landings: ElevStairLanding[] = [];
+  const numFlights = rise > 13.5 ? 3 : rise > 8.2 ? 2 : 1;
+  const segRise = rise / numFlights;
+  const stepsPerFlight = Math.max(18, Math.ceil(segRise / 0.185));
+  const landL = ELEV_STATION.landingL;
+
+  if (useEndStair) {
+    // Switchback end stairs: compact footprint beyond the platform end, wide 3.4 m flights.
+    const stairW = ELEV_STATION.endStairW;
+    const run = numFlights === 1 ? ELEV_STATION.endStairLen : numFlights === 2 ? 10.6 : 9.8;
+    const outLx = -s;
+    const offset = stairW + 0.4;
+    const endZ = endDir > 0 ? pZ1 : pZ0;
+    let curY = platformTop;
+    let dir = endDir;
+    let curTopZ = endZ;
+    for (let fi = 0; fi < numFlights; fi++) {
+      const flx = fi % 2 === 0 ? pCenterLx : pCenterLx + outLx * offset;
+      const nextY = fi === numFlights - 1 ? gy : curY - segRise;
+      const zBot = curTopZ + dir * run;
+      flights.push({
+        lx: flx,
+        w: stairW,
+        zBottom: zBot,
+        zTop: curTopZ,
+        yBottom: nextY,
+        yTop: curY,
+        steps: stepsPerFlight,
+      });
+      if (fi < numFlights - 1) {
+        const turnLz = zBot + dir * (landL * 0.5);
+        landings.push({
+          lx: pCenterLx + outLx * (offset * 0.5),
+          lz: turnLz,
+          w: 2 * stairW + 0.6,
+          l: landL,
+          y: nextY,
+        });
+        dir *= -1;
+        curTopZ = turnLz + dir * (landL * 0.5);
+      }
+      curY = nextY;
+    }
+  } else {
+    const outerEdgeLx = pCenterLx - s * (pw * 0.5);
+    const stairW = ELEV_MAJOR_STATIONS.has(stop.name) ? ELEV_STATION.stairWMajor : ELEV_STATION.stairW;
+    const landW = stairW + 0.7;
+    const flight1Lx = outerEdgeLx - s * (stairW * 0.5 + 0.15);
+    const flight2Lx = flight1Lx - s * (stairW + 0.4);
+    const topLandingLz = Math.max(pZ0 + landL * 0.5 + 0.2, Math.min(pZ1 - landL * 0.5 - 0.2, ELEV_STATION.landingLz));
+    landings.push({
+      lx: outerEdgeLx - s * (landW * 0.5 - 0.05),
+      lz: topLandingLz,
+      w: landW,
+      l: landL,
+      y: platformTop,
+    });
+    const run = numFlights === 1 ? 12.8 : numFlights === 2 ? 10.6 : 9.8;
+    let curY = platformTop;
+    let curDir = 1;
+    let curTopZ = topLandingLz + curDir * (landL * 0.5);
+    for (let fi = 0; fi < numFlights; fi++) {
+      const flx = fi % 2 === 0 ? flight1Lx : flight2Lx;
+      const nextY = fi === numFlights - 1 ? gy : curY - segRise;
+      const zBot = curTopZ + curDir * run;
+      flights.push({
+        lx: flx,
+        w: stairW,
+        zBottom: zBot,
+        zTop: curTopZ,
+        yBottom: nextY,
+        yTop: curY,
+        steps: stepsPerFlight,
+      });
+      if (fi < numFlights - 1) {
+        const turnLz = zBot + curDir * (landL * 0.5);
+        landings.push({
+          lx: (flight1Lx + flight2Lx) * 0.5,
+          lz: turnLz,
+          w: Math.abs(flight2Lx - flight1Lx) + stairW + 0.2,
+          l: landL,
+          y: nextY,
+        });
+        curDir *= -1;
+        curTopZ = turnLz + curDir * (landL * 0.5);
+      }
+      curY = nextY;
+    }
+  }
+  return { pw, pl, pCenterLx, pCenterLz, pZ0, pZ1, endDir, flights, landings };
+}
+
+/** World position of the ground-level turnstile/entry at the foot of an elevated station's stairs. */
+export function elevatedGroundExitPoint(stop: StopInfo, gy: number, platformTop: number, useEndStair: boolean): { x: number; z: number } {
+  const lay = computeElevStationLayout(stop, gy, platformTop, useEndStair);
+  const gf = lay.flights[lay.flights.length - 1];
+  const p = stopLocal(stop, gf.lx, ELEV_STATION.centerLz + gf.zBottom);
+  return { x: p.x, z: p.z };
 }
 
 interface SkybridgeAccess {
@@ -978,8 +1120,8 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
     const spLrt = RAIL_TRACK_SPACING.lrt * 0.5; // 1.7
     const spM2 = RAIL_TRACK_SPACING.m2; // 3.6
     const spK1 = RAIL_TRACK_SPACING.k1; // 3.8
-    const outMrt = EXPRESS_OUTER_OFFSET.mrt; // 8.1
-    const outLrt = EXPRESS_OUTER_OFFSET.lrt; // 8.0
+    const outMrt = EXPRESS_OUTER_OFFSET.mrt; // 9.6
+    const outLrt = EXPRESS_OUTER_OFFSET.lrt; // 9.4
     const T4 = FOUR_TRACK_TURNOUT_LEN;
     const Z4 = FOUR_TRACK_ZONE_HALF;
 
@@ -1098,10 +1240,10 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
     addRect(corridors, -366, 366, -3.35, 3.35, Y_CORRIDOR);
     for (const zc of mrt4Centers) {
       const [z0, z1] = clampZone(zc, Z4 + 2, 364);
-      addRect(corridors, -9.7, 9.7, z0, z1, Y_CORRIDOR);
+      addRect(corridors, -11.3, 11.3, z0, z1, Y_CORRIDOR);
     }
     for (const xc of lrt4Centers) {
-      addRect(corridors, xc - Z4 - 2, xc + Z4 + 2, -9.6, 9.6, Y_CORRIDOR);
+      addRect(corridors, xc - Z4 - 2, xc + Z4 + 2, -11.0, 11.0, Y_CORRIDOR);
     }
     const mesh = solid(gfx, corridors.build(), 0x434952);
     mesh.renderOrder = 2;
@@ -1300,7 +1442,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
     const addK1SecondaryPlatform = (gb: GeoBuilder, stop: StopInfo) => {
       const { yaw, sideSign: s } = stopFrame(stop);
       const gy = getGroundY(world, stop.x, stop.z);
-      const is4 = isFourTrackStation(stop);
+      const is4 = stationHasFourTracks(stop);
       const pOff = 4.5 + (is4 ? spK1 * 3 : spK1) + 3.1; // right beside Track 2 (2-track) or Track 4 (4-track)
       const sc = stopLocal(stop, 0, ELEV_STATION.centerLz);
       const sBase = trs(sc.x, gy, sc.z, yaw);
@@ -1645,7 +1787,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
     if (k1LineForHubs) {
       for (const st of k1LineForHubs.stops) {
         addK1SecondaryPlatform(k1ExtraPlatform, st);
-        const is4 = isFourTrackStation(st);
+        const is4 = stationHasFourTracks(st);
         const p2U = 4.5 + (is4 ? spK1 * 3 : spK1) + 3.1;
         addSkybridge(
           k1SkybridgeGb,
@@ -1699,109 +1841,6 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
 
     // 3D Grade-Separated Viaducts & Underground Subway Galleries
     if (co.due()) await co.wait();
-    const getEndStairDir = (stop: StopInfo): number => {
-      // Extend longitudinal stair away from the central crossing (or inward for terminals at ±342)
-      if (stop.lineId === 'mrt') {
-        if (stop.z < -300) return 1;
-        if (stop.z > 300) return -1;
-        return -1;
-      }
-      return -1;
-    };
-
-    const computeElevStationLayout = (stop: StopInfo, gy: number, platformTop: number, useEndStair: boolean) => {
-      const { sideSign: s } = stopFrame(stop);
-      const isTerminalMrt = stop.lineId === 'mrt' && Math.abs(stop.z) > 300;
-      const pw = useEndStair ? ELEV_STATION.platformW : ELEV_STATION.platformW2Track;
-      // Match real train lengths so doors open onto solid walkable platform
-      const pl =
-        stop.lineId === 'mrt'
-          ? isTerminalMrt
-            ? 26.0
-            : 49.6
-          : stop.lineId === 'm2'
-            ? 29.0
-            : 25.0;
-      // Keep track-side edge locked at +s * 1.5 (where trains stop); widen 2-track platforms outward
-      const pCenterLx = useEndStair ? 0 : -s * ((pw - 3.0) * 0.5);
-      // For M1 non-terminals, align front of platform with train nose (+2.2) so all 3 cars fit behind
-      const pCenterLz =
-        stop.lineId === 'mrt' && !isTerminalMrt
-          ? 2.2 - pl * 0.5 - ELEV_STATION.centerLz
-          : 0;
-      const pZ0 = pCenterLz - pl * 0.5;
-      const pZ1 = pCenterLz + pl * 0.5;
-      const rise = Math.max(0.5, platformTop - gy);
-      const endDir = getEndStairDir(stop);
-      const flights: ElevStairFlight[] = [];
-      const landings: ElevStairLanding[] = [];
-
-      if (useEndStair) {
-        const zTop = endDir > 0 ? pZ1 : pZ0;
-        const zBottom = zTop + endDir * ELEV_STATION.endStairLen;
-        flights.push({
-          lx: 0,
-          w: ELEV_STATION.endStairW,
-          zBottom,
-          zTop,
-          yBottom: gy,
-          yTop: platformTop,
-          steps: Math.max(24, Math.ceil(rise / 0.18)),
-        });
-      } else {
-        const outerEdgeLx = pCenterLx - s * (pw * 0.5);
-        const stairW = ELEV_STATION.stairW;
-        const landW = ELEV_STATION.landingW;
-        const landL = ELEV_STATION.landingL;
-        const flight1Lx = outerEdgeLx - s * (stairW * 0.5 + 0.15);
-        const flight2Lx = outerEdgeLx - s * (stairW * 1.5 + 0.55);
-        const numFlights = rise > 13.5 ? 3 : rise > 8.2 ? 2 : 1;
-        const topLandingLz = Math.max(pZ0 + landL * 0.5 + 0.2, Math.min(pZ1 - landL * 0.5 - 0.2, ELEV_STATION.landingLz));
-        // Top landing flush against outer platform edge (3.0 m wide x 3.2 m deep)
-        landings.push({
-          lx: outerEdgeLx - s * (landW * 0.5 - 0.05),
-          lz: topLandingLz,
-          w: landW,
-          l: landL,
-          y: platformTop,
-        });
-        const segRise = rise / numFlights;
-        const stepsPerFlight = Math.max(24, Math.ceil(segRise / 0.185));
-        const run = numFlights === 1 ? 12.8 : numFlights === 2 ? 10.6 : 9.8;
-        let curY = platformTop;
-        let curDir = 1; // first descending flight goes toward +lz
-        let curTopZ = topLandingLz + curDir * (landL * 0.5);
-        for (let fi = 0; fi < numFlights; fi++) {
-          const isEven = fi % 2 === 0;
-          const flx = isEven ? flight1Lx : flight2Lx;
-          const nextY = fi === numFlights - 1 ? gy : curY - segRise;
-          const zBot = curTopZ + curDir * run;
-          flights.push({
-            lx: flx,
-            w: stairW,
-            zBottom: zBot,
-            zTop: curTopZ,
-            yBottom: nextY,
-            yTop: curY,
-            steps: stepsPerFlight,
-          });
-          if (fi < numFlights - 1) {
-            const turnLz = zBot + curDir * (landL * 0.5);
-            landings.push({
-              lx: (flight1Lx + flight2Lx) * 0.5,
-              lz: turnLz,
-              w: Math.abs(flight2Lx - flight1Lx) + stairW + 0.2,
-              l: landL,
-              y: nextY,
-            });
-            curDir *= -1;
-            curTopZ = turnLz + curDir * (landL * 0.5);
-          }
-          curY = nextY;
-        }
-      }
-      return { pw, pl, pCenterLx, pCenterLz, pZ0, pZ1, endDir, flights, landings };
-    };
 
     const addElevatedStation = (
       gb: GeoBuilder,
@@ -1833,12 +1872,12 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       for (let pz = pZ0 + 3.2; pz <= pZ1 - 2.2; pz += pierStep) {
         const wp = stopLocal(stop, pCenterLx, ELEV_STATION.centerLz + pz);
         if (ROADS.some((r) => Math.abs(wp.z - r) < 9.5) && ROADS.some((r) => Math.abs(wp.x - r) < 9.5)) continue;
-        gb.add(boxGeo(0.58, pierH, 0.58), L(useEndStair ? 0 : pCenterLx - s * (pw * 0.28), gy + pierH / 2, pz), 0x94a3b8);
+        gb.add(boxGeo(0.58, pierH, 0.58), L(pCenterLx, gy + pierH / 2, pz), 0x94a3b8);
       }
 
       // Full-length canopy with back-edge columns (never obstructing walking corridor!), light strip & K1-grade amenities
       const roofY = platformTop + 3.15;
-      const canopyW = useEndStair ? pw + 0.9 : pw + 0.65;
+      const canopyW = pw + 0.8;
       const canopyL = pl + 0.4;
       gb.add(boxGeo(canopyW, 0.24, canopyL), L(pCenterLx, roofY, pCenterLz), 0xf1f5f9);
       gb.add(boxGeo(canopyW - 0.45, 0.07, canopyL - 0.35), L(pCenterLx, roofY + 0.155, pCenterLz), accentHex);
@@ -1875,14 +1914,13 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
           gb.add(boxGeo(0.12, 0.08, sl + 0.04), L(backLx, platformTop + 1.14, zm), accentHex);
         }
       }
-      // Wooden benches with steel legs tucked neatly along back edge (or centre-far on wide stations)
-      const benchLx = useEndStair ? 0 : pCenterLx - s * (pw * 0.5 - 0.65);
-      const benchSpan = useEndStair ? Math.max(0, pl - 12) : pl - 6;
-      const benchCount = Math.max(1, Math.min(4, Math.floor(benchSpan / 10) + 1));
+      // Wooden benches tucked along the outer edge so the centre walkway stays clear
+      const benchLx = pCenterLx - s * (pw * 0.5 - 0.62);
+      const benchSpan = pl - 6;
+      const benchCount = Math.max(1, Math.min(5, Math.floor(benchSpan / 9) + 1));
       for (let bi = 0; bi < benchCount; bi++) {
         const bz = pCenterLz - (benchCount - 1) * 4.5 + bi * 9.0;
         if (bz < pZ0 + 2.5 || bz > pZ1 - 2.5) continue;
-        // Skip bench right in front of side stair landing opening
         if (!useEndStair && landings[0] && Math.abs(bz - landings[0].lz) < landings[0].l * 0.65) continue;
         gb.add(boxGeo(0.46, 0.09, 2.2), L(benchLx, platformTop + 0.44, bz), 0xb5885a);
         gb.add(boxGeo(0.07, 0.46, 2.2), L(benchLx - s * 0.2, platformTop + 0.68, bz), 0x64748b);
@@ -1892,7 +1930,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       }
       // Cylindrical trash bins at platform ends
       for (const tz of [pZ0 + 1.1, pZ1 - 1.1]) {
-        const bx = useEndStair ? pCenterLx : backLx + s * 0.42;
+        const bx = benchLx;
         gb.add(cylGeo(0.24, 0.21, 0.64, 8), L(bx, platformTop + 0.32, tz), 0x334155);
         gb.add(cylGeo(0.26, 0.26, 0.06, 8), L(bx, platformTop + 0.66, tz), 0x64748b);
       }
@@ -1955,28 +1993,29 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         }
         if (withTurnstile) {
           const zB = f.zBottom;
-          for (const sx of [-0.95, 0, 0.95]) {
-            gb.add(boxGeo(0.2, 0.94, 0.72), L(sx, gy + 0.47, zB), 0xcbd5e1);
-            gb.add(boxGeo(0.14, 0.04, 0.2), L(sx, gy + 0.97, zB + endDir * 0.18), 0x22c55e, 1.25);
-            gb.add(boxGeo(0.14, 0.04, 0.2), L(sx, gy + 0.97, zB - endDir * 0.18), 0x38bdf8, 1.25);
+          for (const lane of [-0.3, 0, 0.3]) {
+            const gx = f.lx + lane * f.w;
+            gb.add(boxGeo(0.2, 0.94, 0.72), L(gx, gy + 0.47, zB), 0xcbd5e1);
+            gb.add(boxGeo(0.14, 0.04, 0.2), L(gx, gy + 0.97, zB + endDir * 0.18), 0x22c55e, 1.25);
+            gb.add(boxGeo(0.14, 0.04, 0.2), L(gx, gy + 0.97, zB - endDir * 0.18), 0x38bdf8, 1.25);
           }
-          for (const sx of [-1.25, 1.25]) {
-            gb.add(boxGeo(0.08, 2.35, 0.08), L(sx, gy + 1.18, zB), 0x334155);
+          for (const gx of [f.lx - halfW, f.lx + halfW]) {
+            gb.add(boxGeo(0.08, 2.35, 0.08), L(gx, gy + 1.18, zB), 0x334155);
           }
-          gb.add(boxGeo(2.8, 0.16, 0.18), L(0, gy + 2.42, zB), 0x15803d);
+          gb.add(boxGeo(f.w + 0.1, 0.16, 0.18), L(f.lx, gy + 2.42, zB), 0x15803d);
           const railMidZ = zB - endDir * 1.1;
-          for (const sx of [-1.32, 1.32]) {
-            gb.add(boxGeo(0.08, 1.1, 2.2), L(sx, gy + 0.55, railMidZ), 0x475569);
-            gb.add(boxGeo(0.1, 0.07, 2.22), L(sx, gy + 1.12, railMidZ), accentHex);
-            pushFenceBox(stop.lineId as FenceLineId, 'elevated', stop, s * sx, railMidZ, 0.08, 1.1, gy + 1.35);
+          for (const gx of [f.lx - halfW - 0.06, f.lx + halfW + 0.06]) {
+            gb.add(boxGeo(0.08, 1.1, 2.2), L(gx, gy + 0.55, railMidZ), 0x475569);
+            gb.add(boxGeo(0.1, 0.07, 2.22), L(gx, gy + 1.12, railMidZ), accentHex);
+            pushFenceBox(stop.lineId as FenceLineId, 'elevated', stop, s * gx, railMidZ, 0.08, 1.1, gy + 1.35);
           }
           infraFareBarriers.push({
             lineId: stop.lineId as 'mrt' | 'lrt' | 'm2',
             activeWhen: 'elevated',
             stop,
             lz: ELEV_STATION.centerLz + zB,
-            minLx: -1.4,
-            maxLx: 1.4,
+            minLx: f.lx - halfW,
+            maxLx: f.lx + halfW,
             outDir: endDir,
             cos: Math.cos(yaw),
             sin: Math.sin(yaw),
@@ -1990,32 +2029,44 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         gb.add(boxGeo(ld.w, 0.26, ld.l), L(ld.lx, ld.y - 0.13, ld.lz), 0xc7cdd5);
         gb.add(boxGeo(ld.w + 0.4, 0.18, ld.l + 0.4), L(ld.lx, ld.y + 3.05, ld.lz), 0xf1f5f9);
         gb.add(boxGeo(ld.w + 0.2, 0.07, ld.l + 0.2), L(ld.lx, ld.y + 3.17, ld.lz), accentHex);
-        // Support piers down to ground for intermediate landings
+        // Edge columns frame the landing without piercing stair flights
         const lpH = Math.max(0.5, ld.y - gy - 0.26);
-        for (const cx of [-ld.w * 0.4, ld.w * 0.4]) {
-          gb.add(boxGeo(0.32, lpH, 0.32), L(ld.lx + cx, gy + lpH * 0.5, ld.lz), 0x94a3b8);
+        for (const cx of [-ld.w * 0.5 + 0.06, ld.w * 0.5 - 0.06]) {
+          gb.add(boxGeo(0.28, lpH, 0.28), L(ld.lx + cx, gy + lpH * 0.5, ld.lz), 0x94a3b8);
           gb.add(boxGeo(0.12, 3.05, 0.12), L(ld.lx + cx, ld.y + 1.525, ld.lz), 0x334155);
         }
-        // Outer back safety handrail on landing
-        gb.add(boxGeo(0.08, 1.05, ld.l), L(ld.lx - s * (ld.w * 0.5 - 0.04), ld.y + 0.525, ld.lz), 0x475569);
-        gb.add(boxGeo(0.1, 0.07, ld.l + 0.04), L(ld.lx - s * (ld.w * 0.5 - 0.04), ld.y + 1.07, ld.lz), accentHex);
+        for (const side of useEndStair ? [-1, 1] : [-1]) {
+          const rx = ld.lx + side * s * (ld.w * 0.5 - 0.04);
+          gb.add(boxGeo(0.08, 1.05, ld.l), L(rx, ld.y + 0.525, ld.lz), 0x475569);
+          gb.add(boxGeo(0.1, 0.07, ld.l + 0.04), L(rx, ld.y + 1.07, ld.lz), accentHex);
+        }
       }
 
-      // Render all stair flights
+      // Render all stair flights; the ground-touching flight carries the elevated fare gates
       for (let i = 0; i < flights.length; i++) {
-        renderFlight(flights[i], useEndStair && i === 0);
+        const isGroundFlight = i === flights.length - 1 && Math.abs(flights[i].yBottom - gy) < 0.25;
+        renderFlight(flights[i], useEndStair && isGroundFlight);
       }
 
-      // Slim glass lift tower beside the top landing on high elevated stations (M2 & L1)
-      if (!useEndStair && rise > 8.2 && landings[0]) {
-        const liftLx = landings[0].lx;
-        const liftLz = landings[0].lz - landings[0].l * 0.5 - 1.35;
+      // Slim glass lift tower beside each stair system (aligned to the real platform level)
+      const renderLiftTower = (liftLx: number, liftLz: number) => {
         const liftH = platformTop + 3.4 - gy;
         gb.add(boxGeo(2.1, liftH, 2.1), L(liftLx, gy + liftH * 0.5, liftLz), 0x334155);
         gb.add(boxGeo(1.75, liftH - 0.6, 1.75), L(liftLx, gy + liftH * 0.5, liftLz), 0x93c5fd, 0.25);
         gb.add(boxGeo(2.35, 0.26, 2.35), L(liftLx, platformTop + 3.4, liftLz), 0xf1f5f9);
         gb.add(boxGeo(2.42, 0.12, 2.42), L(liftLx, platformTop + 3.55, liftLz), accentHex);
         gb.add(boxGeo(0.18, liftH - 1.0, 0.06), L(liftLx, gy + liftH * 0.5, liftLz - 1.06), 0x38bdf8, 0.9);
+        gb.add(boxGeo(0.06, liftH - 1.0, 0.18), L(liftLx + 1.06, gy + liftH * 0.5, liftLz), 0x38bdf8, 0.9);
+      };
+      if (rise > 4.0) {
+        if (!useEndStair && landings[0]) {
+          renderLiftTower(landings[0].lx, landings[0].lz - landings[0].l * 0.5 - 1.35);
+        } else if (useEndStair && flights.length) {
+          const gf = flights[flights.length - 1];
+          const outLx = -s;
+          const zSign = gf.zBottom >= gf.zTop ? 1 : -1;
+          renderLiftTower(pCenterLx + outLx * 6.9, gf.zBottom + zSign * 1.1);
+        }
       }
     };
 
@@ -2033,17 +2084,17 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
           gb.add(boxGeo(1.25, deckY - 0.5, 1.25), trs(0, (deckY - 0.5) / 2, z), pierCol);
           gb.add(boxGeo(7.0, 0.55, 1.35), trs(0, deckY - 0.78, z), pierCol);
         }
-        // Widened 4-track station decks (19.6 m wide) + wide twin-column portal bents
+        // Widened 4-track station decks (22.8 m wide) + wide twin-column portal bents
         for (const zc of mrt4Centers) {
           const [z0, z1] = clampZone(zc, Z4 + 2, 362);
           const mid = (z0 + z1) * 0.5;
           const len = z1 - z0;
-          gb.add(boxGeo(19.6, 0.72, len), trs(0, deckY - 0.36, mid), conc);
+          gb.add(boxGeo(22.8, 0.72, len), trs(0, deckY - 0.36, mid), conc);
           for (const sgn of [-1, 1]) {
-            gb.add(boxGeo(0.24, 0.78, len), trs(sgn * 9.75, deckY + 0.36, mid), accentHex);
-            gb.add(boxGeo(1.0, deckY - 0.5, 1.15), trs(sgn * 6.8, (deckY - 0.5) / 2, mid), pierCol);
+            gb.add(boxGeo(0.24, 0.78, len), trs(sgn * 11.35, deckY + 0.36, mid), accentHex);
+            gb.add(boxGeo(1.0, deckY - 0.5, 1.15), trs(sgn * 8.2, (deckY - 0.5) / 2, mid), pierCol);
           }
-          gb.add(boxGeo(19.2, 0.6, 1.35), trs(0, deckY - 0.8, mid), pierCol);
+          gb.add(boxGeo(22.2, 0.6, 1.35), trs(0, deckY - 0.8, mid), pierCol);
         }
         addAxisMultiTrack(gb, 'z', railY, 0xe2e8f0, true);
       } else {
@@ -2056,22 +2107,22 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
           gb.add(boxGeo(1.25, deckY - 0.5, 1.25), trs(x, (deckY - 0.5) / 2, 0), pierCol);
           gb.add(boxGeo(1.35, 0.55, 6.6), trs(x, deckY - 0.78, 0), pierCol);
         }
-        // Widened 4-track L1 station decks (19.2 m wide)
+        // Widened 4-track L1 station decks (22.2 m wide)
         const l1CarH = lines.find((l) => l.id === 'lrt')?.carH ?? 3.3;
         const wireY = catenaryWireY(l1CarH, railY);
         for (const xc of lrt4Centers) {
           const len = (Z4 + 2) * 2;
-          gb.add(boxGeo(len, 0.72, 19.2), trs(xc, deckY - 0.36, 0), conc);
+          gb.add(boxGeo(len, 0.72, 22.2), trs(xc, deckY - 0.36, 0), conc);
           for (const sgn of [-1, 1]) {
-            gb.add(boxGeo(len, 0.78, 0.24), trs(xc, deckY + 0.36, sgn * 9.55), accentHex);
-            gb.add(boxGeo(1.15, deckY - 0.5, 1.0), trs(xc, (deckY - 0.5) / 2, sgn * 6.8), pierCol);
+            gb.add(boxGeo(len, 0.78, 0.24), trs(xc, deckY + 0.36, sgn * 11.05), accentHex);
+            gb.add(boxGeo(1.15, deckY - 0.5, 1.0), trs(xc, (deckY - 0.5) / 2, sgn * 8.0), pierCol);
             // outer express contact wire + wide gantry mast
             gb.add(boxGeo(Z4 * 2 + 18, 0.04, 0.04), trs(xc, wireY, sgn * outLrt), 0x334155);
           }
-          gb.add(boxGeo(1.35, 0.6, 18.8), trs(xc, deckY - 0.8, 0), pierCol);
+          gb.add(boxGeo(1.35, 0.6, 21.8), trs(xc, deckY - 0.8, 0), pierCol);
           for (const mx of [xc - Z4 + 2, xc + Z4 - 2]) {
-            for (const sz of [-9.3, 9.3]) gb.add(boxGeo(0.2, 5.2, 0.2), trs(mx, deckY + 2.6, sz), 0x475569);
-            gb.add(boxGeo(0.18, 0.16, 18.9), trs(mx, deckY + 5.13, 0), 0x64748b);
+            for (const sz of [-10.85, 10.85]) gb.add(boxGeo(0.2, 5.2, 0.2), trs(mx, deckY + 2.6, sz), 0x475569);
+            gb.add(boxGeo(0.18, 0.16, 22.0), trs(mx, deckY + 5.13, 0), 0x64748b);
           }
         }
         addAxisMultiTrack(gb, 'x', railY, 0xe2e8f0, false);
@@ -2087,7 +2138,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         }
       }
       for (const stop of stops) {
-        addElevatedStation(gb, stop, accentHex, railY + RIDE_FLOOR_Y, isFourTrackStation(stop));
+        addElevatedStation(gb, stop, accentHex, railY + RIDE_FLOOR_Y, stationHasFourTracks(stop));
       }
       return spatialSolid(gb, 0xffffff, { castShadow: false, visible: false });
     };
@@ -2134,7 +2185,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       addPathBar(gb, line.poly, deckY + 0.36, accentHex, -spM2 - 2.25, 0.24, 0.78, 3, 0.5);
       // 4-track widened viaduct slabs & secondary inner canopy platforms at M2 hubs
       for (const st of line.stops) {
-        if (!isFourTrackStation(st)) continue;
+        if (!stationHasFourTracks(st)) continue;
         const { tx, tz } = { tx: st.tangentX, tz: st.tangentZ };
         const nx = tz;
         const nz = -tx;
@@ -2243,7 +2294,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         const base = trs(c.x, gy, c.z, yaw);
         const L = (lx: number, y: number, lz: number) => new Mat4().copy(base).multiply(trs(lx, y, lz));
         const padLx = -s * 0.65;
-        const is4 = isFourTrackStation(stop);
+        const is4 = stationHasFourTracks(stop);
         gb.add(boxGeo(3.2, 0.06, 12.92), L(padLx, 0.03, 0), 0x9aa3ad);
         gb.add(boxGeo(3.05, 0.12, 12.8), L(padLx, 0.06, 0), 0xc7cdd5);
         gb.add(boxGeo(0.34, 0.05, 12.6), L(padLx + s * 1.25, 0.135, 0), accentHex);
@@ -2330,7 +2381,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         seen.add(key);
         const { yaw, sideSign: s } = stopFrame(stop);
         const gy = getGroundY(world, stop.x, stop.z);
-        const is4 = isFourTrackStation(stop);
+        const is4 = stationHasFourTracks(stop);
         const outHouse = Math.abs(streetHouseLx(stop));
         const p2U =
           lineId === 'm2'
@@ -2553,7 +2604,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       for (const stop of line.stops) {
         const { yaw, sideSign } = stopFrame(stop);
         const c = stopLocal(stop, 0, ELEV_STATION.centerLz);
-        const useEnd = (lineId === 'mrt' || lineId === 'lrt') && isFourTrackStation(stop);
+        const useEnd = (lineId === 'mrt' || lineId === 'lrt') && stationHasFourTracks(stop);
         const gy = getGroundY(world, stop.x, stop.z);
         const lay = computeElevStationLayout(stop, gy, top, useEnd);
         elevatedStations.push({
@@ -2728,7 +2779,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
     }
     for (const xc of lrt4Centers) {
       for (const mx of [xc - Z4 + 2, xc + Z4 - 2]) {
-        addWidePortal(l1Cat, mx, 0, Math.PI / 2, l1WireY, mastH, -9.4, 9.4, [-outLrt, -spLrt, spLrt, outLrt]);
+        addWidePortal(l1Cat, mx, 0, Math.PI / 2, l1WireY, mastH, -10.9, 10.9, [-outLrt, -spLrt, spLrt, outLrt]);
       }
       for (const sgn of [-1, 1]) l1Cat.add(boxGeo(Z4 * 2 + 14, 0.04, 0.04), trs(xc, l1WireY, sgn * outLrt), 0x334155);
     }
@@ -3669,71 +3720,13 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       for (const gz of [-30.4, -24.6]) addBox(hubGeo, 13.66, gy + 0.32, gz, 0.15, 2.85, 0.15, 0, 0x334155);
       addBox(hubGeo, 13.66, gy + 3.08, cz, 0.18, 0.24, 5.9, 0, 0x15803d);
       addSign('PERSATUAN · INTERCHANGE M1 & L1', '#1d4ed8', 4.7, 0.44, 13.8, gy + 3.72, cz, Math.PI / 2);
-      addSign('GERBANG → LIFT ↑ SEMUA LEVEL', '#15803d', 3.2, 0.36, 13.83, gy + 2.78, cz, Math.PI / 2);
+      addSign('GERBANG → PERON M1 / L1', '#15803d', 3.2, 0.36, 13.83, gy + 2.78, cz, Math.PI / 2);
       addSign('↑ M1 → Selatan Permai · Stasiun Utara', '#2563eb', 4.9, 0.36, cx, gy + 3.48, -30.56, 0);
       addSign('↑ L1 → Harapan Timur / Harapan Barat', '#0d9488', 4.9, 0.36, cx, gy + 3.06, -30.56, 0);
-      // lift tower + ground links
-      addLiftTower(13.5, -20.5, 20.95, 0x2563eb, 'LIFT · SEMUA LEVEL');
-      // first-floor skydeck ring around tower (MRT concourse level)
-      addBox(hubGeo, 15.0, 5.0, -20.2, 6.2, 0.18, 4.9, 0, 0xdbe2ea);
-      addBox(hubGeo, 15.0, 5.18, -20.2, 5.6, 0.04, 0.4, 0, 0x2563eb);
-      for (const sx of [-1, 1]) {
-        for (const sz of [-1, 1]) {
-          const colX = 15.0 + sx * 2.92;
-          const colZ = -20.2 + sz * 2.2;
-          addBox(hubGeo, colX, getGroundY(world, colX, colZ), colZ, 0.24, 5.0, 0.24, 0, 0x475569);
-          addBox(hubGeo, colX, 5.18, colZ, 0.1, 0.55, 0.1, 0, 0x475569);
-        }
-      }
-      for (const [rx, rz, rw, rd] of [
-        [18.05, -20.2, 0.07, 3.9],
-        [15.0, -22.62, 5.3, 0.07],
-        [15.0, -17.78, 5.3, 0.07],
-      ] as const) {
-        addBox(hubGeo, rx, 5.2, rz, rw, 0.9, rd, 0, 0xbfe4ff);
-        addBox(hubGeo, rx, 6.12, rz, rw + (rw < 0.2 ? 0.12 : 0), 0.08, rd + (rd < 0.2 ? 0.12 : 0), 0, 0x2563eb, 0.4);
-      }
-      addSign('LEVEL 1 · MRT M1 SKYDECK', '#0f172a', 3.6, 0.32, 15.0, 8.44, -22.76, 0);
-      addSign('M1 → Selatan Permai · Skydeck L1', '#2563eb', 4.2, 0.34, 15.0, 8.08, -22.76, 0);
-      addSign('M1 → Stasiun Utara · Skydeck L1', '#2563eb', 4.2, 0.34, 15.0, 7.72, -22.76, 0);
-      // ground->deck1 escalator east of pavilion (parallel to gate frontage, unified Persatuan circulation blue)
-      const escGy = getGroundY(world, 17.4, -37.5);
-      addEscalator(17.4, escGy + 0.22, -37.5, 17.4, 5.62, -22.5, 0x2563eb, 2.05);
-      addBox(hubGeo, 19.4, escGy, -34.5, 0.16, 3.5, 0.16, 0, 0x334155);
-      addBox(hubGeo, 16.0, escGy, -34.5, 0.16, 3.5, 0.16, 0, 0x334155);
-      addBox(hubGeo, 17.7, escGy + 3.5, -34.5, 3.8, 0.24, 0.2, 0, 0xf1f5f9);
-      addBox(hubGeo, 17.7, escGy + 3.6, -34.5, 3.5, 0.09, 0.24, 0, 0x2563eb, 0.4);
-      addSign('↑ M1 / L1 · NAIK KE PERON', '#1d4ed8', 4.2, 0.36, 17.7, escGy + 3.2, -34.38, 0);
-      // deck1->deck2 upper escalator along the west flank + north mezzanine (unified blue circulation accent)
-      addEscalator(11.4, 5.62, -18.3, 11.4, 11.85, -31.4, 0x2563eb, 1.9);
-      addBox(hubGeo, 11.4, 11.55, -32.8, 3.1, 0.18, 2.9, 0, 0xdbe2ea);
-      addBox(hubGeo, 11.4, 11.73, -32.8, 2.7, 0.04, 0.5, 0, 0x2563eb);
-      for (const sx of [-1, 1]) {
-        for (const sz of [-1, 1]) {
-          const colX = 11.4 + sx * 1.35;
-          const colZ = -32.8 + sz * 1.2;
-          const cgy = getGroundY(world, colX, colZ);
-          addBox(hubGeo, colX, cgy, colZ, 0.2, 11.55 - cgy, 0.2, 0, 0x475569);
-        }
-      }
-      for (const [rx, rz, rw, rd] of [
-        [12.98, -32.8, 0.07, 2.6],
-        [9.82, -32.8, 0.07, 2.6],
-        [11.4, -34.28, 3.1, 0.07],
-      ] as const) {
-        addBox(hubGeo, rx, 11.75, rz, rw, 0.92, rd, 0, 0xbfe4ff);
-        addBox(hubGeo, rx, 12.67, rz, rw + (rw < 0.2 ? 0.12 : 0), 0.08, rd + (rd < 0.2 ? 0.12 : 0), 0, 0x2563eb, 0.4);
-      }
-      addSign('LEVEL 2 · LRT L1 MEZZANINE', '#0f172a', 3.6, 0.3, 11.4, 11.64, -34.4, 0);
-      addSign('L1 → Harapan Timur · Mezzanine L2', '#0d9488', 4.2, 0.34, 11.4, 11.2, -34.4, 0);
-      addSign('L1 → Harapan Barat · Mezzanine L2', '#0d9488', 4.2, 0.34, 11.4, 10.76, -34.4, 0);
-      // ground wayfinding paths
-      paintWalk(13.5, -24.3, 13.5, -18.9, 1.5);
-      paintWalk(13.4, -18.4, 13.4, -13.6, 1.4);
-      paintWalk(13.8, -27.5, 15.4, -27.5, 1.5, 0x2563eb);
-      paintWalk(15.4, -27.5, 15.4, -36.6, 1.7, 0x2563eb);
-      paintWalk(15.4, -36.6, 17.4, -37.4, 1.5, 0x2563eb);
-      paintWalk(11.5, -24.2, 11.6, -19.8, 1.1, 0x0d9488);
+      // Clean ground wayfinding only: one stair + lift tower per Peron now lives on each station itself
+      paintWalk(13.8, -27.5, 16.6, -27.5, 1.5, 0x2563eb);
+      paintWalk(11.5, -24.2, 11.5, -18.4, 1.5, 0x0d9488);
+      paintWalk(12.6, -30.8, 12.6, -36.6, 1.4, 0x2563eb);
       // plaza lantern posts
       for (const [lx, lz] of [
         [15.2, -30.2],

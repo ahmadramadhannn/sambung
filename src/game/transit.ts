@@ -338,10 +338,10 @@ export const RAIL_TRACK_SPACING = {
   k1: 3.8,
 } as const;
 
-/** Extra outer express track offset from centerline at 4-track M1/L1 stations (clears island platforms). */
+/** Extra outer express track offset from centerline at 4-track M1/L1 stations (clears widened island platforms). */
 export const EXPRESS_OUTER_OFFSET = {
-  mrt: 8.1,
-  lrt: 8.0,
+  mrt: 9.6,
+  lrt: 9.4,
 } as const;
 
 /** Half-width of a 4-track station zone (before tapered turnout throats). */
@@ -370,6 +370,18 @@ export function stationTrackCount(stationName: string): TrackCount {
 
 export function isFourTrackStation(stop: Pick<StopInfo, 'name'>): boolean {
   return FOUR_TRACK_STATIONS.has(stop.name);
+}
+
+const FOUR_TRACK_BY_LINE: Record<string, Set<string>> = {
+  mrt: new Set(['Stasiun Utara', 'Selatan Permai', 'Alun-Alun Utara', 'Persatuan', 'Stasiun Selatan']),
+  lrt: new Set(['Kampus Utara', 'Persatuan', 'Pusat Kota']),
+  m2: new Set(['Alun-Alun Utara', 'Stasiun Selatan', 'Pusat Kota', 'Kampus Utara']),
+  k1: new Set(['Stasiun Utara', 'Selatan Permai', 'Harapan Barat']),
+};
+
+/** True only when that line actually lays four tracks at the named stop (e.g. L1 Harapan Barat is 2-track). */
+export function stationHasFourTracks(stop: Pick<StopInfo, 'lineId' | 'name'>): boolean {
+  return FOUR_TRACK_BY_LINE[stop.lineId]?.has(stop.name) ?? FOUR_TRACK_STATIONS.has(stop.name);
 }
 
 /**
@@ -909,7 +921,7 @@ export function buildK1AltTrack(k1Line: LineDef): AltTrackDef {
     [6, -418.8],
   ];
   const path = new PolyPath(filletLoop(pts, 18, 8));
-  const stops = buildAltStops(k1Line, path, (st) => 4.5 + (isFourTrackStation(st) ? sp * 3 : sp) + 3.1);
+  const stops = buildAltStops(k1Line, path, (st) => 4.5 + (stationHasFourTracks(st) ? sp * 3 : sp) + 3.1);
   return { lineId: 'k1', path, stops, phases: [0.16, 0.41, 0.66, 0.91] };
 }
 
@@ -958,7 +970,7 @@ export function buildM2AltTrack(m2Line: LineDef): AltTrackDef {
   // Platform offset measured from Peron 1 (3.2m outside Track 1):
   // 2-track: Track 2 is 3.6m inside Track 1 -> Peron 2 is 3.2m inside Track 2 = 3.2 + 3.6 + 3.2 = 10.0m from Peron 1
   // 4-track: Track 4 is 10.8m inside Track 1 -> Peron 2 is 3.2m inside Track 4 = 3.2 + 10.8 + 3.2 = 17.2m from Peron 1
-  const stops = buildAltStops(m2Line, path, (st) => 3.2 + (isFourTrackStation(st) ? sp * 3 : sp) + 3.2);
+  const stops = buildAltStops(m2Line, path, (st) => 3.2 + (stationHasFourTracks(st) ? sp * 3 : sp) + 3.2);
   return { lineId: 'm2', path, stops, phases: [0.22, 0.56, 0.89] };
 }
 

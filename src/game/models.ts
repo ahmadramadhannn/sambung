@@ -1,7 +1,7 @@
 import { Mat4, Mesh, Transform, type Texture } from 'ogl';
 import {
   TRACK_HALF_GAUGE,
-  isFourTrackStation,
+  stationHasFourTracks,
   stationTrackCount,
   stopDestination,
   stopDirLabel,
@@ -1588,8 +1588,8 @@ export function isRailCanopyStop(stop: StopInfo): boolean {
 export function streetHouseLx(stop: StopInfo): number {
   if (!isRailCanopyStop(stop)) return 0;
   let out = STREET_HOUSE_OUT;
-  if (stop.lineId === 'mrt') out = isFourTrackStation(stop) ? 6.5 : 3.5;
-  else if (stop.lineId === 'lrt') out = isFourTrackStation(stop) ? 6.6 : 3.6;
+  if (stop.lineId === 'mrt') out = stationHasFourTracks(stop) ? 6.5 : 3.5;
+  else if (stop.lineId === 'lrt') out = stationHasFourTracks(stop) ? 6.6 : 3.6;
   else if (stop.lineId === 'm2') out = 7.0;
   return -stopFrame(stop).sideSign * out;
 }
@@ -1890,7 +1890,7 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
         parts.glass.add(boxGeo(0.05, 0.72, lenS - 0.12), L(edgeX, 0.9, midZ));
         add(boxGeo(0.09, 0.06, lenS), L(edgeX, 1.28, midZ), lc);
       }
-      if (isFourTrackStation(stop)) {
+      if (stationHasFourTracks(stop)) {
         for (const [z0, z1] of [
           [-3.9, -2.2],
           [2.2, 4.0],
@@ -2308,7 +2308,7 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
         const concourseU1 = stop.lineId === 'm2' ? 4.0 : M.outU1;
         const concourseW = concourseU1 - concourseU0;
         const concourseCx = s * (concourseU0 + concourseU1) * 0.5;
-        const is4 = isFourTrackStation(stop);
+        const is4 = stationHasFourTracks(stop);
 
         // Helper for glazed safety fence enclosing paid concourse & street-level pad edges
         const addConcourseFence = (u0: number, z0: number, u1: number, z1: number, topY = 1.28) => {
@@ -2661,7 +2661,7 @@ export function stationColliders(stops: readonly StopInfo[]): { boxes: ColliderD
         ]) {
           addBox(edgeX, (z0 + z1) / 2, 0.08, (z1 - z0) / 2);
         }
-        if (isFourTrackStation(stop) || stop.lineId === 'm2') {
+        if (stationHasFourTracks(stop) || stop.lineId === 'm2') {
           for (const [z0, z1] of [
             [-3.9, -2.2],
             [2.2, 4.0],
@@ -2744,7 +2744,7 @@ export function stationColliders(stops: readonly StopInfo[]): { boxes: ColliderD
         const M = METRO_CONCOURSE;
         const gz = M.gateZ;
         const concU1 = stop.lineId === 'm2' ? 4.0 : M.outU1;
-        const is4 = isFourTrackStation(stop);
+        const is4 = stationHasFourTracks(stop);
         // Entry Pavilion gate pedestals + partitions + side walls
         for (const u of M.inGatePedU) addBox(s * u, gz, 0.11, 0.5);
         addBox(s * ((M.inU0 + M.inGatePedU[0] - 0.11) * 0.5), gz, Math.max(0.05, (M.inGatePedU[0] - 0.11 - M.inU0) * 0.5), 0.06);

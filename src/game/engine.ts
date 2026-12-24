@@ -26,7 +26,7 @@ import {
   buildM2AltTrack,
   elevatedRailY,
   isBoardable,
-  isFourTrackStation,
+  stationHasFourTracks,
   stationTrackCount,
   stopVehicleDestination,
   type AltTrackDef,
@@ -42,7 +42,7 @@ import {
   type JourneyOption,
   type JourneyPlan,
 } from './journey';
-import { buildCity, type CityVisuals } from './cityView';
+import { buildCity, elevatedGroundExitPoint, type CityVisuals } from './cityView';
 import {
   comfortDeltaPerSec,
   createComfortSampler,
@@ -363,10 +363,10 @@ export class GameEngine {
           avoid.push({ x: forecourt.x, z: forecourt.z, r: 7.5 });
         }
         if (line.mode === 'train') {
-          const opp = stopLocal(st, stopFrame(st).sideSign * (isFourTrackStation(st) ? 20 : 12), 0);
+          const opp = stopLocal(st, stopFrame(st).sideSign * (stationHasFourTracks(st) ? 20 : 12), 0);
           avoid.push({ x: opp.x, z: opp.z, r: 9.5 });
         } else if (st.lineId === 'm2' && isRailCanopyStop(st)) {
-          const opp = stopLocal(st, stopFrame(st).sideSign * (isFourTrackStation(st) ? 16 : 10.5), 0);
+          const opp = stopLocal(st, stopFrame(st).sideSign * (stationHasFourTracks(st) ? 16 : 10.5), 0);
           avoid.push({ x: opp.x, z: opp.z, r: 6.5 });
         }
       }
@@ -508,9 +508,9 @@ export class GameEngine {
             role: 'out',
             ring: makeRing(layout.gateOutX, layout.gateOutZ, 0x0ea5e9, true, 0.14),
           });
-          if ((stop.lineId === 'mrt' || stop.lineId === 'lrt') && isFourTrackStation(stop)) {
-            const endDir = stop.lineId === 'mrt' && stop.z < -300 ? 1 : -1;
-            const endPos = stopLocal(stop, 0, -4.2 + endDir * (12.8 * 0.5 + 12.8));
+          if ((stop.lineId === 'mrt' || stop.lineId === 'lrt') && stationHasFourTracks(stop)) {
+            const top = elevatedRailY(stop.lineId) + RIDE_FLOOR_Y;
+            const endPos = elevatedGroundExitPoint(stop, gy, top, true);
             this.gateViews.push({
               stop,
               role: 'in',
