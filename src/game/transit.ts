@@ -171,7 +171,9 @@ const LINE_MOTION: Record<string, MotionSpec> = {
 };
 
 export function vehicleWheelZ(mode: LineMode, len: number): number {
-  return mode === 'angkot' ? len / 2 - 1.55 : len / 2 - 2.4;
+  if (mode === 'angkot') return len / 2 - 1.55;
+  if (mode === 'tram') return Math.max(1.6, len / 2 - 1.6);
+  return len / 2 - 2.4;
 }
 
 function filletLoop(pts: Pt[], radius: number, segs = 6): Pt[] {
@@ -528,14 +530,14 @@ function buildTram(): LineDef {
     ],
     speed: 11.5,
     dwell: 2.2,
-    cars: 1,
-    carLen: 15,
-    carGap: 0,
+    cars: 2,
+    carLen: 7.2,
+    carGap: 0.3,
     carW: 2.5,
     carH: 3.3,
     vehicleCount: 2,
     phases: [0.08, 0.58],
-    cornerRadius: 6.2,
+    cornerRadius: 9,
   });
 }
 

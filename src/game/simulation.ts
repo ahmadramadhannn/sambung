@@ -421,7 +421,7 @@ const CAR_CAP_BY_MODE: Record<LineDef['mode'], number> = {
   mrt: 190,
   lrt: 145,
   train: 175,
-  tram: 82,
+  tram: 41,
   bus: 62,
   angkot: 16,
 };

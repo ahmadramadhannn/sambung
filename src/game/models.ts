@@ -595,9 +595,8 @@ export function vehicleDoors(mode: LineMode, len: number): { z: number; w: numbe
       ];
     case 'tram':
       return [
-        { z: len / 2 - 1.3, w: 1.3 },
-        { z: 0, w: 1.3 },
-        { z: -(len / 2 - 1.3), w: 1.3 },
+        { z: len / 2 - 1.15, w: 1.25 },
+        { z: -(len / 2 - 1.15), w: 1.25 },
       ];
     case 'angkot':
       return [{ z: 0.7, w: 1.05 }];
@@ -681,7 +680,7 @@ function vehicleSignMetrics(line: LineDef) {
     bandY: top + band * 0.52,
     signH: Math.min(0.36, band * 0.72),
     frontW: Math.min(1.86, line.carW - 0.36),
-    sideW: Math.min(2.75, line.carLen * 0.3),
+    sideW: Math.min(2.75, line.carLen * (line.mode === 'tram' ? 0.42 : 0.3)),
   };
 }
 
@@ -747,7 +746,7 @@ function buildVehicleSigns(gfx: Gfx, line: LineDef, initialDest: string): { mesh
   const gb = new GeoBuilder();
   // nose LED panel sits just proud of its housing on the first car's front face (car-centered z = len / 2)
   gb.add(quad(frontW, signH, 0), trs(0, bandY, len / 2 + 0.066));
-  const sideZ = Math.min(2.2, len / 2 - 1.45);
+  const sideZ = line.mode === 'tram' ? 0 : Math.min(2.2, len / 2 - 1.45);
   gb.add(quad(sideW, signH, 1), trs(w / 2 + 0.035, bandY, sideZ, Math.PI / 2));
   gb.add(quad(sideW, signH, 1), trs(-(w / 2 + 0.035), bandY, sideZ, -Math.PI / 2));
   const mesh = new Mesh(gl, { geometry: makeGeometry(gl, gb.build(), { uv: true, tint: false }), program: gfx.unlitTex, frustumCulled: true });
@@ -989,14 +988,15 @@ export function buildVehicle(gfx: Gfx, line: LineDef): VehicleRig {
       }
     }
 
-    // telescoping gangway bellows merged into the trailing end of each non-lead car (no extra draw calls)
+    // telescoping gangway bellows bridging the leading end of each trailing car (no extra draw calls)
     if (k > 0 && line.carGap > 0) {
-      const bh = winTop - 0.62;
-      const zc = -len / 2 - line.carGap * 0.5;
+      const bh = h - 0.66;
+      const by = 0.62 + bh / 2;
+      const zc = len / 2 + line.carGap * 0.5;
       const depth = line.carGap + 0.24;
-      solidB.add(boxGeo(w * 0.66, bh, depth), at(0, 0.62 + bh / 2, zc), 0x2a3038);
+      solidB.add(boxGeo(w * 0.94, bh, depth), at(0, by, zc), 0x2a3038);
       for (const f of [-0.32, 0, 0.32]) {
-        solidB.add(boxGeo(w * 0.7, bh + 0.04, 0.07), at(0, 0.62 + bh / 2, zc + depth * f), 0x1d2229);
+        solidB.add(boxGeo(w * 0.97, bh + 0.04, 0.07), at(0, by, zc + depth * f), 0x1d2229);
       }
     }
 
@@ -1211,7 +1211,7 @@ const MODE_CAR_DIM: Record<LineMode, { len: number; w: number }> = {
   mrt: { len: 16, w: 3.0 },
   lrt: { len: 12, w: 2.7 },
   train: { len: 15, w: 3.1 },
-  tram: { len: 15, w: 2.5 },
+  tram: { len: 7.2, w: 2.5 },
   bus: { len: 11, w: 2.8 },
   angkot: { len: 6.8, w: 2.2 },
 };
