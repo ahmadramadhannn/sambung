@@ -1551,7 +1551,8 @@ export function stopPeopleSpots(stop: StopInfo): StopPeopleSpots {
   const face = yaw + (sideSign * Math.PI) / 2;
   const dim = MODE_CAR_DIM[stop.mode];
   const dz = stopDz(stop);
-  const lx = stop.canopy ? 0.88 : 0.58;
+  // Keep waiting commuters beside the door threshold so the platform walking lane stays clear.
+  const lx = stop.canopy ? 1.05 : 0.58;
   const doors = vehicleDoors(stop.mode, dim.len);
   const lz = stop.canopy
     ? [doors[0].z - dz - 0.65, doors[doors.length - 1].z - dz + 0.65, (doors[0].z + doors[doors.length - 1].z) * 0.5 - dz + 0.85]
