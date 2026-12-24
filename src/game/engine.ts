@@ -20,6 +20,7 @@ import { VIEW } from './worldMeta';
 import {
   LINES,
   VehicleSim,
+  atGradeRailTopY,
   buildK1AltTrack,
   buildM2AltTrack,
   elevatedRailY,
@@ -27,7 +28,6 @@ import {
   isFourTrackStation,
   stationTrackCount,
   type AltTrackDef,
-  type CarRigPose,
   type StopInfo,
 } from './transit';
 import {
@@ -1627,51 +1627,26 @@ export class GameEngine {
       if (!visible) continue;
 
       const isRoad = v.sim.line.mode === 'bus' || v.sim.line.mode === 'angkot';
-      const railY =
-        grade === 'elevated'
-          ? elevatedRailY(v.sim.line.id)
-          : v.sim.line.mode === 'train'
-            ? 0.14
-            : 0.1;
-      const halfLen = v.sim.line.carLen * 0.5;
-      let prevPose: CarRigPose | null = null;
-      let prevY = railY;
+      const railY = grade === 'elevated' ? elevatedRailY(v.sim.line.id) : atGradeRailTopY(v.sim.line.mode);
 
       for (let k = 0; k < v.rig.cars.length; k++) {
         const car = v.rig.cars[k];
         const pose = v.sim.carRigPose(k);
         let gy = railY;
-        let rx = 0;
+        let rx = pose.pitch;
         if (isRoad) {
           const gyF = getGroundY(this.world, pose.fx, pose.fz);
           const gyR = getGroundY(this.world, pose.rx, pose.rz);
           gy = (gyF + gyR) * 0.5;
           const span = Math.hypot(pose.fx - pose.rx, pose.fz - pose.rz) || 1;
-          rx = Math.atan2(gyR - gyF, span);
+          rx += Math.atan2(gyR - gyF, span);
         }
         car.group.position.set(pose.x, gy, pose.z);
         car.group.rotation.x = rx;
         car.group.rotation.y = pose.yaw;
+        car.group.rotation.z = pose.roll;
         // the sky-reflecting glass shell turns the inside view milky, so hide it while riding along
         car.glass.visible = !ridingThis;
-
-        if (k > 0 && prevPose) {
-          const gw = v.rig.gangways[k - 1];
-          if (gw) {
-            const pSin = Math.sin(prevPose.yaw);
-            const pCos = Math.cos(prevPose.yaw);
-            const cSin = Math.sin(pose.yaw);
-            const cCos = Math.cos(pose.yaw);
-            const rearX = prevPose.x - pSin * halfLen;
-            const rearZ = prevPose.z - pCos * halfLen;
-            const frontX = pose.x + cSin * halfLen;
-            const frontZ = pose.z + cCos * halfLen;
-            gw.position.set((rearX + frontX) * 0.5, (prevY + gy) * 0.5, (rearZ + frontZ) * 0.5);
-            gw.rotation.y = Math.atan2(rearX - frontX, rearZ - frontZ);
-          }
-        }
-        prevPose = pose;
-        prevY = gy;
       }
     }
 
@@ -1896,22 +1871,28 @@ export class GameEngine {
     const st = useGame.getState();
     const grade = lineInfraGrade(sim.line, st.infra, st.policies);
     const pose = sim.carRigPose(0);
-    const gy =
-      sim.line.mode === 'bus' || sim.line.mode === 'angkot'
-        ? (getGroundY(this.world, pose.fx, pose.fz) + getGroundY(this.world, pose.rx, pose.rz)) * 0.5
-        : grade === 'elevated'
-          ? elevatedRailY(sim.line.id)
-          : sim.line.mode === 'train'
-            ? 0.14
-            : 0.1;
+    const isRoad = sim.line.mode === 'bus' || sim.line.mode === 'angkot';
+    const gy = isRoad
+      ? (getGroundY(this.world, pose.fx, pose.fz) + getGroundY(this.world, pose.rx, pose.rz)) * 0.5
+      : grade === 'elevated'
+        ? elevatedRailY(sim.line.id)
+        : atGradeRailTopY(sim.line.mode);
+    const span = Math.hypot(pose.fx - pose.rx, pose.fz - pose.rz) || 1;
+    const pitch = pose.pitch + (isRoad ? Math.atan2(getGroundY(this.world, pose.rx, pose.rz) - getGroundY(this.world, pose.fx, pose.fz), span) : 0);
+    const roll = pose.roll;
     // sit on a real seat of the lead car instead of hovering in the middle of the aisle
     const seat = playerVehicleSeat(sim.line.mode, sim.line.carLen, sim.line.carW);
+    const ly = RIDE_FLOOR_Y;
+    const x1 = seat.x * Math.cos(roll) - ly * Math.sin(roll);
+    const y1 = seat.x * Math.sin(roll) + ly * Math.cos(roll);
+    const y2 = y1 * Math.cos(pitch) - seat.z * Math.sin(pitch);
+    const z2 = y1 * Math.sin(pitch) + seat.z * Math.cos(pitch);
     const sin = Math.sin(pose.yaw);
     const cos = Math.cos(pose.yaw);
-    this.player.x = pose.x + seat.x * cos + seat.z * sin;
-    this.player.z = pose.z - seat.x * sin + seat.z * cos;
+    this.player.x = pose.x + x1 * cos + z2 * sin;
+    this.player.z = pose.z - x1 * sin + z2 * cos;
     this.player.yaw = pose.yaw;
-    this.player.footY = gy + RIDE_FLOOR_Y;
+    this.player.footY = gy + y2;
     this.player.yOff = 0;
     this.player.air = false;
   }

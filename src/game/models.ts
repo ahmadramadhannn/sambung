@@ -1,5 +1,13 @@
 import { Mat4, Mesh, Transform, type Texture } from 'ogl';
-import { isFourTrackStation, stationTrackCount, vehicleWheelZ, type LineDef, type LineMode, type StopInfo } from './transit';
+import {
+  TRACK_HALF_GAUGE,
+  isFourTrackStation,
+  stationTrackCount,
+  vehicleWheelZ,
+  type LineDef,
+  type LineMode,
+  type StopInfo,
+} from './transit';
 import type { CircleCollider, ColliderDef, DockDef, WarungDef } from './layout';
 import {
   GeoBuilder,
@@ -24,6 +32,76 @@ import { VIEW } from './worldMeta';
 import { addBikeGeos } from './characters';
 
 export const RIDE_FLOOR_Y = 0.86;
+
+function quadRaw(
+  a: [number, number, number],
+  b: [number, number, number],
+  c: [number, number, number],
+  d: [number, number, number],
+): RawGeo {
+  const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+  const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+  let nx = uy * vz - uz * vy;
+  let ny = uz * vx - ux * vz;
+  let nz = ux * vy - uy * vx;
+  const len = Math.hypot(nx, ny, nz) || 1;
+  nx /= len;
+  ny /= len;
+  nz /= len;
+  return {
+    pos: [...a, ...b, ...c, ...d],
+    nor: [nx, ny, nz, nx, ny, nz, nx, ny, nz, nx, ny, nz],
+    uv: [0, 0, 1, 0, 1, 1, 0, 1],
+    idx: [0, 1, 2, 0, 2, 3],
+  };
+}
+
+/** Extrudes a counter-clockwise XY profile along Z from z0 to z1 with flat outward normals. */
+function extrudeZ(profile: readonly (readonly [number, number])[], z0: number, z1: number): RawGeo {
+  const pos: number[] = [];
+  const nor: number[] = [];
+  const uv: number[] = [];
+  const idx: number[] = [];
+  const pushQuad = (
+    a: [number, number, number],
+    b: [number, number, number],
+    c: [number, number, number],
+    d: [number, number, number],
+  ) => {
+    const base = pos.length / 3;
+    const q = quadRaw(a, b, c, d);
+    for (let i = 0; i < 12; i++) pos.push(q.pos[i]);
+    for (let i = 0; i < 12; i++) nor.push(q.nor[i]);
+    for (let i = 0; i < 8; i++) uv.push(q.uv[i]);
+    idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+  };
+  const n = profile.length;
+  for (let i = 0; i < n; i++) {
+    const p = profile[i];
+    const q = profile[(i + 1) % n];
+    pushQuad([p[0], p[1], z0], [q[0], q[1], z0], [q[0], q[1], z1], [p[0], p[1], z1]);
+  }
+  for (let i = 1; i < n - 1; i++) {
+    const p0 = profile[0];
+    const pi = profile[i];
+    const pj = profile[i + 1];
+    const fBase = pos.length / 3;
+    for (const [x, y] of [p0, pi, pj]) {
+      pos.push(x, y, z1);
+      nor.push(0, 0, 1);
+      uv.push(0, 0);
+    }
+    idx.push(fBase, fBase + 1, fBase + 2);
+    const bBase = pos.length / 3;
+    for (const [x, y] of [p0, pj, pi]) {
+      pos.push(x, y, z0);
+      nor.push(0, 0, -1);
+      uv.push(0, 0);
+    }
+    idx.push(bBase, bBase + 1, bBase + 2);
+  }
+  return { pos, nor, uv, idx };
+}
 
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
   ctx.beginPath();
@@ -644,7 +722,6 @@ export interface VehicleCarRig {
 export interface VehicleRig {
   root: Transform;
   cars: VehicleCarRig[];
-  gangways: Transform[];
 }
 
 const LED_FADE = [VIEW.signFadeStart, VIEW.signFar];
@@ -777,51 +854,86 @@ export function buildVehicle(gfx: Gfx, line: LineDef): VehicleRig {
       }
     }
 
-    // roof deck, livery edge stripes, AC pods and an interior light strip
-    solidB.add(boxGeo(w + 0.03, 0.1, len), at(0, h - 0.1, 0), isTrain ? 0xdbe2ea : 0xf8fafc);
-    solidB.add(boxGeo(w - 0.1, 0.06, len - 0.3), at(0, h - 0.02, 0), isTrain ? 0xcbd5e1 : 0xe2e8f0);
+    // chamfered roof cap, livery edge stripes, AC pods and an interior light strip
+    const roofProfile: [number, number][] = [
+      [-w / 2 - 0.01, winTop - 0.01],
+      [w / 2 + 0.01, winTop - 0.01],
+      [w / 2 + 0.01, winTop + 0.2],
+      [w / 2 - 0.3, h + 0.03],
+      [-w / 2 + 0.3, h + 0.03],
+      [-w / 2 - 0.01, winTop + 0.2],
+    ];
+    solidB.add(extrudeZ(roofProfile, -len / 2, len / 2), undefined, isTrain ? 0xdbe2ea : 0xf8fafc);
     solidB.add(boxGeo(w * 0.3, 0.03, len * 0.6), at(0, h - 0.19, 0), 0xfff4cf, 0.7);
     for (const sx of [-1, 1]) {
-      solidB.add(boxGeo(0.09, 0.035, len - 0.8), at(sx * (w / 2 - 0.28), h + 0.015, 0), lc);
+      solidB.add(boxGeo(0.09, 0.03, len - 0.8), at(sx * (w / 2 - 0.42), h + 0.042, 0), lc);
     }
     for (const pz of [-len * 0.22, len * 0.22]) {
-      solidB.add(boxGeo(w * 0.56, 0.2, len * 0.2), at(0, h + 0.1, pz), 0xd3dae2);
-      solidB.add(boxGeo(w * 0.4, 0.035, len * 0.14), at(0, h + 0.215, pz), 0x8b95a3);
+      solidB.add(boxGeo(w * 0.56, 0.2, len * 0.2), at(0, h + 0.13, pz), 0xd3dae2);
+      solidB.add(boxGeo(w * 0.4, 0.035, len * 0.14), at(0, h + 0.245, pz), 0x8b95a3);
+    }
+
+    // telescoping gangway bellows merged into the trailing end of each non-lead car (no extra draw calls)
+    if (k > 0 && line.carGap > 0) {
+      const bh = winTop - 0.62;
+      const zc = -len / 2 - line.carGap * 0.5;
+      const depth = line.carGap + 0.24;
+      solidB.add(boxGeo(w * 0.66, bh, depth), at(0, 0.62 + bh / 2, zc), 0x2a3038);
+      for (const f of [-0.32, 0, 0.32]) {
+        solidB.add(boxGeo(w * 0.7, bh + 0.04, 0.07), at(0, 0.62 + bh / 2, zc + depth * f), 0x1d2229);
+      }
     }
 
     const zf = len / 2;
     if (k === 0) {
-      // nose: windshield, destination housing, headlights, grille, bumper and mirrors
-      const wsh = winTop - 1.22;
-      solidB.add(boxGeo(w - 0.2, winTop - 1.14 + 0.06, 0.06), at(0, (winTop + 1.14) / 2, zf - 0.02), 0x141a22);
-      solidB.add(boxGeo(w - 0.38, wsh, 0.05), at(0, 1.22 + wsh / 2, zf), GLASS_DARK);
+      // raked panoramic cab windshield, per-family nose fascia, destination housing, lights & mirrors
+      const noseExt = isTrain ? 0.55 : isMrt ? 0.36 : isLrt ? 0.46 : line.mode === 'tram' ? 0.48 : line.mode === 'angkot' ? 0.14 : 0.24;
+      const zFace = zf + noseExt;
+      const yBot = 1.2;
+      const zBot = zFace - 0.01;
+      const zTop = zf - 0.02;
+      const wb = w - 0.34;
+      const wt = w - 0.44;
+      // transparent windshield in glass shell so riders get an unobstructed view forward
+      glass.add(quadRaw([-wb / 2, yBot, zBot], [wb / 2, yBot, zBot], [wt / 2, winTop, zTop], [-wt / 2, winTop, zTop]));
+      for (const sx of [-1, 1]) {
+        solidB.add(
+          tubeGeo([sx * (wb / 2 + 0.02), yBot - 0.02, zBot - 0.02], [sx * (wt / 2 + 0.02), winTop + 0.01, zTop - 0.02], 0.045, 6),
+          at(0, 0, 0),
+          0x141a22,
+        );
+      }
+      solidB.add(boxGeo(wb + 0.1, 0.08, 0.1), at(0, yBot, zBot - 0.03), 0x141a22);
+      // interior dashboard console under windshield
+      solidB.add(boxGeo(w - 0.36, 0.26, 0.42), at(0, yBot - 0.14, zf + 0.04), 0x1b222c);
+
+      solidB.add(boxGeo(w - 0.12, 0.96, noseExt + 0.12), at(0, 0.72, zFace - (noseExt + 0.12) / 2), isTrain ? 0x1e293b : lc);
       solidB.add(boxGeo(1.74, 0.38, 0.09), at(0, winTop + (h - winTop) * 0.5, zf), 0x0a0d12);
       for (const sx of [-1, 1]) {
-        solidB.add(boxGeo(0.4, 0.17, 0.07), at(sx * (w / 2 - 0.42), 0.86, zf + 0.02), 0xfff6d8, 1.5);
-        solidB.add(boxGeo(0.13, 0.12, 0.05), at(sx * (w / 2 - 0.14), 0.86, zf + 0.01), 0xffa726, 0.7);
+        solidB.add(boxGeo(0.4, 0.17, 0.05), at(sx * (w / 2 - 0.4), 0.86, zFace + 0.015), 0xfff6d8, 1.5);
+        solidB.add(boxGeo(0.13, 0.12, 0.05), at(sx * (w / 2 - 0.15), 0.86, zFace + 0.015), 0xffa726, 0.7);
       }
-      solidB.add(boxGeo(0.72, 0.2, 0.05), at(0, 0.86, zf + 0.005), 0x1b2027);
-      solidB.add(boxGeo(w - 0.04, 0.24, 0.16), at(0, 0.54, zf + 0.01), 0x262c35);
+      solidB.add(boxGeo(w - 0.08, 0.24, 0.16), at(0, 0.42, zFace - 0.03), 0x262c35);
 
       if (isTrain) {
-        solidB.add(boxGeo(w - 0.16, 0.62, 0.42), at(0, 0.75, zf + 0.18, 0, -0.22), 0x1e293b);
-        solidB.add(boxGeo(w - 0.24, 0.18, 0.46), at(0, 0.96, zf + 0.2), 0xfbbf24);
-        solidB.add(boxGeo(w * 0.74, 0.3, 0.34), at(0, 0.26, zf + 0.22, 0, 0.38), 0x334155);
+        solidB.add(boxGeo(w - 0.3, 0.22, 0.05), at(0, 1.07, zFace + 0.01), 0xfbbf24);
+        solidB.add(boxGeo(w * 0.72, 0.3, 0.34), at(0, 0.24, zFace - 0.1, 0, 0.35), 0x334155);
         solidB.add(boxGeo(0.46, 0.2, 0.1), at(0, h - 0.12, zf + 0.03), 0xfff6d8, 1.9);
-      } else if (isMrt) {
-        solidB.add(boxGeo(w - 0.22, 0.48, 0.3), at(0, 0.7, zf + 0.12, 0, -0.18), lc);
-        solidB.add(boxGeo(w * 0.65, 0.08, 0.1), at(0, 1.06, zf + 0.08), 0x7dd3fc, 1.4);
+      } else if (isMrt || isLrt || line.mode === 'tram') {
+        solidB.add(boxGeo(w * 0.62, 0.05, 0.04), at(0, 1.08, zFace + 0.012), 0x7dd3fc, 1.3);
+        solidB.add(boxGeo(w - 0.14, 0.07, 0.03), at(0, 0.66, zFace + 0.01), isMrt ? lc : 0x1e293b);
+      } else {
+        solidB.add(boxGeo(0.72, 0.2, 0.04), at(0, 0.74, zFace + 0.012), 0x1b2027);
       }
 
-      if (!rail) {
-        for (const sx of [-1, 1]) {
-          solidB.add(
-            tubeGeo([sx * (w / 2 - 0.04), winTop + 0.06, zf - 0.55], [sx * (w / 2 + 0.3), winTop - 0.02, zf - 0.02], 0.028, 5),
-            at(0, 0, 0),
-            0x1f2937,
-          );
-          solidB.add(boxGeo(0.08, 0.3, 0.16), at(sx * (w / 2 + 0.31), winTop - 0.04, zf + 0.06), 0x1f2937);
-        }
+      for (const sx of [-1, 1]) {
+        const mSpan = rail ? 0.2 : 0.28;
+        solidB.add(
+          tubeGeo([sx * (w / 2 - 0.06), winTop - 0.06, zBot - 0.12], [sx * (w / 2 + mSpan), winTop - 0.1, zBot + 0.06], 0.024, 5),
+          at(0, 0, 0),
+          0x1f2937,
+        );
+        solidB.add(boxGeo(0.08, 0.28, 0.15), at(sx * (w / 2 + mSpan + 0.02), winTop - 0.13, zBot + 0.09), 0x1f2937);
       }
     }
     if (k === line.cars - 1) {
@@ -838,10 +950,10 @@ export function buildVehicle(gfx: Gfx, line: LineDef): VehicleRig {
     }
 
     if ((line.mode === 'tram' || isLrt) && k === 0) {
-      addPantograph(0, h + 0.03);
+      addPantograph(0, h + 0.06);
     }
     if (isTrain && (k === 0 || k === 2)) {
-      addPantograph(0, h + 0.03);
+      addPantograph(0, h + 0.06);
     }
     if (line.mode === 'angkot' && k === 0) {
       const topY = h + 0.04;
@@ -857,23 +969,37 @@ export function buildVehicle(gfx: Gfx, line: LineDef): VehicleRig {
       }
     }
 
-    // bogies and wheels are static parts of the hull so a whole car renders in one draw call
+    // bogies, flanged rail wheels (gauge-matched) and road wheels merged into the hull: one draw call per car
     if (rail) {
+      const gauge = TRACK_HALF_GAUGE;
       for (const bz of [wheelZ, -wheelZ]) {
-        solidB.add(boxGeo(w * 0.78, 0.22, 2.2), at(0, 0.36, bz), 0x1e242c);
+        solidB.add(boxGeo(1.86, 0.2, 2.5), at(0, 0.43, bz), 0x1e242c);
+        for (const bx of [-0.78, 0.78]) {
+          solidB.add(boxGeo(0.14, 0.24, 1.9), at(bx, 0.42, bz), 0x2b333e);
+        }
         for (const wz of [-0.72, 0.72]) {
-          solidB.add(cylGeo(0.1, 0.1, 2.25, 8), trs(0, 0.38, bz + wz, 0, 1, 0, Math.PI / 2), 0x475569);
-          for (const sx of [-1.08, 1.08]) {
-            solidB.add(cylGeo(0.38, 0.38, 0.18, 14), trs(sx, 0.38, bz + wz, 0, 1, 0, Math.PI / 2), 0x94a3b8);
+          const az = bz + wz;
+          solidB.add(cylGeo(0.075, 0.075, gauge * 2, 8), trs(0, 0.38, az, 0, 1, 0, Math.PI / 2), 0x475569);
+          for (const s of [-1, 1]) {
+            const wx = s * gauge;
+            solidB.add(cylGeo(0.38, 0.38, 0.13, 16), trs(wx, 0.38, az, 0, 1, 0, Math.PI / 2), 0xb8c4d2);
+            solidB.add(
+              cylGeo(0.41, 0.41, 0.03, 16),
+              trs(wx - s * 0.08, 0.38, az, 0, 1, 0, Math.PI / 2),
+              0x64748b,
+            );
+            solidB.add(cylGeo(0.2, 0.2, 0.14, 10), trs(wx, 0.38, az, 0, 1, 0, Math.PI / 2), 0x334155);
           }
         }
       }
     } else {
+      const wr = line.mode === 'bus' ? 0.36 : 0.32;
       for (const sx of [-1, 1]) {
         for (const wz of [wheelZ, -wheelZ]) {
-          const wx = sx * (w / 2 - 0.1);
-          solidB.add(cylGeo(0.32, 0.32, 0.26, 14), trs(wx, 0.32, wz, 0, 1, 0, Math.PI / 2), 0x1c2027);
-          solidB.add(cylGeo(0.15, 0.15, 0.28, 10), trs(wx, 0.32, wz, 0, 1, 0, Math.PI / 2), 0x8d99a8);
+          const wx = sx * (w / 2 - 0.12);
+          solidB.add(cylGeo(wr, wr, 0.28, 16), trs(wx, wr, wz, 0, 1, 0, Math.PI / 2), 0x1c2027);
+          solidB.add(cylGeo(wr * 0.56, wr * 0.56, 0.3, 12), trs(wx, wr, wz, 0, 1, 0, Math.PI / 2), 0xcbd5e1);
+          solidB.add(cylGeo(wr * 0.24, wr * 0.24, 0.32, 8), trs(wx, wr, wz, 0, 1, 0, Math.PI / 2), 0x475569);
         }
       }
     }
@@ -890,22 +1016,7 @@ export function buildVehicle(gfx: Gfx, line: LineDef): VehicleRig {
     cars.push({ group: carGroup, glass: glassShell });
   }
 
-  const gangways: Transform[] = [];
-  if (line.cars > 1) {
-    const bh = winTop - 0.62;
-    for (let k = 0; k < line.cars - 1; k++) {
-      const gwB = new GeoBuilder();
-      gwB.add(boxGeo(w * 0.66, bh, line.carGap + 0.24), trs(0, 0.62 + bh / 2, 0), 0x2a3038);
-      gwB.add(boxGeo(w * 0.72, bh - 0.08, 0.14), trs(0, 0.62 + bh / 2, 0), 0x1d2229);
-      const gwMesh = solid(gfx, gwB.build(), 0xffffff, { castShadow: true });
-      setFade(gwMesh, gfx.lit, VEHICLE_FADE[0], VEHICLE_FADE[1]);
-      gwMesh.frustumCulled = true;
-      root.addChild(gwMesh);
-      gangways.push(gwMesh);
-    }
-  }
-
-  return { root, cars, gangways };
+  return { root, cars };
 }
 
 // ---------- static props (world-space geometry, merged per chunk by the city builder) ----------

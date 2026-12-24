@@ -23,8 +23,13 @@ import {
   FOUR_TRACK_ZONE_HALF,
   RAIL_TRACK_SPACING,
   TRACK_HALF_GAUGE,
+  atGradeRailTopY,
+  buildK1AltTrack,
+  buildM2AltTrack,
+  catenaryWireY,
   isFourTrackStation,
   type LineDef,
+  type PolyPath,
   type StopInfo,
   type VehicleSim,
 } from './transit';
@@ -197,7 +202,7 @@ const Y_ROAD = 0.03;
 const Y_DIRT = 0.036;
 const Y_CORRIDOR = 0.055;
 const Y_BIKE = 0.08;
-const Y_RAIL = 0.145;
+
 const Y_MARK = 0.132;
 const Y_PATH = WORLD.innerH + 0.016;
 
@@ -947,13 +952,26 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
     const T4 = FOUR_TRACK_TURNOUT_LEN;
     const Z4 = FOUR_TRACK_ZONE_HALF;
 
+    // Single I-profile rail from exact rail-center A to B; `topY` is the rail head top (wheel contact plane).
+    const addRailBar = (gb: GeoBuilder, ax: number, az: number, bx: number, bz: number, topY: number, color: number) => {
+      const dx = bx - ax;
+      const dz = bz - az;
+      const len = Math.hypot(dx, dz);
+      if (len < 0.05) return;
+      const yaw = Math.atan2(dx / len, dz / len);
+      const mx = (ax + bx) * 0.5;
+      const mz = (az + bz) * 0.5;
+      gb.add(boxGeo(0.075, 0.03, len + 0.14), trs(mx, topY - 0.015, mz, yaw), color);
+      gb.add(boxGeo(0.14, 0.018, len + 0.14), trs(mx, topY - 0.036, mz, yaw), color);
+    };
+
     const addSegTrack = (
       gb: GeoBuilder,
       ax: number,
       az: number,
       bx: number,
       bz: number,
-      y: number,
+      topY: number,
       color = 0xcbd5e1,
       halfGauge = gMrt,
     ) => {
@@ -963,11 +981,49 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       if (len < 0.05) return;
       const tx = dx / len;
       const tz = dz / len;
-      const yaw = Math.atan2(tx, tz);
-      const mx = (ax + bx) * 0.5;
-      const mz = (az + bz) * 0.5;
       for (const r of [-halfGauge, halfGauge]) {
-        gb.add(boxGeo(0.14, 0.08, len + 0.14), trs(mx + tz * r, y, mz - tx * r, yaw), color);
+        addRailBar(gb, ax + tz * r, az - tx * r, bx + tz * r, bz - tx * r, topY, color);
+      }
+    };
+
+    // Continuous track generated along a PolyPath (curves, fillets and turnouts match vehicle motion exactly)
+    const addPathTrack = (
+      gb: GeoBuilder,
+      path: PolyPath,
+      topY: number,
+      color = 0xcbd5e1,
+      offset = 0,
+      step = 2.2,
+      halfGauge = gMrt,
+    ) => {
+      const n = Math.max(8, Math.ceil(path.length / step));
+      for (let i = 0; i < n; i++) {
+        const a = path.pointAt((i / n) * path.length);
+        const b = path.pointAt(((i + 1) / n) * path.length);
+        for (const r of [-halfGauge, halfGauge]) {
+          const ro = offset + r;
+          addRailBar(gb, a.x + a.tz * ro, a.z - a.tx * ro, b.x + b.tz * ro, b.z - b.tx * ro, topY, color);
+        }
+      }
+    };
+
+    // Continuous bar (contact wire, third rail, deck slab, curb) sampled along a PolyPath
+    const addPathBar = (
+      gb: GeoBuilder,
+      path: PolyPath,
+      y: number,
+      color: number,
+      offset: number,
+      w: number,
+      h: number,
+      step = 4,
+      extend = 0.24,
+    ) => {
+      const n = Math.max(8, Math.ceil(path.length / step));
+      for (let i = 0; i < n; i++) {
+        const a = path.pointAt((i / n) * path.length);
+        const b = path.pointAt(((i + 1) / n) * path.length);
+        addSegBar(gb, a.x, a.z, b.x, b.z, offset, w, h, y, color, extend);
       }
     };
 
@@ -1057,23 +1113,6 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
 
     if (co.due()) await co.wait();
     const ringLine = lines.find((l) => l.id === 'm2');
-    const addPolylineBar = (
-      gb: GeoBuilder,
-      pts: readonly (readonly [number, number])[],
-      offset: number,
-      w: number,
-      h: number,
-      y: number,
-      color: number,
-      extend = 0.2,
-    ) => {
-      const n = pts.length;
-      for (let i = 0; i < n; i++) {
-        const [ax, az] = pts[i];
-        const [bx, bz] = pts[(i + 1) % n];
-        addSegBar(gb, ax, az, bx, bz, offset, w, h, y, color, extend);
-      }
-    };
 
     // Helper: add M1 (along Z) or L1 (along X) 2-track mainline + 4-track station rails + turnouts
     const addAxisMultiTrack = (
@@ -1098,7 +1137,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       // continuous double-track mainline
       for (const sgn of [-1, 1]) {
         seg(-364, 364, sgn * sp, sgn * sp);
-        if (includeThird) bar(-360, 360, sgn * (sp + gMrt + 0.3), railY + 0.025, 0xeab308);
+        if (includeThird) bar(-360, 360, sgn * (sp + gMrt + 0.3), railY - 0.01, 0xeab308);
       }
       // 4-track station outer express tracks + angled turnouts (wesel)
       for (const c of centers) {
@@ -1109,7 +1148,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
           seg(u0, u1, sgn * out, sgn * out);
           if (u0 - t0 > 3) seg(t0, u0, sgn * sp, sgn * out);
           if (t1 - u1 > 3) seg(u1, t1, sgn * out, sgn * sp);
-          if (includeThird) bar(u0, u1, sgn * (out + gMrt + 0.3), railY + 0.025, 0xeab308);
+          if (includeThird) bar(u0, u1, sgn * (out + gMrt + 0.3), railY - 0.01, 0xeab308);
         }
       }
       // subtle single scissor crossover outside 2-track L1 stations
@@ -1122,45 +1161,14 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       }
     };
 
-    // Helper: add M2 2-track loop + 4-track station sidings (expanding inward, offset < 0)
+    // Helper: add M2 Track 1 loop + CCW Track 2/4 path directly under the trains' motion paths
     const addRingMultiTrack = (gb: GeoBuilder, line: LineDef, railY: number, railColor: number, includeThird: boolean) => {
-      for (const off of [0, -spM2]) {
-        for (const r of [-gMrt, gMrt]) addPolylineBar(gb, line.pts, off + r, 0.14, 0.08, railY, railColor, 0.28);
-      }
+      const altPath = buildM2AltTrack(line).path;
+      addPathTrack(gb, line.poly, railY, railColor, 0, 2.0);
+      addPathTrack(gb, altPath, railY, railColor, 0, 2.0);
       if (includeThird) {
-        for (const r of [gMrt + 0.3, -spM2 - gMrt - 0.3]) {
-          addPolylineBar(gb, line.pts, r, 0.12, 0.09, railY + 0.025, 0xeab308, 0.28);
-        }
-      }
-      // 4-track hub stations on M2 straight legs: offsets -spM2*2 (-7.2) and -spM2*3 (-10.8)
-      for (const st of line.stops) {
-        if (!isFourTrackStation(st)) continue;
-        const { tx, tz } = { tx: st.tangentX, tz: st.tangentZ };
-        const nx = tz;
-        const nz = -tx;
-        const cx = st.px - tx * 4.2;
-        const cz = st.pz - tz * 4.2;
-        const hz = 10.5;
-        const tl = 10.5;
-        const pt = (along: number, off: number): [number, number] => [
-          cx + tx * along + nx * off,
-          cz + tz * along + nz * off,
-        ];
-        for (const off of [-spM2 * 2, -spM2 * 3]) {
-          const [ax, az] = pt(-hz, off);
-          const [bx, bz] = pt(hz, off);
-          addSegTrack(gb, ax, az, bx, bz, railY, railColor, gMrt);
-          const prevOff = off + spM2;
-          const [a0x, a0z] = pt(-hz - tl, prevOff);
-          const [b1x, b1z] = pt(hz + tl, prevOff);
-          addSegTrack(gb, a0x, a0z, ax, az, railY, railColor, gMrt);
-          addSegTrack(gb, bx, bz, b1x, b1z, railY, railColor, gMrt);
-        }
-        if (includeThird) {
-          const [ax, az] = pt(-hz, -spM2 * 3 - gMrt - 0.3);
-          const [bx, bz] = pt(hz, -spM2 * 3 - gMrt - 0.3);
-          addSegBar(gb, ax, az, bx, bz, 0, 0.12, 0.09, railY + 0.025, 0xeab308, 0.2);
-        }
+        addPathBar(gb, line.poly, railY - 0.01, 0xeab308, gMrt + 0.32, 0.12, 0.09, 3, 0.3);
+        addPathBar(gb, altPath, railY - 0.01, 0xeab308, -gMrt - 0.32, 0.12, 0.09, 3, 0.3);
       }
     };
 
@@ -1486,32 +1494,21 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
     const k1Rails = new GeoBuilder();
     const m2Rails = new GeoBuilder();
 
-    addAxisMultiTrack(mrtRails, 'z', Y_RAIL, 0xcbd5e1, false);
-    addAxisMultiTrack(lrtRails, 'x', Y_RAIL, 0xcbd5e1, false);
-    if (ringLine) addRingMultiTrack(m2Rails, ringLine, Y_RAIL, 0xcbd5e1, true);
+    addAxisMultiTrack(mrtRails, 'z', atGradeRailTopY('mrt'), 0xcbd5e1, false);
+    addAxisMultiTrack(lrtRails, 'x', atGradeRailTopY('lrt'), 0xcbd5e1, false);
+    if (ringLine) addRingMultiTrack(m2Rails, ringLine, atGradeRailTopY('mrt'), 0xcbd5e1, true);
 
-    // K1 outer commuter rail: continuous 2-track mainline + corner transitions
-    for (const r of [-gMrt, gMrt]) {
-      // North leg (track 1: -415, track 2: -418.8)
-      k1Rails.add(boxGeo(1032.4, 0.08, 0.14), trs(100, Y_RAIL, -415 + r));
-      k1Rails.add(boxGeo(1006, 0.08, 0.14), trs(100, Y_RAIL, -415 - spK1 + r));
-      // South leg (track 1: 415, track 2: 411.2)
-      k1Rails.add(boxGeo(1032.4, 0.08, 0.14), trs(100, Y_RAIL, 415 + r));
-      k1Rails.add(boxGeo(1024.8, 0.08, 0.14), trs(100, Y_RAIL, 415 - spK1 + r));
-      // West leg (track 1: -415, track 2: -411.2)
-      k1Rails.add(boxGeo(0.14, 0.08, 830), trs(-415 + r, Y_RAIL, 0));
-      k1Rails.add(boxGeo(0.14, 0.08, 811.2), trs(-415 + spK1 + r, Y_RAIL, 5.6));
-      // East leg (track 1: 615, track 2: 611.2)
-      k1Rails.add(boxGeo(0.14, 0.08, 830), trs(615 + r, Y_RAIL, 0));
-      k1Rails.add(boxGeo(0.14, 0.08, 811.2), trs(615 - spK1 + r, Y_RAIL, 5.6));
-    }
-    // NW & NE angled turnout connectors linking North track 2 (-418.8) into West/East track 2
-    addSegTrack(k1Rails, -411.2, -400, -403, -418.8, Y_RAIL, 0xcbd5e1, gMrt);
-    addSegTrack(k1Rails, 611.2, -400, 603, -418.8, Y_RAIL, 0xcbd5e1, gMrt);
-
-    // K1 4-track station outer tracks (+2 extra tracks away from station house) & turnouts + Platform 2
-    const k1ExtraPlatform = new SpatialBuilder(90);
+    // K1 commuter rails traced directly along Track 1 and Track 2/4 motion paths
     const k1LineForHubs = lines.find((l) => l.id === 'k1');
+    const k1Alt = k1LineForHubs ? buildK1AltTrack(k1LineForHubs) : null;
+    const k1TopY = atGradeRailTopY('train');
+    if (k1LineForHubs && k1Alt) {
+      addPathTrack(k1Rails, k1LineForHubs.poly, k1TopY, 0xcbd5e1, 0, 2.4);
+      addPathTrack(k1Rails, k1Alt.path, k1TopY, 0xcbd5e1, 0, 2.4);
+    }
+
+    // K1 4-track hub station zone metadata (used by catenary gantries) + Platform 2
+    const k1ExtraPlatform = new SpatialBuilder(90);
     const k1HubZones: { axis: 'x' | 'z'; fixed: number; u0: number; u1: number; dir: number; t0: number; t1: number }[] = [
       // Stasiun Utara (x=30, z=-415, expands north -z). West throat stops before crossing at x=0!
       { axis: 'x', fixed: -415, u0: 15, u1: 39, dir: -1, t0: 6, t1: 50 },
@@ -1520,21 +1517,6 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       // Harapan Barat (x=-415, z=-32, expands east +x)
       { axis: 'z', fixed: -415, u0: -45, u1: -19, dir: 1, t0: -57, t1: -7 },
     ];
-    for (const hz of k1HubZones) {
-      for (const idx of [2, 3]) {
-        const off = hz.dir * spK1 * idx;
-        const prevOff = hz.dir * spK1 * (idx - 1);
-        if (hz.axis === 'x') {
-          addSegTrack(k1Rails, hz.u0, hz.fixed + off, hz.u1, hz.fixed + off, Y_RAIL, 0xcbd5e1, gMrt);
-          addSegTrack(k1Rails, hz.t0, hz.fixed + prevOff, hz.u0, hz.fixed + off, Y_RAIL, 0xcbd5e1, gMrt);
-          addSegTrack(k1Rails, hz.u1, hz.fixed + off, hz.t1, hz.fixed + prevOff, Y_RAIL, 0xcbd5e1, gMrt);
-        } else {
-          addSegTrack(k1Rails, hz.fixed + off, hz.u0, hz.fixed + off, hz.u1, Y_RAIL, 0xcbd5e1, gMrt);
-          addSegTrack(k1Rails, hz.fixed + prevOff, hz.t0, hz.fixed + off, hz.u0, Y_RAIL, 0xcbd5e1, gMrt);
-          addSegTrack(k1Rails, hz.fixed + off, hz.u1, hz.fixed + prevOff, hz.t1, Y_RAIL, 0xcbd5e1, gMrt);
-        }
-      }
-    }
     // Build FULL Peron 2 + walkable JPO Skybridge across ALL 9 K1 commuter stations (both 2-track and 4-track!)
     const k1SkybridgeGb = new SpatialBuilder(90);
     if (k1LineForHubs) {
@@ -1762,7 +1744,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
           }
           gb.add(boxGeo(19.2, 0.6, 1.35), trs(0, deckY - 0.8, mid), pierCol);
         }
-        addAxisMultiTrack(gb, 'z', deckY + 0.05, 0xe2e8f0, true);
+        addAxisMultiTrack(gb, 'z', railY, 0xe2e8f0, true);
       } else {
         // L1 double-track viaduct deck (6.8 m wide) at top grade
         gb.add(boxGeo(740, 0.72, 6.8), trs(0, deckY - 0.36, 0), conc);
@@ -1774,7 +1756,8 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
           gb.add(boxGeo(1.35, 0.55, 6.6), trs(x, deckY - 0.78, 0), pierCol);
         }
         // Widened 4-track L1 station decks (19.2 m wide)
-        const wireY = deckY + 4.22;
+        const l1CarH = lines.find((l) => l.id === 'lrt')?.carH ?? 3.3;
+        const wireY = catenaryWireY(l1CarH, railY);
         for (const xc of lrt4Centers) {
           const len = (Z4 + 2) * 2;
           gb.add(boxGeo(len, 0.72, 19.2), trs(xc, deckY - 0.36, 0), conc);
@@ -1790,7 +1773,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
             gb.add(boxGeo(0.18, 0.16, 18.9), trs(mx, deckY + 5.13, 0), 0x64748b);
           }
         }
-        addAxisMultiTrack(gb, 'x', deckY + 0.05, 0xe2e8f0, false);
+        addAxisMultiTrack(gb, 'x', railY, 0xe2e8f0, false);
         // Elevated L1 double-track overhead catenary: twin contact wires
         for (const sz of [-spLrt, spLrt]) gb.add(boxGeo(720, 0.04, 0.04), trs(0, wireY, sz), 0x334155);
         for (let x = -333; x <= 333; x += 44) {
@@ -1798,7 +1781,8 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
           if (Math.abs(Math.abs(x) - 180) < 16 || Math.abs(Math.abs(x) - 300) < 12 || Math.abs(x) < 30) continue;
           for (const sz of [-3.25, 3.25]) gb.add(boxGeo(0.16, 5.2, 0.16), trs(x, deckY + 2.6, sz), 0x475569);
           gb.add(boxGeo(0.16, 0.14, 6.7), trs(x, deckY + 5.13, 0), 0x64748b);
-          for (const wz of [-spLrt, spLrt]) gb.add(cylGeo(0.04, 0.04, 0.88, 6), trs(x, wireY + 0.46, wz), 0x94a3b8);
+          const dropLen = deckY + 5.13 - wireY;
+          for (const wz of [-spLrt, spLrt]) gb.add(cylGeo(0.04, 0.04, dropLen, 6), trs(x, wireY + dropLen / 2, wz), 0x94a3b8);
         }
       }
       for (const stop of stops) {
@@ -1809,6 +1793,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
 
     const buildSubwayGalleries = (axis: 'z' | 'x', accentHex: number) => {
       const gb = new SpatialBuilder(90);
+      const l1GalleryWireY = catenaryWireY(lines.find((l) => l.id === 'lrt')?.carH ?? 3.3, atGradeRailTopY('lrt'));
       const segs = axis === 'z' ? MRT_GALLERY_SEGMENTS : LRT_GALLERY_SEGMENTS;
       const wallOff = axis === 'z' ? 3.95 : 3.75;
       const roofW = wallOff * 2 + 0.45;
@@ -1829,7 +1814,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
           gb.add(boxGeo(Math.max(4, len - 2), 0.14, roofW - 2.2), trs(mid, 4.97, 0), 0x4d7c43);
           gb.add(boxGeo(1.1, 0.55, roofW + 0.15), trs(a, 4.75, 0), accentHex);
           gb.add(boxGeo(1.1, 0.55, roofW + 0.15), trs(b, 4.75, 0), accentHex);
-          for (const wz of [-spLrt, spLrt]) gb.add(boxGeo(len, 0.04, 0.04), trs(mid, 4.25, wz), 0x334155);
+          for (const wz of [-spLrt, spLrt]) gb.add(boxGeo(len, 0.04, 0.04), trs(mid, l1GalleryWireY, wz), 0x334155);
         }
       }
       const m = solid(gfx, gb.build(), 0xffffff, { castShadow: false });
@@ -1842,10 +1827,10 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       const gb = new SpatialBuilder(90);
       const conc = 0xcbd5e1;
       const pierCol = 0x94a3b8;
-      // Double-track loop deck (8.2 m wide, centered at offset -1.8)
-      addPolylineBar(gb, line.pts, -spM2 * 0.5, 8.2, 0.72, deckY - 0.36, conc, 0.55);
-      addPolylineBar(gb, line.pts, 2.25, 0.24, 0.78, deckY + 0.36, accentHex, 0.45);
-      addPolylineBar(gb, line.pts, -spM2 - 2.25, 0.24, 0.78, deckY + 0.36, accentHex, 0.45);
+      // Double-track loop deck (8.2 m wide, centered at offset -1.8) following filleted loop curves
+      addPathBar(gb, line.poly, deckY - 0.36, conc, -spM2 * 0.5, 8.2, 0.72, 3, 0.6);
+      addPathBar(gb, line.poly, deckY + 0.36, accentHex, 2.25, 0.24, 0.78, 3, 0.5);
+      addPathBar(gb, line.poly, deckY + 0.36, accentHex, -spM2 - 2.25, 0.24, 0.78, 3, 0.5);
       // 4-track widened viaduct slabs & secondary inner canopy platforms at M2 hubs
       for (const st of line.stops) {
         if (!isFourTrackStation(st)) continue;
@@ -1871,7 +1856,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         }
         gb.add(boxGeo(1.0, deckY - 0.5, 1.0), trs(cx - nx * 9.5, (deckY - 0.5) / 2, cz - nz * 9.5, yaw), pierCol);
       }
-      addRingMultiTrack(gb, line, deckY + 0.05, 0xe2e8f0, true);
+      addRingMultiTrack(gb, line, railY, 0xe2e8f0, true);
       const L = line.length;
       for (let s = 0; s < L; s += 25) {
         const p = line.poly.pointAt(s);
@@ -2286,7 +2271,6 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       if (!items.length) return null;
       // sleepers sit flush on the ballast, so only their upward face is ever visible
       const tieGeo = planeXZ(2.75, 0.3);
-      for (let i = 1; i < tieGeo.pos.length; i += 3) tieGeo.pos[i] += 0.035;
       const tieData = makeInstanced(gl, tieGeo, items.length, true);
       items.forEach((t, i) => {
         tieData.setMatrix(i, t.m);
@@ -2309,79 +2293,46 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       });
     const mrtTies: { m: Mat4; color: number }[] = [];
     const lrtTies: { m: Mat4; color: number }[] = [];
+    const atTieY = atGradeRailTopY('mrt') - 0.04;
     for (let t = -362; t <= 362; t += 2.6) {
       if (Math.abs(t) > 10) {
         for (const sgn of [-1, 1]) {
-          mrtTies.push({ m: trs(sgn * spMrt, 0.085, t, 0), color: 0x94a3b8 });
-          lrtTies.push({ m: trs(t, 0.085, sgn * spLrt, Math.PI / 2), color: 0x94a3b8 });
+          mrtTies.push({ m: trs(sgn * spMrt, atTieY, t, 0), color: 0x94a3b8 });
+          lrtTies.push({ m: trs(t, atTieY, sgn * spLrt, Math.PI / 2), color: 0x94a3b8 });
         }
       }
     }
     for (const zc of mrt4Centers) {
       const [z0, z1] = clampZone(zc, Z4, 358);
       for (let t = z0; t <= z1; t += 2.8) {
-        for (const sgn of [-1, 1]) mrtTies.push({ m: trs(sgn * outMrt, 0.085, t, 0), color: 0x94a3b8 });
+        for (const sgn of [-1, 1]) mrtTies.push({ m: trs(sgn * outMrt, atTieY, t, 0), color: 0x94a3b8 });
       }
     }
     for (const xc of lrt4Centers) {
       for (let t = xc - Z4; t <= xc + Z4; t += 2.8) {
-        for (const sgn of [-1, 1]) lrtTies.push({ m: trs(t, 0.085, sgn * outLrt, Math.PI / 2), color: 0x94a3b8 });
+        for (const sgn of [-1, 1]) lrtTies.push({ m: trs(t, atTieY, sgn * outLrt, Math.PI / 2), color: 0x94a3b8 });
       }
     }
     mrtTiesMesh = buildTies(mrtTies)!;
     lrtTiesMesh = buildTies(lrtTies)!;
     const m2Ties: { m: Mat4; color: number }[] = [];
     if (ringLine) {
-      for (let s = 0; s < ringLine.length; s += 2.8) {
-        const p = ringLine.poly.pointAt(s);
-        const yaw = Math.atan2(p.tx, p.tz);
-        for (const off of [0, -spM2]) {
-          m2Ties.push({ m: trs(p.x + p.tz * off, 0.085, p.z - p.tx * off, yaw), color: 0x94a3b8 });
-        }
-      }
-      for (const st of ringLine.stops) {
-        if (!isFourTrackStation(st)) continue;
-        const yaw = Math.atan2(st.tangentX, st.tangentZ);
-        for (let along = -14; along <= 6; along += 2.8) {
-          for (const off of [-spM2 * 2, -spM2 * 3]) {
-            m2Ties.push({
-              m: trs(st.px + st.tangentX * along + st.tangentZ * off, 0.085, st.pz + st.tangentZ * along - st.tangentX * off, yaw),
-              color: 0x94a3b8,
-            });
-          }
+      const paths = [ringLine.poly, buildM2AltTrack(ringLine).path];
+      for (const pth of paths) {
+        for (let s = 0; s < pth.length; s += 2.8) {
+          const p = pth.pointAt(s);
+          m2Ties.push({ m: trs(p.x, atTieY, p.z, Math.atan2(p.tx, p.tz)), color: 0x94a3b8 });
         }
       }
     }
     m2TiesMesh = buildTies(m2Ties)!;
     const k1Ties: { m: Mat4; color: number }[] = [];
-    for (let x = -402; x <= 602; x += 2.4) {
-      if (!nearX(x, -415)) {
-        k1Ties.push({ m: trs(x, 0.085, -415, Math.PI / 2), color: 0x5c402c });
-        k1Ties.push({ m: trs(x, 0.085, -415 - spK1, Math.PI / 2), color: 0x5c402c });
-      }
-    }
-    for (let x = -411; x <= 611; x += 2.4) {
-      if (!nearX(x, 415)) {
-        k1Ties.push({ m: trs(x, 0.085, 415, Math.PI / 2), color: 0x5c402c });
-        k1Ties.push({ m: trs(x, 0.085, 415 - spK1, Math.PI / 2), color: 0x5c402c });
-      }
-    }
-    for (let z = -399; z <= 411; z += 2.4) {
-      if (!nearX(-415, z)) {
-        k1Ties.push({ m: trs(-415, 0.085, z, 0), color: 0x5c402c });
-        k1Ties.push({ m: trs(-415 + spK1, 0.085, z, 0), color: 0x5c402c });
-      }
-      if (!nearX(615, z)) {
-        k1Ties.push({ m: trs(615, 0.085, z, 0), color: 0x5c402c });
-        k1Ties.push({ m: trs(615 - spK1, 0.085, z, 0), color: 0x5c402c });
-      }
-    }
-    for (const hz of k1HubZones) {
-      for (const idx of [2, 3]) {
-        const off = hz.dir * spK1 * idx;
-        for (let u = hz.u0; u <= hz.u1; u += 2.4) {
-          if (hz.axis === 'x') k1Ties.push({ m: trs(u, 0.085, hz.fixed + off, Math.PI / 2), color: 0x5c402c });
-          else k1Ties.push({ m: trs(hz.fixed + off, 0.085, u, 0), color: 0x5c402c });
+    if (k1LineForHubs && k1Alt) {
+      for (const pth of [k1LineForHubs.poly, k1Alt.path]) {
+        for (let s = 0; s < pth.length; s += 2.4) {
+          const p = pth.pointAt(s);
+          if (nearX(p.x, p.z)) continue;
+          k1Ties.push({ m: trs(p.x, k1TopY - 0.04, p.z, Math.atan2(p.tx, p.tz)), color: 0x5c402c });
         }
       }
     }
@@ -2390,7 +2341,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
 
     // Overhead catenary masts & contact wires: widened portals for 2-track mainlines & 4-track hubs
     const k1Cat = new SpatialBuilder(90);
-    const k1WireY = 4.95;
+    const k1WireY = catenaryWireY(k1LineForHubs?.carH ?? 3.85, k1TopY);
     const mastH = 5.4;
     const addWidePortal = (
       gb: GeoBuilder,
@@ -2433,36 +2384,25 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         addWidePortal(k1Cat, 615, z, 0, k1WireY, mastH, -spK1 - 2.35, 2.35, [-spK1, 0]);
       }
     }
-    // 4-track wide catenary gantries & outer contact wires at K1 hub stations
+    // 4-track wide catenary gantries at K1 hub stations (Track 1, Track 2 & Track 4 contact drops)
     for (const hz of k1HubZones) {
       const spanMin = hz.dir > 0 ? -2.35 : -spK1 * 3 - 2.35;
       const spanMax = hz.dir > 0 ? spK1 * 3 + 2.35 : 2.35;
-      const wires = [0, hz.dir * spK1, hz.dir * spK1 * 2, hz.dir * spK1 * 3];
+      const wires = [0, hz.dir * spK1, hz.dir * spK1 * 3];
       for (const u of [hz.u0 + 2, hz.u1 - 2]) {
         if (hz.axis === 'x') addWidePortal(k1Cat, u, hz.fixed, Math.PI / 2, k1WireY, mastH, spanMin, spanMax, wires.map((w) => -w));
         else addWidePortal(k1Cat, hz.fixed, u, 0, k1WireY, mastH, spanMin, spanMax, wires);
       }
-      for (const idx of [2, 3]) {
-        const off = hz.dir * spK1 * idx;
-        const len = hz.u1 - hz.u0 + 8;
-        const mid = (hz.u0 + hz.u1) * 0.5;
-        if (hz.axis === 'x') k1Cat.add(boxGeo(len, 0.04, 0.04), trs(mid, k1WireY, hz.fixed + off), 0x334155);
-        else k1Cat.add(boxGeo(0.04, 0.04, len), trs(hz.fixed + off, k1WireY, mid), 0x334155);
-      }
     }
-    // K1 double-track mainline contact wires
-    k1Cat.add(boxGeo(1030, 0.04, 0.04), trs(100, k1WireY, -415), 0x334155);
-    k1Cat.add(boxGeo(1006, 0.04, 0.04), trs(100, k1WireY, -415 - spK1), 0x334155);
-    k1Cat.add(boxGeo(1030, 0.04, 0.04), trs(100, k1WireY, 415), 0x334155);
-    k1Cat.add(boxGeo(1024, 0.04, 0.04), trs(100, k1WireY, 415 - spK1), 0x334155);
-    k1Cat.add(boxGeo(0.04, 0.04, 830), trs(-415, k1WireY, 0), 0x334155);
-    k1Cat.add(boxGeo(0.04, 0.04, 811), trs(-415 + spK1, k1WireY, 5.6), 0x334155);
-    k1Cat.add(boxGeo(0.04, 0.04, 830), trs(615, k1WireY, 0), 0x334155);
-    k1Cat.add(boxGeo(0.04, 0.04, 811), trs(615 - spK1, k1WireY, 5.6), 0x334155);
+    // K1 contact wires traced along both running paths so pantographs stay under wire on curves & turnouts
+    if (k1LineForHubs && k1Alt) {
+      addPathBar(k1Cat, k1LineForHubs.poly, k1WireY, 0x334155, 0, 0.04, 0.04, 6, 0.4);
+      addPathBar(k1Cat, k1Alt.path, k1WireY, 0x334155, 0, 0.04, 0.04, 6, 0.4);
+    }
     spatialSolid(k1Cat, 0xffffff, { castShadow: false });
 
     const l1Cat = new SpatialBuilder(90);
-    const l1WireY = 4.25;
+    const l1WireY = catenaryWireY(lines.find((l) => l.id === 'lrt')?.carH ?? 3.3, atGradeRailTopY('lrt'));
     for (let x = -345; x <= 345; x += 44) {
       if (
         Math.abs(x) < 28 ||
@@ -2482,6 +2422,38 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
     }
     for (const sgn of [-1, 1]) l1Cat.add(boxGeo(720, 0.04, 0.04), trs(0, l1WireY, sgn * spLrt), 0x334155);
     lrtCatenaryMesh = spatialSolid(l1Cat, 0xffffff, { castShadow: false });
+
+    // T1 tramway: permanent paved track band + embedded rails + overhead contact wire & cantilever poles
+    const tramLine = lines.find((l) => l.id === 'tram');
+    if (tramLine) {
+      const tramTopY = atGradeRailTopY('tram');
+      const trackGb = new GeoBuilder();
+      addPathBar(trackGb, tramLine.poly, (tramTopY - 0.045) * 0.5, 0x9aa1ab, 0, 3.5, tramTopY - 0.045, 2.2, 0.4);
+      addPathTrack(trackGb, tramLine.poly, tramTopY, 0xe2e8f0, 0, 2.0);
+      const tramTrackMesh = solid(gfx, trackGb.build(), 0xffffff, { castShadow: false });
+      tramTrackMesh.renderOrder = 4;
+      scene.addChild(tramTrackMesh);
+
+      const tramCat = new SpatialBuilder(90);
+      const tWireY = catenaryWireY(tramLine.carH, tramTopY);
+      addPathBar(tramCat, tramLine.poly, tWireY, 0x334155, 0, 0.04, 0.04, 5, 0.35);
+      const poleStep = 32;
+      let pIdx = 0;
+      for (let s = 8; s < tramLine.poly.length; s += poleStep, pIdx++) {
+        const p = tramLine.poly.pointAt(s);
+        if (tramLine.stops.some((st) => Math.hypot(st.px - p.x, st.pz - p.z) < 13)) continue;
+        const side = pIdx % 2 === 0 ? 1 : -1;
+        const off = side * 6.2;
+        const bx = p.x + p.tz * off;
+        const bz = p.z - p.tx * off;
+        const yaw = Math.atan2(p.tx, p.tz);
+        tramCat.add(boxGeo(0.2, 5.5, 0.2), trs(bx, 2.75, bz, yaw), 0x475569);
+        tramCat.add(boxGeo(Math.abs(off) + 0.15, 0.12, 0.12), trs(p.x + p.tz * off * 0.5, 5.3, p.z - p.tx * off * 0.5, yaw), 0x64748b);
+        const drop = 5.24 - tWireY;
+        tramCat.add(cylGeo(0.04, 0.04, drop, 6), trs(p.x, tWireY + drop / 2, p.z), 0x94a3b8);
+      }
+      spatialSolid(tramCat, 0xffffff, { castShadow: false });
+    }
   }
 
   {

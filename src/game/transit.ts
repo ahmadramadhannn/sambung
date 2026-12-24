@@ -45,6 +45,16 @@ export interface LineDef {
   vehicleCount: number;
   phases: number[];
   poly: PolyPath;
+  /** service acceleration m/s² */
+  accel: number;
+  /** service braking m/s² */
+  decel: number;
+  /** top speed on open track m/s (higher than legacy constant speed to offset accel/brake time) */
+  cruiseSpeed: number;
+  /** comfortable lateral acceleration m/s² used for curve speed limits */
+  latAccel: number;
+  /** minimum curve speed m/s */
+  curveMinSpeed: number;
 }
 
 export class PolyPath {
@@ -142,6 +152,24 @@ interface LineConfig {
   cornerRadius?: number;
 }
 
+interface MotionSpec {
+  accel: number;
+  decel: number;
+  cruiseFactor: number;
+  latAccel: number;
+  curveMinRatio: number;
+}
+
+const LINE_MOTION: Record<string, MotionSpec> = {
+  mrt: { accel: 16, decel: 20.5, cruiseFactor: 1.24, latAccel: 22, curveMinRatio: 0.45 },
+  m2: { accel: 17, decel: 22, cruiseFactor: 1.33, latAccel: 34, curveMinRatio: 0.48 },
+  lrt: { accel: 13, decel: 16.5, cruiseFactor: 1.26, latAccel: 20, curveMinRatio: 0.45 },
+  k1: { accel: 11, decel: 14.5, cruiseFactor: 1.19, latAccel: 28, curveMinRatio: 0.5 },
+  tram: { accel: 5.5, decel: 7, cruiseFactor: 1.2, latAccel: 6.5, curveMinRatio: 0.45 },
+  bus: { accel: 8, decel: 10, cruiseFactor: 1.18, latAccel: 8, curveMinRatio: 0.45 },
+  angkot: { accel: 8.5, decel: 11, cruiseFactor: 1.09, latAccel: 8, curveMinRatio: 0.45 },
+};
+
 export function vehicleWheelZ(mode: LineMode, len: number): number {
   return mode === 'angkot' ? len / 2 - 1.55 : len / 2 - 2.4;
 }
@@ -195,6 +223,7 @@ function slug(s: string): string {
 }
 
 function buildLine(cfg: LineConfig): LineDef {
+  const motion = LINE_MOTION[cfg.id] ?? LINE_MOTION[cfg.mode] ?? LINE_MOTION.bus;
   const pts = cfg.isLoop && cfg.cornerRadius ? filletLoop(cfg.pts, cfg.cornerRadius) : cfg.pts;
   const poly = new PolyPath(pts);
   const stops: StopInfo[] = cfg.stopSpecs.map((sp) => {
@@ -248,6 +277,11 @@ function buildLine(cfg: LineConfig): LineDef {
     vehicleCount: cfg.vehicleCount,
     phases: cfg.phases,
     poly,
+    accel: motion.accel,
+    decel: motion.decel,
+    cruiseSpeed: cfg.speed * motion.cruiseFactor,
+    latAccel: motion.latAccel,
+    curveMinSpeed: cfg.speed * motion.curveMinRatio,
   };
 }
 
@@ -276,9 +310,22 @@ export function elevatedRailY(lineId: string): number {
   return ELEVATED_RAIL_Y.mrt;
 }
 
+/** Top of the running rail head at ground level (wheel tread contact height in vehicle local Y). */
+export function atGradeRailTopY(mode: LineMode): number {
+  return mode === 'train' ? 0.14 : 0.1;
+}
+
+/**
+ * Contact wire center height so the pantograph strip sits flush against the underside of the wire.
+ * Collector strip top in car local space is (h + 0.06) + 0.8425; wire half-thickness is 0.02.
+ */
+export function catenaryWireY(carH: number, railTopY: number): number {
+  return railTopY + carH + 0.9225;
+}
+
 export type TrackCount = 2 | 4;
 
-/** Visual half-gauge of one rail track (matches bogie wheel centres at ±1.08 m). */
+/** Visual half-gauge of one rail track (matches bogie wheel centres at ±TRACK_HALF_GAUGE m). */
 export const TRACK_HALF_GAUGE = 1.05;
 
 /** Center-to-center spacing between adjacent parallel tracks per rail line. */
@@ -711,6 +758,7 @@ function buildK1(): LineDef {
     carH: 3.85,
     vehicleCount: 4,
     phases: [0.04, 0.29, 0.54, 0.79],
+    cornerRadius: 26,
   });
 }
 
@@ -728,6 +776,8 @@ export interface CarRigPose {
   fz: number;
   rx: number;
   rz: number;
+  pitch: number;
+  roll: number;
 }
 
 export interface AltTrackStop {
@@ -797,7 +847,7 @@ export function buildK1AltTrack(k1Line: LineDef): AltTrackDef {
     [15, -418.8 - sp * 2],
     [6, -418.8],
   ];
-  const path = new PolyPath(pts);
+  const path = new PolyPath(filletLoop(pts, 18, 8));
   const stops = buildAltStops(k1Line, path, (st) => 4.5 + (isFourTrackStation(st) ? sp * 3 : sp) + 3.1);
   return { lineId: 'k1', path, stops, phases: [0.16, 0.41, 0.66, 0.91] };
 }
@@ -851,11 +901,52 @@ export function buildM2AltTrack(m2Line: LineDef): AltTrackDef {
   return { lineId: 'm2', path, stops, phases: [0.22, 0.56, 0.89] };
 }
 
+const curveTableCache = new WeakMap<PolyPath, Float32Array>();
+
+function wrapPi(a: number): number {
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+/**
+ * Precomputed arc-length curve speed-limit table (2 m samples, braking-propagated backwards).
+ * Computed once per path so per-frame physics only does a single array lookup.
+ */
+function curveSpeedTable(line: LineDef, path: PolyPath): Float32Array {
+  const cached = curveTableCache.get(path);
+  if (cached) return cached;
+  const L = path.length;
+  const N = Math.max(8, Math.ceil(L / 2));
+  const ds = L / N;
+  const v = new Float32Array(N);
+  const vMax = line.cruiseSpeed * 1.12;
+  for (let i = 0; i < N; i++) {
+    const s = i * ds;
+    const a = path.pointAt(s - 4);
+    const b = path.pointAt(s + 4);
+    const dAng = Math.abs(wrapPi(Math.atan2(b.tx, b.tz) - Math.atan2(a.tx, a.tz)));
+    const kappa = dAng > 1.4 ? 0 : dAng / 8;
+    v[i] = Math.max(line.curveMinSpeed, Math.min(vMax, Math.sqrt(line.latAccel / Math.max(kappa, 1e-4))));
+  }
+  const brakeStep = 2 * line.decel * 0.85 * ds;
+  for (let i = 0; i < N * 2; i++) {
+    const idx = i % N;
+    const nxt = (idx + 1) % N;
+    v[idx] = Math.min(v[idx], Math.sqrt(v[nxt] * v[nxt] + brakeStep));
+  }
+  curveTableCache.set(path, v);
+  return v;
+}
+
 export class VehicleSim {
   readonly line: LineDef;
   readonly altTrack: AltTrackDef | null;
   readonly trackNumber: 1 | 2;
   s: number;
+  speed = 0;
+  /** smoothed longitudinal acceleration m/s² used for body pitch */
+  accelNow = 0;
   travelled = 0;
   dwell = 0;
   atStop: StopInfo | null = null;
@@ -884,7 +975,12 @@ export class VehicleSim {
     if (inService && this.offDuty) {
       this.offDuty = false;
     }
-    if (this.offDuty) return;
+    if (this.offDuty) {
+      this.speed = 0;
+      this.accelNow = 0;
+      return;
+    }
+    if (dt <= 0) return;
 
     const line = this.line;
     const path = this.activePath();
@@ -892,6 +988,8 @@ export class VehicleSim {
     const stopCount = this.altTrack ? this.altTrack.stops.length : line.stops.length;
     if (this.dwell > 0) {
       this.dwell -= dt;
+      this.speed = 0;
+      this.accelNow *= Math.max(0, 1 - dt * 8);
       if (this.dwell <= 0) {
         this.dwell = 0;
         this.atStop = null;
@@ -903,13 +1001,31 @@ export class VehicleSim {
       }
       return;
     }
+
     const targetS = this.altTrack ? this.altTrack.stops[this.nextIdx].s : line.stops[this.nextIdx].s;
     let dist = targetS - this.s;
     if (dist <= 0) dist += L;
-    const step = line.speed * speedMult * dt;
-    if (dist <= step) {
+
+    const mult = Math.max(0, speedMult);
+    const vCap = line.cruiseSpeed * mult;
+    const table = curveSpeedTable(line, path);
+    const n = table.length;
+    const idx = Math.min(n - 1, Math.max(0, Math.floor((this.s / L) * n)));
+    const vCurve = table[idx] * Math.min(1.15, Math.max(0.2, mult));
+    const vBrake = Math.sqrt(2 * line.decel * Math.max(0, dist));
+    const vTarget = Math.min(vCap, vCurve, vBrake);
+
+    const prevSpeed = this.speed;
+    let vNext: number;
+    if (vTarget >= prevSpeed) vNext = Math.min(vTarget, prevSpeed + line.accel * dt);
+    else vNext = Math.max(vTarget, prevSpeed - line.decel * dt);
+
+    const step = ((prevSpeed + vNext) * 0.5) * dt;
+    if (step >= dist || dist < 0.05 || (dist < 0.25 && vNext < 1)) {
       this.travelled += dist;
       this.s = targetS;
+      this.speed = 0;
+      this.accelNow = -Math.min(prevSpeed, line.decel * dt) / dt * 0.5;
       this.dwell = line.dwell;
       if (this.altTrack) {
         this.atAltStop = this.altTrack.stops[this.nextIdx];
@@ -918,11 +1034,14 @@ export class VehicleSim {
         this.atAltStop = null;
         this.atStop = line.stops[this.nextIdx];
       }
-    } else {
-      this.travelled += step;
-      this.s += step;
-      if (this.s >= L) this.s -= L;
+      return;
     }
+
+    this.travelled += step;
+    this.s = (this.s + step) % L;
+    this.speed = vNext;
+    const instA = (vNext - prevSpeed) / dt;
+    this.accelNow += (instA - this.accelNow) * Math.min(1, dt * 10);
   }
 
   carRigPose(k: number): CarRigPose {
@@ -930,44 +1049,26 @@ export class VehicleSim {
     const poly = this.activePath();
     const behind = k * (line.carLen + line.carGap) + line.carLen / 2;
     const wb = vehicleWheelZ(line.mode, line.carLen);
-    if (!line.isLoop) {
-      const nose = poly.pointAt(this.s);
-      const trackOff = lineTrackOffset(line.id);
-      const yaw = Math.atan2(nose.tx, nose.tz);
-      const sin = Math.sin(yaw);
-      const cos = Math.cos(yaw);
-      const ox = nose.tz * trackOff;
-      const oz = -nose.tx * trackOff;
-      const x = nose.x + ox - sin * behind;
-      const z = nose.z + oz - cos * behind;
-      return {
-        x,
-        z,
-        yaw,
-        fx: x + sin * wb,
-        fz: z + cos * wb,
-        rx: x - sin * wb,
-        rz: z - cos * wb,
-      };
-    }
+    const trackOff = line.isLoop || this.altTrack ? 0 : lineTrackOffset(line.id);
     const sc = this.s - behind;
     const cp = poly.pointAt(sc);
-    const fp = poly.pointAt(sc + wb);
-    const rp = poly.pointAt(sc - wb);
-    const dx = fp.x - rp.x;
-    const dz = fp.z - rp.z;
-    const x = (fp.x + rp.x) * 0.5;
-    const z = (fp.z + rp.z) * 0.5;
+    const f0 = poly.pointAt(sc + wb);
+    const r0 = poly.pointAt(sc - wb);
+    const fx = f0.x + f0.tz * trackOff;
+    const fz = f0.z - f0.tx * trackOff;
+    const rx = r0.x + r0.tz * trackOff;
+    const rz = r0.z - r0.tx * trackOff;
+    const dx = fx - rx;
+    const dz = fz - rz;
+    const x = (fx + rx) * 0.5;
+    const z = (fz + rz) * 0.5;
     const yaw = Math.hypot(dx, dz) > 0.2 ? Math.atan2(dx, dz) : Math.atan2(cp.tx, cp.tz);
-    return {
-      x,
-      z,
-      yaw,
-      fx: fp.x,
-      fz: fp.z,
-      rx: rp.x,
-      rz: rp.z,
-    };
+
+    const rail = line.mode !== 'bus' && line.mode !== 'angkot';
+    const aLat = (this.speed * this.speed * wrapPi(Math.atan2(f0.tx, f0.tz) - Math.atan2(r0.tx, r0.tz))) / (2 * wb);
+    const roll = Math.max(-0.045, Math.min(0.045, aLat * (rail ? 0.0018 : 0.003)));
+    const pitch = Math.max(-0.04, Math.min(0.04, -this.accelNow * (rail ? 0.0022 : 0.003)));
+    return { x, z, yaw, fx, fz, rx, rz, pitch, roll };
   }
 
   carPose(k: number): { x: number; z: number; yaw: number } {
