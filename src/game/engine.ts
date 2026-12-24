@@ -2933,17 +2933,22 @@ export class GameEngine {
       const cx = Math.cos(this.player.yaw);
       const cz = -Math.sin(this.player.yaw);
       const seat = playerVehicleSeat(line.mode, line.carLen, line.carW);
-      const aisle = -seat.x * 0.55;
-      const eyeOff = Math.min(1.55, line.carH - 0.6 - RIDE_FLOOR_Y);
+      const isAngkot = line.mode === 'angkot';
+      const aisle = -seat.x * (isAngkot ? 0.98 : 0.85);
+      const eyeOff = isAngkot
+        ? Math.min(1.02, line.carH - 0.62 - RIDE_FLOOR_Y)
+        : Math.min(1.38, line.carH - 0.72 - RIDE_FLOOR_Y);
+      const maxBack = Math.max(0.6, seat.z + line.carLen * 0.42);
+      const pullBack = Math.min(isAngkot ? 2.15 : 3.55, maxBack);
       const viewYaw = this.player.yaw + this.rideLookYaw;
       const vx = Math.sin(viewYaw);
       const vz = Math.cos(viewYaw);
-      const targetPosX = px + cx * aisle - fx * 3.55;
-      const targetPosY = py + eyeOff + Math.max(-0.25, Math.min(0.32, (this.camPitch - 0.18) * 0.6));
-      const targetPosZ = pz + cz * aisle - fz * 3.55;
-      const targetLookX = px + cx * (aisle * 0.35) + vx * 7;
-      const targetLookY = py + 1.2 - Math.sin(this.camPitch - 0.18) * 2.2;
-      const targetLookZ = pz + cz * (aisle * 0.35) + vz * 7;
+      const targetPosX = px + cx * aisle - fx * pullBack;
+      const targetPosY = py + eyeOff + Math.max(-0.2, Math.min(0.26, (this.camPitch - 0.18) * 0.55));
+      const targetPosZ = pz + cz * aisle - fz * pullBack;
+      const targetLookX = px + cx * (aisle * 0.85) + vx * 7;
+      const targetLookY = py + (isAngkot ? 0.98 : 1.18) - Math.sin(this.camPitch - 0.18) * 2.2;
+      const targetLookZ = pz + cz * (aisle * 0.85) + vz * 7;
 
       if (!this.camSmoothInit) {
         this.camPosSmooth.set(targetPosX, targetPosY, targetPosZ);

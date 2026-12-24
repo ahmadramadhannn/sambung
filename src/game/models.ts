@@ -612,31 +612,109 @@ export function vehicleDoors(mode: LineMode, len: number): { z: number; w: numbe
 export interface VehicleSeat {
   x: number;
   z: number;
+  /** Car-local yaw the seated passenger faces (0 = forward +Z, ±PI/2 = inward across aisle). */
+  rotY?: number;
+  /** Priority / elderly / accessible seat marker. */
+  priority?: boolean;
+  /** Floor offset above RIDE_FLOOR_Y (e.g. raised rear bus deck). */
+  dy?: number;
 }
 
 /**
- * Forward-facing seat centres (car-local) shared by the interior seat meshes and the player's
- * seated pose.  Seats are laid out along both side walls and skip door clearances.
+ * Seat centres (car-local) shared by the interior seat meshes and the player's seated pose.
+ * Each transit mode uses its own authentic seating layout and clears door openings.
  */
 export function vehicleSeatRows(mode: LineMode, len: number, w: number): VehicleSeat[] {
-  if (mode === 'angkot') {
-    const x = Math.min(0.42, w / 2 - 0.66);
-    return [
-      { x, z: -2.3 },
-      { x: -x, z: -2.3 },
-      { x, z: -1.2 },
-      { x: -x, z: -1.2 },
-    ];
-  }
   const doors = vehicleDoors(mode, len);
-  const x = w / 2 - 0.36;
+  const clearOfDoor = (z: number, pad = 0.56) => doors.some((d) => Math.abs(z - d.z) < d.w / 2 + pad);
+  const sideX = w / 2 - 0.36;
   const rows: VehicleSeat[] = [];
-  const start = -len / 2 + 1.35;
-  const end = len / 2 - 1.35;
-  const step = 1.55;
-  for (let z = start; z <= end + 0.01; z += step) {
-    if (doors.some((d) => Math.abs(z - d.z) < d.w / 2 + 0.58)) continue;
-    rows.push({ x, z }, { x: -x, z });
+
+  if (mode === 'angkot') {
+    // Two facing longitudinal benches along the left & right walls, clear of the open side door (+X, z=0.7)
+    const benchX = w / 2 - 0.34;
+    for (const z of [-2.35, -1.55, -0.75]) {
+      rows.push({ x: -benchX, z, rotY: Math.PI / 2 });
+      rows.push({ x: benchX, z, rotY: -Math.PI / 2 });
+    }
+    // Single seat on left wall opposite the open door
+    rows.push({ x: -benchX, z: 0.25, rotY: Math.PI / 2 });
+    // Rear short bench spot facing forward? Keep aisle open & unobstructed out the back
+    return rows;
+  }
+
+  if (mode === 'mrt' || mode === 'lrt') {
+    // Longitudinal metro benches facing inward along both walls between doors
+    const benchX = w / 2 - 0.35;
+    const start = -len / 2 + 1.15;
+    const end = len / 2 - 1.15;
+    const step = 0.72;
+    let idx = 0;
+    for (let z = start; z <= end + 0.01; z += step) {
+      if (clearOfDoor(z, 0.52)) continue;
+      // Reserve front-left bay beside first door for wheelchair space on MRT/LRT
+      const inWheelchairBay = z > len * 0.28 - 1.8 && z < len * 0.28 - 0.8;
+      const priority = z > end - 1.4 || z < start + 1.4;
+      if (!inWheelchairBay) rows.push({ x: -benchX, z, rotY: Math.PI / 2, priority });
+      rows.push({ x: benchX, z, rotY: -Math.PI / 2, priority });
+      idx++;
+    }
+    void idx;
+    return rows;
+  }
+
+  if (mode === 'train') {
+    // Commuter train: longitudinal benches near doors + paired transverse seats in the mid bay
+    const start = -len / 2 + 1.25;
+    const end = len / 2 - 1.25;
+    for (let z = start; z <= end + 0.01; z += 0.9) {
+      if (clearOfDoor(z, 0.52)) continue;
+      const isCenter = Math.abs(z) < len * 0.16;
+      const priority = z > end - 1.5;
+      if (isCenter) {
+        // Paired transverse seats leaving a wide centre aisle
+        for (const sx of [-1, 1]) {
+          rows.push({ x: sx * (w / 2 - 0.42), z, rotY: 0, priority: false });
+          rows.push({ x: sx * (w / 2 - 0.9), z, rotY: 0, priority: false });
+        }
+      } else {
+        rows.push({ x: -sideX, z, rotY: Math.PI / 2, priority });
+        rows.push({ x: sideX, z, rotY: -Math.PI / 2, priority });
+      }
+    }
+    return rows;
+  }
+
+  if (mode === 'bus') {
+    // City bus: forward-facing side seats + raised rear seating deck + priority bay near front
+    const start = -len / 2 + 1.1;
+    const end = len / 2 - 2.0;
+    for (let z = start; z <= end + 0.01; z += 1.05) {
+      if (clearOfDoor(z, 0.52)) continue;
+      const raised = z < -len * 0.24;
+      const dy = raised ? 0.24 : 0;
+      const priority = z > 1.2 && z < 3.0;
+      // Leave small wheelchair bay on -X opposite rear door
+      if (!raised && Math.abs(z + 1.5) < 1.15) {
+        rows.push({ x: sideX, z, rotY: 0, priority: true, dy: 0 });
+        continue;
+      }
+      rows.push({ x: -sideX, z, rotY: 0, priority, dy });
+      rows.push({ x: sideX, z, rotY: 0, priority, dy });
+    }
+    return rows;
+  }
+
+  // Tram: low-floor, generous open standing area around doors, sleek side seats
+  const start = -len / 2 + 1.4;
+  const end = len / 2 - 1.4;
+  for (let z = start; z <= end + 0.01; z += 1.6) {
+    if (clearOfDoor(z, 0.65)) continue;
+    // Open standing bay in the middle of the tram
+    if (Math.abs(z) < 1.2) continue;
+    const priority = z > end - 2.0;
+    rows.push({ x: -sideX, z, rotY: 0, priority });
+    rows.push({ x: sideX, z, rotY: 0, priority });
   }
   return rows;
 }
@@ -645,7 +723,8 @@ export function vehicleSeatRows(mode: LineMode, len: number, w: number): Vehicle
 export function playerVehicleSeat(mode: LineMode, len: number, w: number): VehicleSeat {
   const rows = vehicleSeatRows(mode, len, w).filter((s) => s.x >= 0);
   if (!rows.length) return { x: 0, z: 0 };
-  return rows.reduce((best, s) => (Math.abs(s.z - 1.35) < Math.abs(best.z - 1.35) ? s : best), rows[0]);
+  const targetZ = mode === 'angkot' ? -0.75 : 1.35;
+  return rows.reduce((best, s) => (Math.abs(s.z - targetZ) < Math.abs(best.z - targetZ) ? s : best), rows[0]);
 }
 
 /** Stop-frame z (nose-relative, negative = behind the nose) of the closest door to the platform. */
@@ -829,22 +908,207 @@ export function buildVehicle(gfx: Gfx, line: LineDef): VehicleRig {
       solidB.add(boxGeo(1.45, 0.045, 0.14), trs(0, topY + 0.82, zc + 0.02), 0x334155);
     };
 
-    // underframe, line-coloured lower hull, interior floor
+    // underframe, line-coloured lower hull, mode-specific interior floor
     solidB.add(boxGeo(w - 0.08, 0.36, len - 0.3), at(0, 0.3, 0), 0x20252c);
     solidB.add(boxGeo(w, 0.4, len - 0.02), at(0, 0.64, 0), isTrain ? 0x1e293b : lc);
-    solidB.add(boxGeo(w - 0.24, 0.05, len - 0.26), at(0, 0.86, 0), 0x475569);
+    const floorCol = isAngkot
+      ? 0x6b5b4b
+      : isMrt
+        ? 0x516072
+        : isLrt
+          ? 0x5c6670
+          : isTrain
+            ? 0x5e6268
+            : isTram
+              ? 0x6e7885
+              : 0x3f4752;
+    const aisleCol = isAngkot ? 0x4b3f35 : isTram ? 0x8792a0 : isBus ? 0x525b66 : 0x64748b;
+    const fy = RIDE_FLOOR_Y;
+    solidB.add(boxGeo(w - 0.24, 0.05, len - 0.26), at(0, fy, 0), floorCol);
+    // distinct non-slip aisle runner down the centre
+    solidB.add(boxGeo(Math.min(0.95, w * 0.42), 0.015, len - 0.9), at(0, fy + 0.032, 0), aisleCol);
+    // bright yellow/accent door threshold strips inside every doorway
+    for (const d of doors) {
+      const matCol = isTram ? 0x2563eb : isBus ? 0xf59e0b : 0xfacc15;
+      for (const sx of isAngkot ? [1] : [-1, 1]) {
+        solidB.add(boxGeo(0.26, 0.018, d.w - 0.06), at(sx * (w / 2 - 0.28), fy + 0.034, d.z), matCol);
+      }
+    }
 
-    // interior bench seats: cushion, backrest, headrest and pedestal aligned with the seated rig
-    const seatFabric = line.mode === 'tram' ? 0x3d5168 : isTrain ? 0x465569 : line.mode === 'angkot' ? 0x4b5563 : 0x36465c;
-    const seatBack = line.mode === 'tram' ? 0x2f4054 : 0x293748;
+    // raised rear deck for city buses
+    if (isBus) {
+      const rearDeckLen = len * 0.28;
+      const rearDeckZ = -len / 2 + rearDeckLen / 2 + 0.14;
+      solidB.add(boxGeo(w - 0.26, 0.24, rearDeckLen), at(0, fy + 0.12, rearDeckZ), 0x475569);
+      solidB.add(boxGeo(w - 0.28, 0.03, 0.12), at(0, fy + 0.245, rearDeckZ + rearDeckLen / 2 - 0.06), 0xfacc15);
+      // step riser leading up to rear deck
+      solidB.add(boxGeo(Math.min(0.95, w * 0.44), 0.12, 0.28), at(0, fy + 0.06, rearDeckZ + rearDeckLen / 2 + 0.14), 0x64748b);
+      solidB.add(boxGeo(Math.min(0.95, w * 0.44), 0.025, 0.06), at(0, fy + 0.125, rearDeckZ + rearDeckLen / 2 + 0.25), 0xfacc15);
+    }
+
+    // interior seats aligned with vehicleSeatRows (supporting longitudinal benches, transverse seats, priority & raised deck)
+    const seatFabric = isAngkot
+      ? 0x8b452e
+      : isMrt
+        ? 0x2f5f9e
+        : isLrt
+          ? 0x1e6f73
+          : isTrain
+            ? 0x4b5563
+            : isTram
+              ? 0x3b6078
+              : 0x334e6f;
+    const seatBack = isAngkot ? 0x6e3522 : isMrt ? 0x1e40af : isLrt ? 0x115e59 : isTram ? 0x2c485c : 0x243447;
+    const priorityFabric = 0xd97706;
+    const priorityBack = 0xb45309;
+    const seatFrame = isAngkot ? 0x4a3b30 : 0x64748b;
     for (const st of seatRows) {
-      const fy = RIDE_FLOOR_Y;
-      solidB.add(boxGeo(0.46, 0.11, 0.44), at(st.x, fy + 0.43, st.z), seatFabric);
-      solidB.add(boxGeo(0.47, 0.025, 0.45), at(st.x, fy + 0.492, st.z), 0x8795a8);
-      solidB.add(boxGeo(0.46, 0.58, 0.09), at(st.x, fy + 0.73, st.z - 0.2), seatBack);
-      solidB.add(boxGeo(0.34, 0.16, 0.08), at(st.x, fy + 1.08, st.z - 0.2), seatFabric);
-      solidB.add(boxGeo(0.36, 0.025, 0.015), at(st.x, fy + 0.83, st.z - 0.148), lc);
-      solidB.add(boxGeo(0.08, 0.38, 0.3), at(st.x, fy + 0.17, st.z - 0.03), 0x64748b);
+      const sy = fy + (st.dy ?? 0);
+      const ry = st.rotY ?? 0;
+      const fab = st.priority ? priorityFabric : seatFabric;
+      const bak = st.priority ? priorityBack : seatBack;
+      const sw = ry !== 0 ? 0.62 : 0.44;
+      const sd = ry !== 0 ? 0.44 : 0.42;
+      const S = (lx: number, ly: number, lz: number) => {
+        const c = Math.cos(ry);
+        const s = Math.sin(ry);
+        return at(st.x + lx * c + lz * s, sy + ly, st.z - lx * s + lz * c, ry);
+      };
+      // cushion, subtle front lip, backrest, headrest (transverse only), accent trim, pedestal
+      solidB.add(boxGeo(sw, 0.11, sd), S(0, 0.41, 0), fab);
+      solidB.add(boxGeo(sw + 0.01, 0.025, sd + 0.01), S(0, 0.47, 0), st.priority ? 0xfcd34d : 0x94a3b8);
+      solidB.add(boxGeo(sw, ry !== 0 ? 0.44 : 0.56, 0.09), S(0, ry !== 0 ? 0.66 : 0.72, -sd * 0.44), bak);
+      if (ry === 0) {
+        solidB.add(boxGeo(0.32, 0.14, 0.08), S(0, 1.04, -sd * 0.44), fab);
+      }
+      solidB.add(boxGeo(sw * 0.78, 0.025, 0.016), S(0, 0.76, -sd * 0.44 + 0.052), st.priority ? 0xfde047 : lc);
+      solidB.add(boxGeo(sw * 0.24, 0.36, 0.26), S(0, 0.18, -0.02), seatFrame);
+    }
+
+    // per-mode interior fittings: poles, overhead rails, straps, route maps, next-stop LED, wheelchair bay, driver cab
+    const railCol = isBus ? 0xfbbf24 : isTram ? 0xe2e8f0 : 0xcbd5e1;
+    const strapCol = isBus ? 0xf59e0b : isMrt ? 0x38bdf8 : isLrt ? 0x2dd4bf : isTram ? 0xfb7185 : 0xfacc15;
+    const ceilingY = Math.min(h - 0.25, winTop + 0.08);
+    const addPole = (px: number, pz: number, botY = fy, topY = ceilingY, col = railCol) => {
+      const ph = Math.max(0.4, topY - botY);
+      solidB.add(cylGeo(0.026, 0.026, ph, 6), at(px, botY + ph / 2, pz), col);
+    };
+    const addStrap = (px: number, pz: number, barY: number) => {
+      solidB.add(boxGeo(0.022, 0.22, 0.022), at(px, barY - 0.11, pz), 0x334155);
+      solidB.add(boxGeo(0.11, 0.03, 0.04), at(px, barY - 0.22, pz), strapCol);
+      solidB.add(boxGeo(0.03, 0.1, 0.04), at(px - 0.04, barY - 0.26, pz), strapCol);
+      solidB.add(boxGeo(0.03, 0.1, 0.04), at(px + 0.04, barY - 0.26, pz), strapCol);
+      solidB.add(boxGeo(0.11, 0.03, 0.04), at(px, barY - 0.31, pz), strapCol);
+    };
+    const addNextStopDisplay = (dz: number) => {
+      const dy = Math.min(winTop - 0.06, ceilingY - 0.12);
+      solidB.add(boxGeo(Math.min(1.3, w * 0.56), 0.18, 0.08), at(0, dy, dz), 0x0f172a);
+      solidB.add(boxGeo(Math.min(1.16, w * 0.48), 0.09, 0.02), at(0, dy, dz - 0.045), 0xfbbf24, 1.3);
+    };
+    const addRouteMapAboveDoor = (sx: number, dz: number, dw: number) => {
+      const my = winTop + 0.02;
+      solidB.add(boxGeo(0.03, 0.22, dw + 0.25), at(sx * (w / 2 - 0.13), my, dz), 0xf8fafc);
+      solidB.add(boxGeo(0.02, 0.045, dw + 0.05), at(sx * (w / 2 - 0.145), my, dz), lc, 0.35);
+      for (const f of [-0.36, -0.18, 0, 0.18, 0.36]) {
+        solidB.add(boxGeo(0.025, 0.06, 0.06), at(sx * (w / 2 - 0.148), my, dz + f * dw), 0x1e293b);
+      }
+    };
+
+    if (isAngkot) {
+      // Warm cream cabin lining, open-door grab handle & step, driver seat + steering wheel + fare tray
+      solidB.add(boxGeo(w - 0.28, 0.04, len - 0.5), at(0, ceilingY + 0.06, -0.2), 0xfef3c7);
+      solidB.add(boxGeo(0.32, 0.04, 0.22), at(0, ceilingY + 0.035, -0.6), 0xfff8dc, 1.2);
+      // Chrome grab bar beside open right-side door (z=0.7)
+      addPole(w / 2 - 0.22, 0.15, fy, ceilingY, 0xe2e8f0);
+      addPole(w / 2 - 0.22, 1.25, fy, ceilingY, 0xe2e8f0);
+      // Yellow step edge inside the open side doorway
+      solidB.add(boxGeo(0.32, 0.12, 1.0), at(w / 2 - 0.22, fy - 0.09, 0.7), 0xfacc15);
+      // Driver seat (front right) + steering wheel + coin/fare tray (bayar di sopir)
+      const driverZ = len / 2 - 0.95;
+      solidB.add(boxGeo(0.46, 0.12, 0.44), at(0.48, fy + 0.42, driverZ), 0x374151);
+      solidB.add(boxGeo(0.46, 0.56, 0.09), at(0.48, fy + 0.72, driverZ - 0.2), 0x1f2937);
+      // Driver silhouette so you can tell who to pay
+      solidB.add(boxGeo(0.34, 0.44, 0.22), at(0.48, fy + 0.78, driverZ + 0.02), 0x2563eb);
+      solidB.add(boxGeo(0.2, 0.2, 0.19), at(0.48, fy + 1.12, driverZ + 0.02), 0x9c724f);
+      // Steering column & rim
+      solidB.add(cylGeo(0.03, 0.03, 0.42, 6), at(0.48, fy + 0.68, driverZ + 0.48, 0, -0.55), 0x1f2937);
+      solidB.add(cylGeo(0.18, 0.18, 0.035, 10), at(0.48, fy + 0.85, driverZ + 0.36, 0, 1.02), 0x111827);
+      // Fare / coin tray beside driver on the dashboard console
+      solidB.add(boxGeo(0.32, 0.08, 0.24), at(0.02, fy + 0.56, driverZ + 0.46), 0xb45309);
+      solidB.add(boxGeo(0.24, 0.03, 0.16), at(0.02, fy + 0.61, driverZ + 0.46), 0xfbbf24);
+      // Front co-driver seat (left)
+      solidB.add(boxGeo(0.44, 0.12, 0.42), at(-0.48, fy + 0.42, driverZ), 0x6e3522);
+      solidB.add(boxGeo(0.44, 0.54, 0.09), at(-0.48, fy + 0.71, driverZ - 0.19), 0x4a2316);
+      // Simple overhead handrail along the two facing benches (never blocking the center windshield view)
+      for (const sx of [-1, 1]) {
+        solidB.add(boxGeo(0.035, 0.035, 2.2), at(sx * 0.48, ceilingY - 0.16, -1.55), 0xcbd5e1);
+      }
+    } else {
+      // Overhead twin grab rails & straps (offset cleanly away from center aisle)
+      const railX = w * 0.26;
+      const barY = ceilingY - 0.22;
+      const railSpan = len - 1.8;
+      for (const sx of [-1, 1]) {
+        solidB.add(boxGeo(0.04, 0.04, railSpan), at(sx * railX, barY, 0), railCol);
+        // side stanchion poles beside doors (never blocking center sightline)
+        for (const d of doors) {
+          for (const sz of [-1, 1]) {
+            const pz = d.z + sz * (d.w / 2 + 0.14);
+            if (Math.abs(pz) < len / 2 - 0.45) {
+              addPole(sx * (railX + 0.12), pz, fy, barY + 0.04, railCol);
+              // red stop-request button on bus poles
+              if (isBus && sz === 1) {
+                solidB.add(boxGeo(0.06, 0.1, 0.05), at(sx * (railX + 0.12), fy + 1.25, pz + 0.03), 0xef4444, 0.8);
+              }
+            }
+          }
+        }
+        // hanging straps spaced along overhead rails
+        const strapStep = isTram ? 1.05 : 1.2;
+        for (let z = -railSpan / 2 + 0.5; z <= railSpan / 2 - 0.4; z += strapStep) {
+          addStrap(sx * railX, z, barY);
+        }
+      }
+
+      // Route map strips above doors (MRT, LRT, Train, Tram)
+      if (isMrt || isLrt || isTrain || isTram) {
+        for (const d of doors) {
+          for (const sx of [-1, 1]) addRouteMapAboveDoor(sx, d.z, d.w);
+        }
+      }
+
+      // Next-stop LED display at car front
+      addNextStopDisplay(len / 2 - 0.34);
+      if (isMrt || isLrt || isTrain) {
+        // Wheelchair space marked with blue floor decal & fold-up handrail
+        const wcZ = isMrt || isLrt ? len * 0.28 - 1.3 : len / 4 - 1.25;
+        solidB.add(boxGeo(0.75, 0.018, 0.95), at(-(w / 2 - 0.55), fy + 0.035, wcZ), 0x1d4ed8);
+        solidB.add(boxGeo(0.32, 0.02, 0.32), at(-(w / 2 - 0.55), fy + 0.038, wcZ), 0xf8fafc);
+        solidB.add(boxGeo(0.04, 0.04, 0.85), at(-(w / 2 - 0.18), fy + 0.82, wcZ), 0x94a3b8);
+      }
+
+      // Commuter train overhead brushed-metal luggage racks
+      if (isTrain) {
+        const rackY = winTop - 0.04;
+        for (const sx of [-1, 1]) {
+          solidB.add(boxGeo(0.38, 0.03, len - 2.6), at(sx * (w / 2 - 0.32), rackY, 0), 0xcbd5e1);
+          solidB.add(boxGeo(0.03, 0.06, len - 2.6), at(sx * (w / 2 - 0.51), rackY + 0.02, 0), 0x94a3b8);
+        }
+      }
+
+      // City bus: card reader (tap-in) at front door + driver partition + wheelchair bay
+      if (isBus) {
+        const frontD = doors[0];
+        solidB.add(boxGeo(0.14, 0.28, 0.18), at(w / 2 - 0.38, fy + 1.05, frontD.z + frontD.w * 0.42), 0x1e293b);
+        solidB.add(boxGeo(0.02, 0.12, 0.12), at(w / 2 - 0.455, fy + 1.1, frontD.z + frontD.w * 0.42), 0x38bdf8, 1.3);
+        // Low driver partition behind cab
+        solidB.add(boxGeo(w * 0.48, 1.05, 0.06), at(-w * 0.22, fy + 0.55, len / 2 - 1.55), 0x334155);
+        // Wheelchair bay near middle door
+        solidB.add(boxGeo(0.7, 0.018, 1.1), at(-(w / 2 - 0.52), fy + 0.035, -1.5), 0x1d4ed8);
+        solidB.add(boxGeo(0.3, 0.02, 0.3), at(-(w / 2 - 0.52), fy + 0.038, -1.5), 0xf8fafc);
+        // Extra rear raised-deck grab rail
+        solidB.add(boxGeo(w - 0.9, 0.04, 0.04), at(0, fy + 1.06, -len / 2 + len * 0.28 + 0.08), 0xfbbf24);
+      }
     }
 
     // belt ring (hollow so the cabin stays open) with a crisp accent stripe
@@ -906,17 +1170,27 @@ export function buildVehicle(gfx: Gfx, line: LineDef): VehicleRig {
     const trimColor = isBus || isAngkot ? 0xf8fafc : 0xfbbf24;
     for (const sx of [-1, 1]) {
       for (const d of doors) {
+        if (isAngkot && sx === -1) continue; // Angkot only has its open side doorway on the right (+X)
         solidB.add(boxGeo(0.075, doorH + 0.02, d.w + 0.12), at(sx * (w / 2 + 0.005), doorMid, d.z), DOOR_FRAME);
         solidB.add(boxGeo(0.09, 0.055, d.w + 0.2), at(sx * (w / 2 + 0.012), doorTop + 0.04, d.z), trimColor);
         solidB.add(boxGeo(0.09, 0.055, d.w + 0.2), at(sx * (w / 2 + 0.012), doorBot - 0.035, d.z), trimColor);
         for (const s of [-1, 1]) {
           solidB.add(boxGeo(0.09, doorH + 0.01, 0.05), at(sx * (w / 2 + 0.012), doorMid, d.z + s * (d.w / 2 + 0.07)), trimColor);
-          doorClosedB.add(boxGeo(0.05, doorH - 0.16, d.w * 0.41), at(sx * (w / 2 + 0.048), doorMid + 0.02, d.z + s * d.w * 0.225), GLASS_DARK);
+          if (!isAngkot) {
+            doorClosedB.add(boxGeo(0.05, doorH - 0.16, d.w * 0.41), at(sx * (w / 2 + 0.048), doorMid + 0.02, d.z + s * d.w * 0.225), GLASS_DARK);
+          }
         }
-        doorClosedB.add(boxGeo(0.03, doorH - 0.12, 0.055), at(sx * (w / 2 + 0.068), doorMid + 0.02, d.z), DOOR_FRAME);
+        if (!isAngkot) {
+          doorClosedB.add(boxGeo(0.03, doorH - 0.12, 0.055), at(sx * (w / 2 + 0.068), doorMid + 0.02, d.z), DOOR_FRAME);
+        } else {
+          // Angkot iconic open side doorway with interior threshold light & step
+          solidB.add(boxGeo(0.04, doorH - 0.18, d.w * 0.88), at(sx * (w / 2 + 0.03), doorMid, d.z), 0x1e293b);
+        }
         // open doorway: warm cabin light, slid leaf parked beside it and a bright threshold step
         doorOpenB.add(boxGeo(0.03, doorH - 0.14, d.w * 0.9), at(sx * (w / 2 + 0.04), doorMid + 0.02, d.z), 0xffe6a3, 1.35);
-        doorOpenB.add(boxGeo(0.05, doorH - 0.16, d.w * 0.41), at(sx * (w / 2 + 0.056), doorMid + 0.02, d.z + d.w * 0.72), GLASS_DARK);
+        if (!isAngkot) {
+          doorOpenB.add(boxGeo(0.05, doorH - 0.16, d.w * 0.41), at(sx * (w / 2 + 0.056), doorMid + 0.02, d.z + d.w * 0.72), GLASS_DARK);
+        }
         doorOpenB.add(boxGeo(0.09, 0.055, d.w * 0.93), at(sx * (w / 2 + 0.05), doorBot - 0.02, d.z), 0xfbbf24);
       }
     }
@@ -930,7 +1204,7 @@ export function buildVehicle(gfx: Gfx, line: LineDef): VehicleRig {
       }
     }
 
-    // chamfered roof cap, livery edge stripes, AC pods and an interior light strip
+    // chamfered roof cap, livery edge stripes, AC pods and interior light strips
     const roofProfile: [number, number][] = [
       [-w / 2 - 0.01, winTop - 0.01],
       [w / 2 + 0.01, winTop - 0.01],
@@ -941,7 +1215,13 @@ export function buildVehicle(gfx: Gfx, line: LineDef): VehicleRig {
     ];
     const roofCap = isTrain ? 0xdbe2ea : isTram ? 0x3b4655 : 0xf8fafc;
     solidB.add(extrudeZ(roofProfile, -len / 2, len / 2), undefined, roofCap);
-    solidB.add(boxGeo(w * 0.3, 0.03, len * 0.6), at(0, h - 0.19, 0), 0xfff4cf, isTram ? 0.25 : 0.7);
+    // dual bright ceiling light diffusers (clear warm/cool strips matching vehicle type)
+    if (!isAngkot) {
+      const stripCol = isMrt || isLrt ? 0xe0f2fe : isTram ? 0xf1f5f9 : 0xfff4cf;
+      for (const sx of [-1, 1]) {
+        solidB.add(boxGeo(0.18, 0.03, len * 0.72), at(sx * (w * 0.16), h - 0.19, 0), stripCol, isTram ? 0.55 : 0.9);
+      }
+    }
     for (const sx of [-1, 1]) {
       solidB.add(boxGeo(0.09, 0.03, len - 0.8), at(sx * (w / 2 - 0.42), h + 0.042, 0), lc);
     }
@@ -962,29 +1242,53 @@ export function buildVehicle(gfx: Gfx, line: LineDef): VehicleRig {
     }
 
     // passenger silhouettes: sparse off-peak, fuller cabins during commute hours
+    // standing riders always stand to the side holding poles — NEVER blocking the centre aisle view!
     {
-      const fy = RIDE_FLOOR_Y;
       const tones = [0x334155, 0x475569, 0x7c5a3c, 0xb45309, 0x64748b, 0x1e293b, 0x9f5f3b];
+      const pantsTones = [0x1e293b, 0x273244, 0x334155, 0x3f3f46];
       const figure = (b: GeoBuilder, st: VehicleSeat, i: number, standing: boolean) => {
         const tone = tones[i % tones.length];
+        const pants = pantsTones[i % pantsTones.length];
         const dims = isAngkot || isBus ? 0.86 : 1;
+        const sy = fy + (st.dy ?? 0);
+        const ry = st.rotY ?? 0;
         if (standing) {
-          b.add(boxGeo(0.28 * dims, 0.56, 0.2), at(0, fy + 1.2, st.z), tone);
-          b.add(boxGeo(0.19, 0.2, 0.18), at(0, fy + 1.62, st.z), 0x8c6a52);
+          // Grounded standing commuter beside a pole (legs + torso + head)
+          b.add(boxGeo(0.11, 0.78, 0.12), at(st.x - 0.065, sy + 0.41, st.z, ry), pants);
+          b.add(boxGeo(0.11, 0.78, 0.12), at(st.x + 0.065, sy + 0.41, st.z, ry), pants);
+          b.add(boxGeo(0.28 * dims, 0.56, 0.2), at(st.x, sy + 1.08, st.z, ry), tone);
+          b.add(boxGeo(0.19, 0.2, 0.18), at(st.x, sy + 1.48, st.z, ry), 0x8c6a52);
         } else {
-          b.add(boxGeo(0.32 * dims, 0.42, 0.2), at(st.x, fy + 0.79, st.z + 0.02), tone);
-          b.add(boxGeo(0.19, 0.21, 0.18), at(st.x, fy + 1.13, st.z + 0.02), 0x8c6a52);
+          b.add(boxGeo(0.3 * dims, 0.42, 0.2), at(st.x, sy + 0.76, st.z, ry), tone);
+          b.add(boxGeo(0.19, 0.2, 0.18), at(st.x, sy + 1.1, st.z, ry), 0x8c6a52);
         }
       };
       seatRows.forEach((st, i) => {
         figure(ridersPeakB, st, i, false);
-        if (i % 3 === 0 || i % 7 === 0) figure(ridersDayB, st, i, false);
+        if (i % 4 === 0 || i % 9 === 0) figure(ridersDayB, st, i, false);
       });
       if (!isAngkot) {
-        const standZ = isTram || isLrt ? [-len * 0.12, len * 0.16] : [-len * 0.3, 0, len * 0.3];
-        standZ.forEach((z, i) => {
-          figure(ridersPeakB, { x: 0, z }, i + 1, true);
-          if (i === 1) figure(ridersDayB, { x: 0, z }, i + 2, true);
+        const standX = Math.max(0.46, w * 0.24);
+        const standSpots: { x: number; z: number }[] =
+          isTram || isLrt
+            ? [
+                { x: -standX, z: -len * 0.14 },
+                { x: standX, z: len * 0.14 },
+              ]
+            : isBus
+              ? [
+                  { x: -standX, z: -1.1 },
+                  { x: standX, z: 0.4 },
+                ]
+              : [
+                  { x: -standX, z: -len * 0.28 },
+                  { x: standX, z: 0.15 },
+                  { x: -standX, z: len * 0.26 },
+                ];
+        standSpots.forEach((sp, i) => {
+          figure(ridersPeakB, sp, i + 1, true);
+          // Only show 1 off-peak standing commuter off to the far side in trains/LRT
+          if (i === 0 && (isMrt || isTrain)) figure(ridersDayB, sp, i + 2, true);
         });
       }
     }
