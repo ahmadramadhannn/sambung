@@ -2051,9 +2051,6 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
         addSafetyFence(frontPsdU, H.concourseZ0, H.trackU, H.concourseZ0, lc, 1.32);
         addSafetyFence(H.backU, 2.4, -7.1, 2.4, lc, 1.35);
         addSafetyFence(-5.2, 2.4, backRailU, 2.4, lc, 1.35);
-        addSafetyFence(-7.12, 0.2, -7.12, 2.4, steelMid, 1.15);
-        addSafetyFence(-5.18, 0.2, -5.18, 2.4, steelMid, 1.15);
-        addSafetyFence(-7.12, 0.2, -5.18, 0.2, steelMid, 0.96);
 
         // Shared glazed wall helper
         const buildHallSideWall = (u: number, z0: number, z1: number, wallCol: number) => {
@@ -2744,8 +2741,6 @@ export function stationColliders(stops: readonly StopInfo[]): { boxes: ColliderD
         addBox(s * ((frontPsdU + H.trackU) * 0.5), H.concourseZ0, (H.trackU - frontPsdU) * 0.5, 0.09);
         addBox(s * ((H.backU - 7.1) * 0.5), 2.4, (-7.1 - H.backU) * 0.5, 0.09);
         addBox(s * ((-5.2 + backRailU) * 0.5), 2.4, (backRailU + 5.2) * 0.5, 0.09);
-        addBox(s * -7.12, 1.3, 0.09, 1.1);
-        addBox(s * -5.18, 1.3, 0.09, 1.1);
       } else if (isRailMode(stop.mode)) {
         const M = METRO_CONCOURSE;
         const gz = M.gateZ;
