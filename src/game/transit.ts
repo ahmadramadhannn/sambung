@@ -777,6 +777,49 @@ export function getLine(id: string): LineDef {
   return LINES.find((l) => l.id === id)!;
 }
 
+/** Terminal or loop-next-stop a stop's service is heading toward. */
+export function stopDestination(stop: StopInfo): string {
+  const line = LINES.find((l) => l.id === stop.lineId);
+  if (!line) return stop.toward;
+  // terminal stops carry their own name as `toward`; point signs at the opposite terminus
+  if (stop.toward === stop.name && !line.isLoop) {
+    const other = line.stops.find((s) => s.toward !== s.name && s.toward !== stop.name)?.toward;
+    if (other) return other;
+  }
+  if (!stop.toward.startsWith('Loop ')) return stop.toward;
+  const idx = line.stops.findIndex((s) => s.id === stop.id);
+  for (let k = 1; k <= line.stops.length; k++) {
+    const next = line.stops[(idx + k) % line.stops.length];
+    if (next && next.name !== stop.name) return next.name;
+  }
+  return stop.toward;
+}
+
+/** Platform or concourse level label shown on hub/platform signage. */
+export function stopPlatform(stop: StopInfo): string {
+  const at = stop.name;
+  if (stop.lineId === 'mrt') {
+    if (at === 'Stasiun Selatan') return stop.dir > 0 ? 'Peron 1' : 'Peron 2';
+    if (at === 'Stasiun Utara') return 'Peron 3-4';
+    if (at === 'Persatuan') return 'Skydeck L1';
+    return '';
+  }
+  if (stop.lineId === 'm2') return at === 'Stasiun Selatan' ? 'Peron 3-4' : '';
+  if (stop.lineId === 'tram') return at === 'Stasiun Selatan' ? 'Peron 5' : '';
+  if (stop.lineId === 'lrt' && at === 'Persatuan') return 'Mezzanine L2';
+  if (stop.lineId === 'k1' && at === 'Stasiun Utara') return 'Peron 1-2';
+  return '';
+}
+
+export function stopDirLabel(stop: StopInfo): string {
+  return `→ ${stopDestination(stop)}`;
+}
+
+export function stopDirWithPlatform(stop: StopInfo): string {
+  const p = stopPlatform(stop);
+  return p ? `→ ${stopDestination(stop)} · ${p}` : `→ ${stopDestination(stop)}`;
+}
+
 export interface CarRigPose {
   x: number;
   z: number;

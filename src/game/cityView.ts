@@ -3192,7 +3192,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       fg = '#ffffff',
     ) => hubSigns.push({ text, bg, fg, w, h, x, y, z, rotY });
 
-    const paintWalk = (x0: number, z0: number, x1: number, z1: number, w = 2.4) => {
+    const paintWalk = (x0: number, z0: number, x1: number, z1: number, w = 2.4, color = 0xfacc15) => {
       const total = Math.hypot(x1 - x0, z1 - z0);
       const n = Math.max(1, Math.round(total / 4));
       for (let i = 0; i < n; i++) {
@@ -3209,7 +3209,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         const segLen = Math.hypot(dx, dz);
         const yaw = Math.atan2(dx, dz);
         const gy = getGroundY(world, mx, mz);
-        hubGeo.add(boxGeo(w, 0.05, segLen + 0.06), trs(mx, gy + 0.035, mz, yaw), 0xfacc15);
+        hubGeo.add(boxGeo(w, 0.05, segLen + 0.06), trs(mx, gy + 0.035, mz, yaw), color);
       }
     };
 
@@ -3357,14 +3357,15 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       }
       for (const gz of [-30.4, -24.6]) addBox(hubGeo, 13.66, gy + 0.32, gz, 0.15, 2.85, 0.15, 0, 0x334155);
       addBox(hubGeo, 13.66, gy + 3.08, cz, 0.18, 0.24, 5.9, 0, 0x15803d);
-      addSign('PERSATUAN · 3-LEVEL INTERCHANGE', '#1d4ed8', 4.7, 0.44, 13.8, gy + 3.72, cz, Math.PI / 2);
-      addSign('GATES · SHOPS · HALL', '#15803d', 3.0, 0.36, 13.83, gy + 2.78, cz, Math.PI / 2);
-      addSign('PERSATUAN HUB', '#1d4ed8', 3.6, 0.42, cx, gy + 3.0, -30.56, 0);
+      addSign('PERSATUAN · INTERCHANGE M1 & L1', '#1d4ed8', 4.7, 0.44, 13.8, gy + 3.72, cz, Math.PI / 2);
+      addSign('GERBANG → LIFT ↑ SEMUA LEVEL', '#15803d', 3.2, 0.36, 13.83, gy + 2.78, cz, Math.PI / 2);
+      addSign('↑ M1 → Selatan Permai · Stasiun Utara', '#2563eb', 4.9, 0.36, cx, gy + 3.48, -30.56, 0);
+      addSign('↑ L1 → Harapan Timur / Harapan Barat', '#0d9488', 4.9, 0.36, cx, gy + 3.06, -30.56, 0);
       // lift tower + ground links
       addLiftTower(13.5, -20.5, 20.95, 0x2563eb, 'LIFT · SEMUA LEVEL');
       // first-floor skydeck ring around tower (MRT concourse level)
       addBox(hubGeo, 15.0, 5.0, -20.2, 6.2, 0.18, 4.9, 0, 0xdbe2ea);
-      addBox(hubGeo, 15.0, 5.18, -20.2, 5.6, 0.04, 0.4, 0, 0xfacc15);
+      addBox(hubGeo, 15.0, 5.18, -20.2, 5.6, 0.04, 0.4, 0, 0x2563eb);
       for (const sx of [-1, 1]) {
         for (const sz of [-1, 1]) {
           const colX = 15.0 + sx * 2.92;
@@ -3381,7 +3382,9 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         addBox(hubGeo, rx, 5.2, rz, rw, 0.9, rd, 0, 0xbfe4ff);
         addBox(hubGeo, rx, 6.12, rz, rw + (rw < 0.2 ? 0.12 : 0), 0.08, rd + (rd < 0.2 ? 0.12 : 0), 0, 0x2563eb, 0.4);
       }
-      addSign('LEVEL 1 · MRT M1 CONCOURSE', '#2563eb', 3.5, 0.36, 15.0, 8.0, -22.76, 0);
+      addSign('LEVEL 1 · MRT M1 SKYDECK', '#0f172a', 3.6, 0.32, 15.0, 8.44, -22.76, 0);
+      addSign('M1 → Selatan Permai · Skydeck L1', '#2563eb', 4.2, 0.34, 15.0, 8.08, -22.76, 0);
+      addSign('M1 → Stasiun Utara · Skydeck L1', '#2563eb', 4.2, 0.34, 15.0, 7.72, -22.76, 0);
       // ground->deck1 escalator east of pavilion (parallel to gate frontage)
       const escGy = getGroundY(world, 17.4, -37.5);
       addEscalator(17.4, escGy + 0.22, -37.5, 17.4, 5.62, -22.5, 0x38bdf8);
@@ -3389,11 +3392,11 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       addBox(hubGeo, 16.0, escGy, -34.5, 0.16, 3.5, 0.16, 0, 0x334155);
       addBox(hubGeo, 17.7, escGy + 3.5, -34.5, 3.8, 0.24, 0.2, 0, 0xf1f5f9);
       addBox(hubGeo, 17.7, escGy + 3.6, -34.5, 3.5, 0.09, 0.24, 0, 0x2563eb, 0.4);
-      addSign('ESKALATOR · LIFT · 3 LEVEL', '#1d4ed8', 3.4, 0.36, 17.7, escGy + 3.2, -34.38, 0);
+      addSign('↑ M1 → Selatan Permai / Stasiun Utara', '#1d4ed8', 4.2, 0.36, 17.7, escGy + 3.2, -34.38, 0);
       // deck1->deck2 upper escalator along the west flank + north mezzanine
       addEscalator(11.4, 5.62, -18.3, 11.4, 11.85, -31.4, 0x2dd4bf);
       addBox(hubGeo, 11.4, 11.55, -32.8, 3.1, 0.18, 2.9, 0, 0xdbe2ea);
-      addBox(hubGeo, 11.4, 11.73, -32.8, 2.7, 0.04, 0.5, 0, 0xfacc15);
+      addBox(hubGeo, 11.4, 11.73, -32.8, 2.7, 0.04, 0.5, 0, 0x0d9488);
       for (const sx of [-1, 1]) {
         for (const sz of [-1, 1]) {
           const colX = 11.4 + sx * 1.35;
@@ -3410,14 +3413,16 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         addBox(hubGeo, rx, 11.75, rz, rw, 0.92, rd, 0, 0xbfe4ff);
         addBox(hubGeo, rx, 12.67, rz, rw + (rw < 0.2 ? 0.12 : 0), 0.08, rd + (rd < 0.2 ? 0.12 : 0), 0, 0x0d9488, 0.4);
       }
-      addSign('MEZZANINE · MRT M1 / LRT L1', '#0d9488', 3.2, 0.38, 11.4, 10.98, -34.4, 0);
+      addSign('LEVEL 2 · LRT L1 MEZZANINE', '#0f172a', 3.6, 0.3, 11.4, 11.64, -34.4, 0);
+      addSign('L1 → Harapan Timur · Mezzanine L2', '#0d9488', 4.2, 0.34, 11.4, 11.2, -34.4, 0);
+      addSign('L1 → Harapan Barat · Mezzanine L2', '#0d9488', 4.2, 0.34, 11.4, 10.76, -34.4, 0);
       // ground wayfinding paths
       paintWalk(13.5, -24.3, 13.5, -18.9, 1.5);
       paintWalk(13.4, -18.4, 13.4, -13.6, 1.4);
-      paintWalk(13.8, -27.5, 15.4, -27.5, 1.5);
-      paintWalk(15.4, -27.5, 15.4, -36.6, 1.7);
-      paintWalk(15.4, -36.6, 17.4, -37.4, 1.5);
-      paintWalk(11.5, -24.2, 11.6, -19.8, 1.1);
+      paintWalk(13.8, -27.5, 15.4, -27.5, 1.5, 0x2563eb);
+      paintWalk(15.4, -27.5, 15.4, -36.6, 1.7, 0x2563eb);
+      paintWalk(15.4, -36.6, 17.4, -37.4, 1.5, 0x2563eb);
+      paintWalk(11.5, -24.2, 11.6, -19.8, 1.1, 0x0d9488);
       // plaza lantern posts
       for (const [lx, lz] of [
         [15.2, -30.2],
@@ -3460,7 +3465,13 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       // deck slab, paving, purple accents, warm guide strips
       addBox(hubGeo, hx, floorTop - 0.34, hcz, hw + 0.7, 0.34, hlen + 0.35, 0, 0xdbe2ea);
       addBox(hubGeo, hx, floorTop, hcz, hw, 0.045, hlen, 0, 0xe2e8f0);
-      addBox(hubGeo, hx, floorTop + 0.045, hcz, 0.62, 0.05, hlen - 0.7, 0, 0xfacc15);
+      for (const [gx, gcol] of [
+        [19.1, 0x2563eb],
+        [20.4, 0x7c3aed],
+        [21.7, 0xdc2626],
+      ] as const) {
+        addBox(hubGeo, gx, floorTop + 0.045, hcz, 0.3, 0.05, hlen - 0.7, 0, gcol);
+      }
       for (const ax of [17.78, 23.02]) {
         addBox(hubGeo, ax, floorTop + 0.045, hcz, 0.22, 0.05, hlen - 0.7, 0, 0x7c3aed);
       }
@@ -3520,17 +3531,23 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         addBox(hubGeo, tx, floorTop + 1.72, tz, 0.3, 0.06, 0.2, rotY, 0x7c3aed, 0.8);
         addSign(label, bg, 1.65, 0.34, tx, floorTop + 1.38, tz + (rotY === 0 ? 0.09 : 0), rotY);
       };
-      totem(19.3, 117.2, 'MRT M1 · PERON 1-2', '#2563eb', 0);
-      totem(21.5, 121.6, 'M2 · PERON 3-4', '#7c3aed', 0);
-      totem(19.7, 125.8, 'TRAM T1 · PERON 5', '#dc2626', 0);
+      totem(19.0, 116.6, 'M1 → Selatan Permai · Peron 1', '#2563eb', 0);
+      totem(20.7, 118.8, 'M1 → Stasiun Utara · Peron 2', '#2563eb', 0);
+      totem(21.8, 121.6, 'M2 → Pasar Lama · Peron 3-4', '#7c3aed', 0);
+      totem(19.7, 125.8, 'T1 → Menara Lestari · Peron 5', '#dc2626', 0);
+      // direction boards inside the hall at both ends (repeated at choice points)
+      addSign('M1 → Selatan Permai · Peron 1', '#2563eb', 3.2, 0.32, hx, floorTop + 2.75, 112.0, 0);
+      addSign('M1 → Stasiun Utara · Peron 2', '#2563eb', 3.2, 0.32, hx, floorTop + 2.35, 112.0, 0);
+      addSign('M2 → Pasar Lama · Peron 3-4', '#7c3aed', 3.2, 0.32, hx, floorTop + 2.75, 126.4, 0);
+      addSign('T1 → Menara Lestari · Peron 5', '#dc2626', 3.2, 0.32, hx, floorTop + 2.35, 126.4, 0);
       // big exterior hall signs
-      addSign('STASIUN SELATAN · WALKING HALL', '#7c3aed', 5.8, 0.48, 17.24, 8.42, 119.2, -Math.PI / 2);
-      addSign('STASIUN SELATAN · WALKING HALL', '#7c3aed', 5.8, 0.48, 23.56, 8.42, 119.2, Math.PI / 2);
+      addSign('STASIUN SELATAN · → PERON 1-5', '#7c3aed', 5.8, 0.48, 17.24, 8.42, 119.2, -Math.PI / 2);
+      addSign('STASIUN SELATAN · → PERON 1-5', '#7c3aed', 5.8, 0.48, 23.56, 8.42, 119.2, Math.PI / 2);
       addSign('PERON 1-5 · SATU HALL', '#0f172a', 4.3, 0.42, hx, 8.42, 108.52, 0);
       addSign('LIFT · ALL PLATFORMS', '#1d4ed8', 3.2, 0.36, hx, 7.7, 108.52, 0);
-      addSign('WALKING HALL · SELATAN', '#7c3aed', 4.1, 0.36, hx, 8.42, 129.88, 0);
+      addSign('WALKING HALL → PERON 1-5', '#7c3aed', 4.1, 0.36, hx, 8.42, 129.88, 0);
       // lift tower A (SE): hall level -> M2 main platform + hall link
-      addLiftTower(25.35, 127.9, 16.35, 0x7c3aed, 'LIFT · PERON 3-4');
+      addLiftTower(25.35, 127.9, 16.35, 0x7c3aed, 'LIFT · M2 → Pasar Lama · Peron 3');
       addBox(hubGeo, 23.95, floorTop - 0.1, 128.1, 1.5, 0.16, 1.7, 0, 0xdbe2ea);
       hubGlass.add(boxGeo(1.4, 2.1, 0.06), trs(23.95, floorTop + 1.15, 128.92));
       addBox(hubGeo, 23.95, floorTop + 2.32, 128.1, 1.6, 0.12, 1.9, 0, 0xf1f5f9);
@@ -3543,9 +3560,9 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       }
       addBox(hubGeo, 25.35, 14.55, 125.65, 2.0, 0.1, 2.75, 0, 0xf1f5f9);
       addBox(hubGeo, 25.35, 14.65, 125.65, 0.2, 0.05, 2.6, 0, 0x7c3aed, 0.6);
-      addSign('M2 · PERON 3', '#7c3aed', 2.1, 0.34, 25.35, 13.15, 124.35, 0);
+      addSign('M2 → Pasar Lama · Peron 3', '#7c3aed', 2.4, 0.34, 25.35, 13.15, 124.35, 0);
       // lift tower B (NW): secondary M2 platform
-      addLiftTower(11.7, 104.9, 15.15, 0x2563eb, 'LIFT · PERON 4');
+      addLiftTower(11.7, 104.9, 15.15, 0x2563eb, 'LIFT · M2 → Pasar Lama · Peron 4');
       addBox(hubGeo, 13.35, 11.6, 105.6, 1.45, 0.17, 1.8, 0, 0xdbe2ea);
       addBox(hubGeo, 13.35, 11.77, 105.6, 1.2, 0.04, 0.4, 0, 0xfacc15);
       for (const bz of [104.72, 106.48]) {
@@ -3553,7 +3570,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         addBox(hubGeo, 13.35, 12.8, bz, 1.25, 0.08, 0.1, 0, 0x2563eb, 0.4);
       }
       addBox(hubGeo, 13.35, 14.25, 105.6, 1.7, 0.1, 2.1, 0, 0xf1f5f9);
-      addSign('M2 · PERON 4', '#2563eb', 2.0, 0.34, 13.35, 13.0, 106.72, 0);
+      addSign('M2 → Pasar Lama · Peron 4', '#2563eb', 2.4, 0.34, 13.35, 13.0, 106.72, 0);
       // escalator 1: hall -> tram platform (east side)
       const tramY = getGroundY(world, 25.0, 109.4) + 0.18;
       addBox(hubGeo, 23.95, floorTop - 0.1, 120.7, 1.5, 0.16, 1.7, 0, 0xdbe2ea);
@@ -3561,13 +3578,14 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       addBox(hubGeo, 23.95, floorTop + 2.32, 120.7, 1.6, 0.12, 1.9, 0, 0xf1f5f9);
       addEscalator(25.15, floorTop, 120.5, 25.15, tramY, 109.5, 0xdc2626);
       addBox(hubGeo, 24.4, tramY - 0.12, 110.6, 2.8, 0.08, 2.6, 0, 0xfacc15);
-      addSign('TRAM T1 · PERON 5', '#dc2626', 2.6, 0.38, 25.1, tramY + 2.25, 111.9, 0);
+      addSign('T1 → Menara Lestari · Peron 5', '#dc2626', 2.8, 0.38, 25.1, tramY + 2.25, 111.9, 0);
       // escalator 2: hall -> MRT M1 south platform side (west-north)
       const westTopY = getGroundY(world, 16.6, 102.8) + 0.18;
       addBox(hubGeo, 17.15, floorTop - 0.1, 112.6, 1.5, 0.16, 1.7, 0, 0xdbe2ea);
       addEscalator(16.6, floorTop, 112.6, 16.6, westTopY, 102.8, 0x2563eb);
       addBox(hubGeo, 16.6, westTopY - 0.1, 102.6, 2.3, 0.08, 2.2, 0, 0xfacc15);
-      addSign('MRT M1 · PERON 1-2', '#2563eb', 2.6, 0.38, 16.6, westTopY + 2.35, 104.2, 0);
+      addSign('M1 → Selatan Permai · Peron 1-2', '#2563eb', 2.8, 0.38, 16.6, westTopY + 2.35, 104.2, 0);
+      addSign('M1 → Stasiun Utara · Peron 1-2', '#2563eb', 2.8, 0.34, 16.6, westTopY + 1.92, 104.2, 0);
       paintWalk(16.6, 102.8, 16.6, 108.4, 1.8);
       paintWalk(16.6, 108.4, 13.4, 108.4, 1.8);
       paintWalk(12.2, 105.2, 13.4, 108.2, 1.5);
@@ -3605,8 +3623,8 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
           addBox(hubGeo, gx + 1.7, gy0, pz, 0.13, Math.max(1.9, galRoofY - gy0 - 0.5), 0.13, 0, 0x475569);
         }
       }
-      addSign('TRANSFER · MRT M1 <-> M2 <-> TRAM', '#0f172a', 4.8, 0.38, 1.2, galRoofY + 0.72, galZ, 0);
-      addSign('TRANSFER GALLERY', '#16a34a', 3.0, 0.34, 14.2, galRoofY + 0.72, galZ, 0);
+      addSign('TRANSFER · M1 ↔ M2 ↔ T1', '#0f172a', 4.8, 0.38, 1.2, galRoofY + 0.72, galZ, 0);
+      addSign('→ PERON 1-5 · M1 · M2 · T1', '#16a34a', 3.6, 0.34, 14.2, galRoofY + 0.72, galZ, 0);
       addBox(hubGeo, galX1 + 0.6, galFloorTop - 0.05, galZ, 1.5, 0.1, 2.2, 0, 0xfacc15);
     }
 
@@ -3639,8 +3657,8 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         addBox(hubGeo, px - 0.72, pTop + 0.02, pz + bz - 0.65, 0.3, 0.22, 0.1, 0, 0x475569);
         addBox(hubGeo, px - 0.72, pTop + 0.02, pz + bz + 0.65, 0.3, 0.22, 0.1, 0, 0x475569);
       }
-      addSign('MRT M1 · PERON 3-4', '#2563eb', 3.2, 0.4, px, roofY + 0.48, pz + 6.5, 0);
-      addSign('MRT M1 · PERON 3-4', '#2563eb', 3.2, 0.4, px, roofY + 0.48, pz - 6.5, 0);
+      addSign('M1 → Selatan Permai · Peron 3-4', '#2563eb', 3.6, 0.4, px, roofY + 0.48, pz + 6.5, 0);
+      addSign('M1 → Selatan Permai · Peron 3-4', '#2563eb', 3.6, 0.4, px, roofY + 0.48, pz - 6.5, 0);
       // south-end escalator alongside access stair corridor
       const zTop = -339.8;
       const zBottom = -326.9;
@@ -3684,6 +3702,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
       }
       addBox(hubGeo, px, gy + 2.4, zBottom + 0.05, 1.9, 0.16, 0.18, 0, 0x15803d);
       addSign('MRT M1 · TAP OUT', '#15803d', 1.8, 0.28, px, gy + 2.95, zBottom + 0.05, 0);
+      addSign('↑ M1 → Selatan Permai · Peron 3-4', '#2563eb', 3.8, 0.38, px, gy + 3.35, zBottom + 0.4, 0);
       // yellow ground walking link MRT <-> K1 commuter hub
       paintWalk(px, zBottom + 1.4, 25.8, -326.8, 2.8);
       paintWalk(13.4, -337.6, 25.8, -337.6, 2.2);
@@ -3712,14 +3731,14 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         addSign(label, bg, span - 0.25, 0.42, ax + 0.14, agy + 3.2, az, Math.PI / 2);
         addSign(label, bg, span - 0.25, 0.42, ax - 0.14, agy + 3.2, az, -Math.PI / 2);
       };
-      archX(25.8, -333.5, 4.6, 'MRT M1 · PERON 3-4', '#2563eb');
-      archX(25.8, -394.0, 4.8, 'STASIUN UTARA · HUB 2 LEVEL', '#1d4ed8');
-      archZ(34.0, -408.2, 4.4, 'K1 KOMUTER · PERON 1-2', '#db2777');
+      archX(25.8, -333.5, 5.4, 'M1 → Selatan Permai · Peron 3-4', '#2563eb');
+      archX(25.8, -394.0, 5.4, '→ M1 PERON 3-4 · → K1 PERON 1-2', '#1d4ed8');
+      archZ(34.0, -408.2, 5.0, 'K1 → Gerbang Kebun · Peron 1-2', '#db2777');
       // K1 connection pad + hub sign at commuter house approach
       const k1y = getGroundY(world, 37.2, -408.2);
       addBox(hubGeo, 37.2, k1y, -408.2, 2.4, 0.12, 3.0, 0, 0xdbe2ea);
       addBox(hubGeo, 37.2, k1y + 0.12, -408.2, 2.0, 0.04, 2.6, 0, 0xfacc15);
-      addSign('K1 · PERON 1-2', '#db2777', 2.4, 0.36, 36.0, k1y + 2.65, -408.2, Math.PI / 2);
+      addSign('K1 → Gerbang Kebun · Peron 1-2', '#db2777', 3.2, 0.36, 35.8, k1y + 2.65, -408.2, Math.PI / 2);
       // benches / lamps along ground link
       for (const [lx, lz] of [
         [24.0, -344.5],

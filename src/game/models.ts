@@ -3,6 +3,9 @@ import {
   TRACK_HALF_GAUGE,
   isFourTrackStation,
   stationTrackCount,
+  stopDestination,
+  stopDirLabel,
+  stopDirWithPlatform,
   vehicleWheelZ,
   type LineDef,
   type LineMode,
@@ -1314,7 +1317,7 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
 
   const header = (lx: number, ly: number, lz: number, w: number, h: number) => {
     const [x, y, z] = W(lx, ly, lz);
-    parts.art.push({ kind: 'header', w, h, x, y, z, rotY: faceYaw, text: stop.name, sub: stop.lineCode, bg: stop.lineColor });
+    parts.art.push({ kind: 'header', w, h, x, y, z, rotY: faceYaw, text: stopDirWithPlatform(stop), sub: stop.lineCode, bg: stop.lineColor });
   };
   const badge = (lx: number, ly: number, lz: number, size: number) => {
     const [x, y, z] = W(lx, ly, lz);
@@ -1323,7 +1326,7 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
   const poster = (kind: 'posterRoute' | 'posterBrand', lx: number, ly: number, lz: number, w: number, h: number) => {
     const [x, y, z] = W(lx, ly, lz);
     const extra = kind === 'posterRoute' ? routeStops : undefined;
-    parts.art.push({ kind, w, h, x, y, z, rotY: faceYaw, text: stop.lineCode, sub: lineName, bg: stop.lineColor, extra });
+    parts.art.push({ kind, w, h, x, y, z, rotY: faceYaw, text: stop.lineCode, sub: kind === 'posterRoute' ? stopDirLabel(stop) : lineName, bg: stop.lineColor, extra });
   };
   const bench = (bx: number, bz: number, bl: number, back = -s) => {
     add(boxGeo(0.5, 0.08, bl), L(bx, 0.585, bz), wood);
@@ -1381,7 +1384,7 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
     add(boxGeo(0.05, 1.64, 1.3), L(wallX, 1.68, -3.85), dark);
     poster('posterRoute', posterX, 1.68, -3.85, 1.18, 1.53);
     add(boxGeo(0.05, 1.64, 1.3), L(wallX, 1.68, 3.85), dark);
-    poster('posterBrand', posterX, 1.68, 3.85, 1.18, 1.53);
+    poster('posterRoute', posterX, 1.68, 3.85, 1.18, 1.53);
 
     // tall station totem (beside the Entrance building on all rail stations)
     const isRail = isRailMode(stop.mode);
@@ -1423,12 +1426,12 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
     const trackBadge = isRail ? `${stationTrackCount(stop.name)} JALUR` : '';
     if (isTrainStop) {
       const [sx, sy, sz] = W(pylonLx, pylonH + 1.15, pylonZ);
-      parts.signs.push({ text: stop.name.toUpperCase(), bg: '#0f172a', w: 2.4, h: 0.56, x: sx, y: sy, z: sz, rotY: yaw });
+      parts.signs.push({ text: `${stop.lineCode} → ${stopDestination(stop)}`, bg: '#0f172a', w: 2.4, h: 0.56, x: sx, y: sy, z: sz, rotY: yaw });
       const [tx, ty, tz] = W(pylonLx, pylonH + 1.66, pylonZ);
       parts.signs.push({
-        text: trackBadge,
+        text: `${stop.name.toUpperCase()} · ${trackBadge}`,
         bg: trackBadge === '4 JALUR' ? '#b45309' : '#334155',
-        w: 1.55,
+        w: 1.85,
         h: 0.36,
         x: tx,
         y: ty,
@@ -1438,7 +1441,7 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
     } else if (isMrtStop) {
       const [sx, sy, sz] = W(pylonLx, pylonH + 1.15, pylonZ);
       parts.signs.push({
-        text: stop.lineId === 'm2' ? 'MRT LINGKAR' : 'METRO MRT',
+        text: `${stop.lineCode} → ${stopDestination(stop)}`,
         bg: stop.lineColor,
         w: 2.1,
         h: 0.56,
@@ -1449,9 +1452,9 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
       });
       const [tx, ty, tz] = W(pylonLx, pylonH + 1.64, pylonZ);
       parts.signs.push({
-        text: trackBadge,
+        text: `${stop.name.toUpperCase()} · ${trackBadge}`,
         bg: trackBadge === '4 JALUR' ? '#b45309' : '#334155',
-        w: 1.45,
+        w: 1.75,
         h: 0.34,
         x: tx,
         y: ty,
@@ -1460,12 +1463,12 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
       });
     } else if (stop.mode === 'lrt') {
       const [sx, sy, sz] = W(pylonLx, pylonH + 0.98, pylonZ);
-      parts.signs.push({ text: 'STASIUN LRT', bg: '#0d9488', w: 1.9, h: 0.5, x: sx, y: sy, z: sz, rotY: faceYaw });
+      parts.signs.push({ text: `${stop.lineCode} → ${stopDestination(stop)}`, bg: '#0d9488', w: 1.9, h: 0.5, x: sx, y: sy, z: sz, rotY: faceYaw });
       const [tx, ty, tz] = W(pylonLx, pylonH + 1.44, pylonZ);
       parts.signs.push({
-        text: trackBadge,
+        text: `${stop.name.toUpperCase()} · ${trackBadge}`,
         bg: trackBadge === '4 JALUR' ? '#b45309' : '#334155',
-        w: 1.4,
+        w: 1.65,
         h: 0.34,
         x: tx,
         y: ty,
@@ -1659,12 +1662,12 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
           y: hy,
           z: hz,
           rotY: yaw,
-          text: stop.name,
+          text: stopDirWithPlatform(stop),
           sub: stop.lineCode,
           bg: stop.lineColor,
         });
         const [mx, my, mz] = W(s * H.doorCenterU, inRoofY, H.roofZ1 + 0.1);
-        parts.signs.push({ text: 'STASIUN KA · KEBERANGKATAN', bg: '#db2777', w: 3.4, h: 0.5, x: mx, y: my, z: mz, rotY: yaw });
+        parts.signs.push({ text: `K1 · ${stopDirLabel(stop).toUpperCase()}`, bg: '#db2777', w: 3.4, h: 0.5, x: mx, y: my, z: mz, rotY: yaw });
 
         // Dedicated MASUK Turnstile Bank inside Entrance Building (gateZ = 10.65)
         const gateZ = H.gateZ;
@@ -1915,7 +1918,7 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
         }
         const [ex, ey, ez] = W(s * M.inCenterU, 3.18, M.inFrontZ + 0.35);
         parts.signs.push({
-          text: stop.mode === 'lrt' ? `LRT · ${stop.name.toUpperCase()}` : `MRT · ${stop.name.toUpperCase()}`,
+          text: `${stop.lineCode} → ${stopDestination(stop).toUpperCase()}`,
           bg: stop.lineColor,
           w: 3.55,
           h: 0.44,
@@ -2058,7 +2061,7 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
     bench(-s * 0.58, 0, 2.3);
 
     add(boxGeo(0.05, 1.31, 1.07), L(-s * 0.915, 1.6, 1.42), dark);
-    poster('posterBrand', -s * 0.885, 1.6, 1.42, 0.95, 1.232);
+    poster('posterRoute', -s * 0.885, 1.6, 1.42, 0.95, 1.232);
 
     add(boxGeo(0.1, 2.3, 0.1), L(-s * 1.0, 1.27, 2.82), steel);
     add(boxGeo(0.2, 0.12, 0.2), L(-s * 1.0, 0.18, 2.82), steelMid);
