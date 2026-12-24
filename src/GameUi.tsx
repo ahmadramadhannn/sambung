@@ -74,7 +74,7 @@ function TelemetryPanel({
   const t = UI[lang];
 
   const mDay = ((minute % 1440) + 1440) % 1440;
-  const ruralClosed = mDay >= 19 * 60 && !ruralNightService;
+  const ruralClosed = mDay >= 22 * 60 && !ruralNightService;
   const sky = skyLabel(weather, mDay, lang);
   const hasTags = !!(personaLabel || messyMode || alertText || onBike || tappedIn || dayPassActive || ridingCode || ruralClosed);
 

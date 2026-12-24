@@ -89,6 +89,7 @@ import {
   DEFAULT_DISRUPTIONS,
   effectiveLineSpeed,
   expectedHeadwaySimMinutes,
+  formatClock,
   getPersona,
   INFRA_META,
   isLineBlocked,
@@ -96,6 +97,7 @@ import {
   isLineInService,
   isRuralLine,
   lineInfraGrade,
+  serviceHoursFor,
   SIM_MIN_PER_REAL_SEC,
 } from './simulation';
 import type { MapSource } from './minimap';
@@ -735,8 +737,9 @@ export class GameEngine {
     if (isLineBlocked({ id: firstLeg.lineId }, state.disruptions)) {
       state.pushToast(`${firstLeg.code} dihentikan sementara karena Banjir Cisambung!`, 'warn');
     } else if (isRuralLine(firstLeg) && !isLineInService({ id: firstLeg.lineId, mode: firstLeg.mode }, state.clockMinutes, state.policies, state.disruptions)) {
+      const closeLabel = formatClock(serviceHoursFor({ mode: 'angkot' }, state.policies).close);
       state.pushToast(
-        `Perhatian: ${firstLeg.code} tidak melayani setelah pkl 19:00! Aktifkan jam malam desa di Evaluasi atau gunakan sepeda.`,
+        `Perhatian: ${firstLeg.code} tidak melayani setelah pkl ${closeLabel}! Aktifkan jam malam desa di Evaluasi atau gunakan sepeda.`,
         'warn',
       );
     } else {
@@ -1128,7 +1131,8 @@ export class GameEngine {
       return;
     }
     if (isRuralLine(stop) && !isLineInService({ id: stop.lineId, mode: stop.mode }, st.clockMinutes, st.policies, st.disruptions)) {
-      st.pushToast(`${stop.lineCode} tutup setelah pkl 19:00! Kamu terdampar di ${stop.name} kecuali layanan malam diaktifkan.`, 'warn');
+      const closeLabel = formatClock(serviceHoursFor({ mode: 'angkot' }, st.policies).close);
+      st.pushToast(`${stop.lineCode} tutup setelah pkl ${closeLabel}! Kamu terdampar di ${stop.name} kecuali layanan malam diaktifkan.`, 'warn');
       return;
     }
     this.waitingStop = stop;
@@ -1331,7 +1335,7 @@ export class GameEngine {
           'stranded-closed',
           nearestActive.stop,
           nearestActive.dist,
-          `${nearestAny.stop.lineCode} tutup setelah pkl 19:00`,
+          `${nearestAny.stop.lineCode} tutup setelah pkl ${formatClock(serviceHoursFor({ mode: nearestAny.stop.mode }, st.policies).close)}`,
           'Fast travel ke transit aktif terdekat?',
         );
       }
@@ -1660,7 +1664,7 @@ export class GameEngine {
         latestSt.pushToast(
           blocked
             ? `Layanan ${code} dihentikan karena Banjir Cisambung! Cari rute alternatif di ${stopName}.`
-            : `Layanan ${code} berakhir pkl 19:00! Kamu terdampar di ${stopName}.`,
+            : `Layanan ${code} berakhir pkl ${formatClock(serviceHoursFor({ mode: 'angkot' }, latestSt.policies).close)}! Kamu terdampar di ${stopName}.`,
           'warn',
         );
       }
@@ -2375,7 +2379,7 @@ export class GameEngine {
       } else if (isRuralLine(stop) && !isLineInService({ id: stop.lineId, mode: stop.mode }, st.clockMinutes, st.policies, st.disruptions)) {
         prompt = {
           tone: 'warn',
-          text: `${stop.lineCode} tutup setelah pkl 19:00`,
+          text: `${stop.lineCode} tutup setelah pkl ${formatClock(serviceHoursFor({ mode: stop.mode }, st.policies).close)}`,
           sub: 'Layanan pedesaan malam belum aktif — cek Evaluasi & Kebijakan (K)',
           noKey: true,
         };
@@ -3318,7 +3322,7 @@ export class GameEngine {
         statusText = 'Putus Banjir';
       } else if (!inSvc) {
         status = 'closed';
-        statusText = 'Tutup 19:00';
+        statusText = `Tutup ${formatClock(serviceHoursFor({ mode: lineRef.mode }, st.policies).close)}`;
       } else if (disruptText) {
         status = 'delayed';
         statusText = `${etaSec < 1 ? 'Di Halte' : formatEta(etaSec)} · ${disruptText}`;

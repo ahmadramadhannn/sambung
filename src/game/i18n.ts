@@ -123,7 +123,7 @@ export function localizeCover(label: string, lang: Lang): string {
 export function localizeBoardStatus(statusText: string, lang: Lang): string {
   if (lang === 'id') return statusText;
   return statusText
-    .replace('Tutup 19:00', 'Closed 19:00')
+    .replace(/Tutup (\d{2}:\d{2})/, 'Closed $1')
     .replace('Putus banjir', 'Flooded')
     .replace('Gangguan', 'Delayed')
     .replace('Macet', 'Congested')
@@ -174,7 +174,7 @@ export const TASK_EN: Record<string, { title: string; hint: string }> = {
   kopi: { title: 'Grab coffee at a warung (Rp5,000)', hint: 'Stalls at Pasar Lama, Taman Kota, Alun-Alun, or villages' },
   gudang: { title: 'Check out Kawasan Gudang', hint: 'Northeast corner of North City' },
   moda3: { title: 'Try 3 different transit modes', hint: 'Complete rides on Tram, MRT, LRT, Rail, Bus, or Minibus' },
-  angkot: { title: 'Ride a rural minibus (D1/D2/D3)', hint: 'Connects cities to villages (closes at 19:00 by default)' },
+  angkot: { title: 'Ride a rural minibus (D1/D2/D3)', hint: 'Connects cities to villages (closes at 22:00 by default)' },
   desa: { title: 'Visit village life', hint: 'Stop by Desa Sukamaju, Cibodas, Cikaret, or Rawa Indah' },
   terpencil: { title: 'Reach the hinterland', hint: 'Explore Bukit Kabut, Situ Rawa Biru, Perkebunan Teh, or Hutan Lindung' },
   sawah: { title: 'Walk the rice-field paths', hint: 'Visit Sawah Utara or Sawah Barat' },
@@ -207,10 +207,10 @@ export const MISSION_EN: Record<string, { title: string; story: string; cargoLab
     cargoLabel: 'Backpack & Project Folder',
   },
   'situ-before-dusk': {
-    title: 'Return Before Last Minibus (19:00)',
+    title: 'Return Before Last Minibus (22:00)',
     story: 'Wrap up errands at Situ Rawa Biru and return to Harapan Timur — test the K1 backup when Cisambung floods.',
     cargoLabel: 'Lakeside Catch Crate',
-    recommendedHour: 'Afternoon before 19:00',
+    recommendedHour: 'Afternoon/evening before 22:00',
   },
   'gudang-shift': {
     title: 'Deliver Spare Parts to Kawasan Gudang',
@@ -252,7 +252,7 @@ export const PERSONA_EN: Record<PersonaId, { name: string; badge: string; tag: s
     name: 'Night-Shift Worker',
     badge: 'Night Shift',
     tag: 'Late Return · Stranding Risk',
-    summary: 'Often commutes near or after 19:00. Without night minibuses or rail, village trips home get cut off.',
+    summary: 'Often commutes home after 20:00. Rural minibuses run to 22:00, and the night policy extends them to 23:30.',
   },
   pedagang: {
     name: 'Vendor & Logistics',
@@ -366,6 +366,7 @@ export function localizeBudgetLabel(label: string, lang: Lang): string {
     .replace(/^Operasional dasar (\d+) lin transit$/, 'Base operations ($1 transit lines)')
     .replace(/^Ekstra armada angkot \(\+(\d+) unit\/lin\)$/, 'Extra minibus fleet (+$1 units/line)')
     .replace('Shift malam angkot desa (19:00–23:30)', 'Night-shift rural minibuses (19:00–23:30)')
+    .replace('Shift malam angkot desa (22:00–23:30)', 'Night-shift rural minibuses (22:00–23:30)')
     .replace('Kompensasi Tarif Terintegrasi & diskon', 'Integrated fare cap & discount subsidy')
     .replace('Cicilan infrastruktur (BRT/Layang/Bawah Tanah)', 'Infrastructure upkeep (BRT/Viaduct/Subway)');
 }
@@ -510,7 +511,7 @@ export const UI = {
     test0630: 'Pagi 06:30',
     test0630Title: 'Lewati waktu ke pagi 06:30',
     test1845: 'Uji 18:45',
-    test1845Title: 'Uji jam sibuk sore sebelum pkl 19:00',
+    test1845Title: 'Uji jam sibuk sore (18:45)',
     personaLabel: 'Profil Warga:',
     limitLabel: (min: number) => `Batas ${min} mnt`,
     heavyTag: 'Muatan berat (wajib transit)',
@@ -530,7 +531,7 @@ export const UI = {
     metricWait: 'Tunggu Kota / Desa',
     metricWaitCrowded: (list: string) => `Padat: ${list}`,
     metricWaitNight: 'Desa aktif s.d. 23:30',
-    metricWaitClose: 'Desa tutup pkl 19:00',
+    metricWaitClose: 'Desa tutup pkl 22:00',
     metricFarebox: 'Pemulihan Tarif APBD',
     metricFareboxSub: (rev: string, cost: string) => `Tiket ${rev} / Biaya ${cost}`,
     shadeTitle: 'Peneduh & Kenyamanan Trotoar Menuju Halte',
@@ -548,9 +549,9 @@ export const UI = {
     fleetDesc: 'Tambah unit dari 1 → 3 angkot per lin untuk memangkas tunggu & kepadatan (+Rp950rb/tingkat).',
     unitWord: 'unit',
     nightTitle: 'Perpanjang Angkot Desa s.d. 23:30 (+Rp1,35jt/hari)',
-    nightDesc: 'Mencegah warga & pekerja shift malam terdampar setelah pkl 19:00.',
+    nightDesc: 'Mencegah warga & pekerja shift malam terdampar setelah pkl 22:00.',
     nightOn: 'Aktif (23:30)',
-    nightOff: 'Tutup 19:00',
+    nightOff: 'Tutup 22:00',
     fareTitle: 'Tarif Terintegrasi & Batas Rp10.000 (+Rp1,4jt kompensasi)',
     fareDesc: 'Diskon 50% etape transfer agar perjalanan kota–desa tetap terjangkau warga.',
     fareOn: 'Aktif',
@@ -679,7 +680,7 @@ export const UI = {
     guideRideBusTip:
       'Tarif Terintegrasi di Evaluasi (K) membatasi total biaya perjalanan maksimal Rp10.000 per hari.',
     guideRideAngkotLabel: 'Pangkalan Angkot D1–D3',
-    guideRideAngkotTag: 'TANPA TAP-IN · 19:00',
+    guideRideAngkotTag: 'TANPA TAP-IN · 22:00',
     guideRideAngkotIntro:
       'Angkot desa D1–D3 melayani rute pedesaan dengan armada jarang, tanpa gerbang stasiun dan tanpa Tap-In.',
     guideRideAngkotStep1:
@@ -687,7 +688,7 @@ export const UI = {
     guideRideAngkotStep2:
       'Tunggu di lingkaran; tekan T untuk mempercepat waktu ×5 atau X untuk batal. Saat angkot berhenti, tekan E untuk naik dan bayar saat naik.',
     guideRideAngkotStep3:
-      'Semua angkot tutup pukul 19:00 kecuali kebijakan Perpanjang Angkot Desa (s.d. 23:30) aktif. Saat Banjir Cisambung, D2 bisa putus — cari rute alternatif.',
+      'Semua angkot tutup pukul 22:00 kecuali kebijakan Perpanjang Angkot Desa (s.d. 23:30) aktif. Saat Banjir Cisambung, D2 bisa putus — cari rute alternatif.',
     guideRideAngkotTip:
       'Tiket Terusan Harian tetap menggratiskan angkot; cek kebijakan angkot malam dan banjir di Evaluasi (K).',
     guideKeysTitle: 'Tombol Cepat',
@@ -710,7 +711,7 @@ export const UI = {
     helpStep1: 'Dekati halte, Mesin Tiket, atau Gerbang Tiket stasiun sesuai lingkaran berwarna di lantai.',
     helpStep2:
       'Untuk Kereta (K1), MRT (M1/M2), dan LRT (L1), masuk lewat gedung stasiun → ruang tunggu → Mesin Tiket (Tiket Terusan Harian Rp18.000 atau isi saldo) → Tap-In di Gerbang Tiket (E). Palang gerbang benar-benar terkunci bila belum Tap-In, dan Tap-Out otomatis saat keluar.',
-    helpStep3: 'Angkot desa (D1–D3) berfrekuensi jarang dan berhenti beroperasi pkl 19:00 kecuali diubah di menu Evaluasi (K).',
+    helpStep3: 'Angkot desa (D1–D3) berfrekuensi jarang dan berhenti beroperasi pkl 22:00 kecuali diubah di menu Evaluasi (K).',
     helpStep4: 'Kerjakan Misi Harian (J) untuk penghasilan tambahan dan lihat perbandingan biaya vs mobil pribadi.',
     helpBikeTitle: 'Sepeda Bersama',
     helpBikePrefix: 'Di dock hijau (',
@@ -860,7 +861,7 @@ export const UI = {
     test0630: 'Morning 06:30',
     test0630Title: 'Skip time ahead to 06:30 morning',
     test1845: 'Test 18:45',
-    test1845Title: 'Jump to evening rush before 19:00 cutoff',
+    test1845Title: 'Jump to evening rush (18:45)',
     personaLabel: 'Resident Profile:',
     limitLabel: (min: number) => `Limit ${min} min`,
     heavyTag: 'Heavy cargo (transit only)',
@@ -880,7 +881,7 @@ export const UI = {
     metricWait: 'City / Rural Wait',
     metricWaitCrowded: (list: string) => `Crowded: ${list}`,
     metricWaitNight: 'Rural active till 23:30',
-    metricWaitClose: 'Rural closes 19:00',
+    metricWaitClose: 'Rural closes 22:00',
     metricFarebox: 'Farebox Recovery',
     metricFareboxSub: (rev: string, cost: string) => `Fares ${rev} / Cost ${cost}`,
     shadeTitle: 'Sidewalk Shade & Access Comfort',
@@ -898,9 +899,9 @@ export const UI = {
     fleetDesc: 'Increase fleet from 1 → 3 minibuses per line to cut waits & crowding (+Rp950k/tier).',
     unitWord: 'units',
     nightTitle: 'Extend Rural Service to 23:30 (+Rp1.35M/day)',
-    nightDesc: 'Prevents residents & night-shift workers from being stranded after 19:00.',
+    nightDesc: 'Prevents residents & night-shift workers from being stranded after 22:00.',
     nightOn: 'Active (23:30)',
-    nightOff: 'Closes 19:00',
+    nightOff: 'Closes 22:00',
     fareTitle: 'Integrated Fare & Rp10,000 Cap (+Rp1.4M subsidy)',
     fareDesc: '50% transfer discount so city–village trips stay affordable.',
     fareOn: 'Active',
@@ -1029,7 +1030,7 @@ export const UI = {
     guideRideBusTip:
       'Integrated Fare in Scorecard (K) caps your total daily trip spending at Rp10,000.',
     guideRideAngkotLabel: 'Rural Minibus D1–D3',
-    guideRideAngkotTag: 'NO TAP-IN · 19:00',
+    guideRideAngkotTag: 'NO TAP-IN · 22:00',
     guideRideAngkotIntro:
       'Rural minibuses D1–D3 serve village routes with sparse vehicles, no station gates, and no Tap-In.',
     guideRideAngkotStep1:
@@ -1037,7 +1038,7 @@ export const UI = {
     guideRideAngkotStep2:
       'Wait in the ring; press T to fast-forward ×5 or X to cancel. When the minibus halts, press E to board and pay on boarding.',
     guideRideAngkotStep3:
-      'All minibuses stop service at 19:00 unless Extend Rural Service (to 23:30) is active. During Cisambung flooding D2 can be cut — find an alternative route.',
+      'All minibuses stop service at 22:00 unless Extend Rural Service (to 23:30) is active. During Cisambung flooding D2 can be cut — find an alternative route.',
     guideRideAngkotTip:
       'A Daily Pass still makes minibus rides free; check night service and flood policies in Scorecard (K).',
     guideKeysTitle: 'Quick Keys',
@@ -1060,7 +1061,7 @@ export const UI = {
     helpStep1: 'Approach a stop, Ticket Machine, or Station Gate marked by colored ground rings.',
     helpStep2:
       'For Rail (K1), MRT (M1/M2), and LRT (L1), enter the station concourse → Ticket Machine (Daily Pass Rp18,000 or top up) → Tap-In at the Ticket Gate (E). Flap gates stay physically locked until you tap in, and auto tap-out on exit.',
-    helpStep3: 'Rural minibuses (D1–D3) run infrequently and stop at 19:00 unless extended in Scorecard (K).',
+    helpStep3: 'Rural minibuses (D1–D3) run infrequently and stop at 22:00 unless extended in Scorecard (K).',
     helpStep4: 'Complete Daily Missions (J) for extra income and compare trip cost vs driving a car.',
     helpBikeTitle: 'Shared Bikes',
     helpBikePrefix: 'At green docks (',

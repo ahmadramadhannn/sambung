@@ -65,7 +65,7 @@ export const PERSONAS: PersonaDef[] = [
     name: 'Pekerja Shift Malam',
     badge: 'Shift Malam',
     tag: 'Pulang Malam · Rawan Terdampar',
-    summary: 'Sering pulang mendekati atau lewat pkl 19:00. Tanpa angkot malam atau jalur rel, perjalanan pulang ke desa terputus.',
+    summary: 'Sering pulang malam setelah pukul 20:00. Angkot desa beroperasi s.d. 22:00, dan kebijakan malam memperpanjangnya s.d. 23:30.',
     walkMult: 1,
     canSprint: true,
     canBike: true,
@@ -99,9 +99,9 @@ export function getPersona(id: PersonaId): PersonaDef {
 }
 
 export interface PolicyState {
-  /** Extra vehicles added to each rural angkot line (D1-D3): 0 = 1/line, 1 = 2/line, 2 = 3/line */
+  /** Extra vehicles added to each rural angkot line (D1-D3): 0 = 3/line, 1 = 4/line, 2 = 5/line */
   ruralFleetBoost: 0 | 1 | 2;
-  /** Extends rural angkot (D1-D3) operating hours from 19:00 to 23:30 */
+  /** Extends rural angkot (D1-D3) operating hours from 22:00 to 23:30 */
   ruralNightService: boolean;
   /** 50% transfer discount + Rp10.000 single-trip fare cap */
   integratedFare: boolean;
@@ -252,6 +252,11 @@ export const ZONE_DEMOGRAPHICS: Record<string, ZoneDemographics> = {
   'harapan tengah': { population: 12500, jobs: 9500, downtown: true },
   'harapan barat': { population: 10500, jobs: 7200 },
   'harapan timur': { population: 11200, jobs: 7800 },
+  'harapan utara': { population: 8000, jobs: 5000 },
+  'utara timur': { population: 8500, jobs: 5500 },
+  'kampus selatan': { population: 9500, jobs: 6500 },
+  'pasar barat daya': { population: 8000, jobs: 6000 },
+  'pasar barat': { population: 7500, jobs: 5000 },
   'kawasan gudang': { population: 4200, jobs: 14000 },
   'selatan timur': { population: 9800, jobs: 5400 },
   'bundaran selatan': { population: 10400, jobs: 5800 },
@@ -274,6 +279,16 @@ export const ZONE_DEMOGRAPHICS: Record<string, ZoneDemographics> = {
   'gerbang kebun': { population: 2200, jobs: 1500 },
   'gerbang situ': { population: 2400, jobs: 1700 },
   'lembah cisambung': { population: 3100, jobs: 1900 },
+  'kebun sukamaju': { population: 1800, jobs: 900 },
+  'gerbang timur': { population: 2600, jobs: 1400 },
+  'kebun utara': { population: 1500, jobs: 1200 },
+  'desa rawa tengah': { population: 2200, jobs: 1300 },
+  'kampung sawah': { population: 1900, jobs: 1100 },
+  'gerbang barat': { population: 2300, jobs: 1300 },
+  'perumahan mekar': { population: 3000, jobs: 1700 },
+  'kebun teh selatan': { population: 1500, jobs: 1300 },
+  'desa selatan baru': { population: 2000, jobs: 900 },
+  'kampung barat': { population: 4600, jobs: 1800 },
 };
 
 export function stopDemographics(name: string): ZoneDemographics {
@@ -324,9 +339,12 @@ export function isLineBlocked(line: Pick<LineDef, 'id'>, disruptions: Disruption
   return disruptions.floodCisambung && line.id === 'd2';
 }
 
+/** Evening commute departure the rural benchmark trips are tested against. */
+export const EVENING_TRIP_CLOCK_MIN = 20 * 60 + 30;
+
 export function serviceHoursFor(line: Pick<LineDef, 'mode'>, policies: PolicyState): { open: number; close: number } {
   if (isRuralLine(line)) {
-    return { open: 5 * 60 + 30, close: policies.ruralNightService ? 23 * 60 + 30 : 19 * 60 };
+    return { open: 5 * 60 + 30, close: policies.ruralNightService ? 23 * 60 + 30 : 22 * 60 };
   }
   return { open: 5 * 60, close: 23 * 60 + 30 };
 }
@@ -345,7 +363,7 @@ export function isLineInService(
 
 export function activeFleetCount(line: LineDef, policies: PolicyState): number {
   if (isRuralLine(line)) {
-    return Math.min(line.vehicleCount, 1 + policies.ruralFleetBoost);
+    return Math.min(line.vehicleCount, 3 + policies.ruralFleetBoost);
   }
   return line.vehicleCount;
 }
@@ -405,7 +423,7 @@ const CAR_CAP_BY_MODE: Record<LineDef['mode'], number> = {
   train: 175,
   tram: 82,
   bus: 62,
-  angkot: 12,
+  angkot: 16,
 };
 
 export interface LineDemandMetrics {
@@ -459,11 +477,12 @@ export function computeLineDemand(
   const signalPenalty = disruptions.lrtSignalFault && line.id === 'lrt' ? 0.72 : 1.0;
 
   // Daily boardings driven by real corridor population + jobs and service frequency
-  const baseShare = isRuralLine(line) ? 18 : line.mode === 'bus' ? 24 : 34;
+  const baseShare = isRuralLine(line) ? 10 : line.mode === 'bus' ? 24 : 34;
   const dailyRiders = Math.round(corridorWeight * baseShare * freqFactor * fareBoost * nightBoost * infraAppeal * rainShift * signalPenalty);
 
   const tod = timeOfDayDemandFactor(clockMinutes);
-  const serviceHours = isRuralLine(line) && !policies.ruralNightService ? 13.5 : 18.0;
+  const hours = serviceHoursFor(line, policies);
+  const serviceHours = (hours.close - hours.open) / 60;
   const hourlyDemand = (dailyRiders / serviceHours) * tod;
 
   const tripsPerHour = Math.max(0.5, 60 / Math.max(1.5, headway));
@@ -783,7 +802,9 @@ export function computeProvinceScorecard(
   }
 
   const mDay = ((clockMinutes % 1440) + 1440) % 1440;
-  const eveningBlocked = mDay >= 19 * 60 && !policies.ruralNightService;
+  const ruralHours = serviceHoursFor({ mode: 'angkot' }, policies);
+  const eveningBlocked = mDay < ruralHours.open || mDay >= ruralHours.close;
+  const eveningTripsAllowed = ruralHours.close > EVENING_TRIP_CLOCK_MIN;
 
   // Multi-origin population+jobs weighted 30-min coverage (#1)
   const clusterNames: string[] = [];
@@ -852,7 +873,7 @@ export function computeProvinceScorecard(
       personaStats.set(trip.personaId, stat);
       continue;
     }
-    const allowRural = trip.evening ? policies.ruralNightService : !eveningBlocked;
+    const allowRural = trip.evening ? eveningTripsAllowed : !eveningBlocked;
     const plan = planJourney(fromStop.id, toStop.id, {
       integratedFare: policies.integratedFare,
       urbanPriority: policies.urbanPriority,
@@ -864,7 +885,7 @@ export function computeProvinceScorecard(
     });
 
     if (!plan) {
-      stat.failReasons.push(trip.evening && !policies.ruralNightService ? 'angkot tutup malam' : 'rute terputus');
+      stat.failReasons.push(trip.evening && !eveningTripsAllowed ? 'angkot tutup malam' : 'rute terputus');
       personaStats.set(trip.personaId, stat);
       continue;
     }
@@ -900,10 +921,10 @@ export function computeProvinceScorecard(
   score -= Math.min(8, crowdedLines.length * 2.5);
 
   const gradeFromScore = (val: number): ProvinceScorecard['carFreeGrade'] => {
-    if (val >= 88) return 'A+';
-    if (val >= 75) return 'A';
-    if (val >= 58) return 'B';
-    if (val >= 40) return 'C';
+    if (val >= 90) return 'A+';
+    if (val >= 86) return 'A';
+    if (val >= 64) return 'B';
+    if (val >= 46) return 'C';
     return 'D';
   };
 
@@ -943,7 +964,7 @@ export function computeProvinceScorecard(
 
   const personaImpacts: PersonaImpact[] = [
     buildImpact('lansia', 'Warga Lansia', 'tunggu singkat & tarif 50% terjangkau tanpa berlari.'),
-    buildImpact('shift-malam', 'Shift Malam', 'angkot malam aktif s.d. 23:30 dan rute pulang tersambung.'),
+    buildImpact('shift-malam', 'Shift Malam', 'angkot desa aktif s.d. 22:00 (23:30 dengan kebijakan malam) dan rute pulang tersambung.'),
     buildImpact('pedagang', 'Pedagang', 'koridor lancar membawa dagangan dengan biaya lintas moda hemat.'),
   ];
 

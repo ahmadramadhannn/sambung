@@ -474,11 +474,11 @@ function buildLrt(): LineDef {
   const LF = 720;
   // at Persatuan the two platforms slide to either side of the MRT corridor
   const stations: { name: string; x: number; xPos?: number; xNeg?: number }[] = [
-    { name: 'Harapan Barat', x: -300 },
+    { name: 'Harapan Barat', x: -350 },
     { name: 'Kampus Utara', x: -180 },
     { name: 'Persatuan', x: 0, xPos: -16, xNeg: 16 },
     { name: 'Pusat Kota', x: 180 },
-    { name: 'Harapan Timur', x: 300 },
+    { name: 'Harapan Timur', x: 332 },
   ];
   const specs: StopSpec[] = [];
   for (const st of stations) {
@@ -524,7 +524,7 @@ function buildTram(): LineDef {
       { name: 'Stasiun Selatan', x: 26, z: 111.5, dir: 0, toward: 'Loop Trem' },
       { name: 'Menara Lestari', x: 128.5, z: 170, dir: 0, toward: 'Loop Trem' },
       { name: 'Taman Kota', x: 60, z: 248, dir: 0, toward: 'Loop Trem' },
-      { name: 'Pasar Lama', x: -128.5, z: 180, dir: 0, toward: 'Loop Trem' },
+      { name: 'Pasar Lama', x: -128.5, z: 160, dir: 0, toward: 'Loop Trem' },
     ],
     speed: 11.5,
     dwell: 2.2,
@@ -554,13 +554,13 @@ function buildB1(): LineDef {
       [240, -120],
     ],
     stopSpecs: [
-      { name: 'Harapan Barat', x: -150, z: -351.5, dir: 0, toward: 'Loop Utara' },
+      { name: 'Harapan Utara', x: -150, z: -351.5, dir: 0, toward: 'Loop Utara' },
       { name: 'Stasiun Utara', x: 30, z: -351.5, dir: 0, toward: 'Loop Utara' },
-      { name: 'Harapan Timur', x: 150, z: -351.5, dir: 0, toward: 'Loop Utara' },
+      { name: 'Utara Timur', x: 150, z: -351.5, dir: 0, toward: 'Loop Utara' },
       { name: 'Kawasan Gudang', x: 247.5, z: -200, dir: 0, toward: 'Loop Utara' },
       { name: 'Harapan Tengah', x: 180, z: -108.5, dir: 0, toward: 'Loop Utara' },
       { name: 'Alun-Alun Utara', x: 40, z: -128.5, dir: 0, toward: 'Loop Utara' },
-      { name: 'Kampus Utara', x: -180, z: -108.5, dir: 0, toward: 'Loop Utara' },
+      { name: 'Kampus Selatan', x: -180, z: -108.5, dir: 0, toward: 'Loop Utara' },
     ],
     speed: 15.5,
     dwell: 2.0,
@@ -591,12 +591,12 @@ function buildB2(): LineDef {
     ],
     stopSpecs: [
       { name: 'Stasiun Selatan', x: 36, z: 111.5, dir: 0, toward: 'Loop Selatan' },
-      { name: 'Menara Lestari', x: 180, z: 111.5, dir: 0, toward: 'Loop Selatan' },
+      { name: 'Menara Lestari', x: 150, z: 111.5, dir: 0, toward: 'Loop Selatan' },
       { name: 'Selatan Timur', x: 351.5, z: 200, dir: 0, toward: 'Loop Selatan' },
       { name: 'Bundaran Selatan', x: 150, z: 351.5, dir: 0, toward: 'Loop Selatan' },
       { name: 'Selatan Permai', x: -20, z: 351.5, dir: 0, toward: 'Loop Selatan' },
-      { name: 'Taman Selatan', x: -248.5, z: 330, dir: 0, toward: 'Loop Selatan' },
-      { name: 'Pasar Lama', x: -231.5, z: 180, dir: 0, toward: 'Loop Selatan' },
+      { name: 'Taman Selatan', x: -248.5, z: 350, dir: 0, toward: 'Loop Selatan' },
+      { name: 'Pasar Barat', x: -231.5, z: 180, dir: 0, toward: 'Loop Selatan' },
     ],
     speed: 15.5,
     dwell: 2.0,
@@ -629,8 +629,9 @@ function buildD1(): LineDef {
     stopSpecs: [
       { name: 'Stasiun Utara', x: -28, z: -368, dir: 0, toward: 'Loop Desa Utara' },
       { name: 'Hutan Kota Utara', x: -260, z: -368, dir: 0, toward: 'Loop Desa Utara' },
-      { name: 'Kampung Lereng', x: -545, z: -368, dir: 0, toward: 'Loop Desa Utara' },
+      { name: 'Kampung Barat', x: -545, z: -368, dir: 0, toward: 'Loop Desa Utara' },
       { name: 'Bukit Kabut', x: -560, z: -608, dir: 0, toward: 'Loop Desa Utara' },
+      { name: 'Kebun Sukamaju', x: -290, z: -608, dir: 0, toward: 'Loop Desa Utara' },
       { name: 'Desa Sukamaju', x: -18, z: -608, dir: 0, toward: 'Loop Desa Utara' },
       { name: 'Sawah Utara', x: -8, z: -490, dir: 0, toward: 'Loop Desa Utara' },
     ],
@@ -641,8 +642,8 @@ function buildD1(): LineDef {
     carGap: 0,
     carW: 2.2,
     carH: 2.55,
-    vehicleCount: 3,
-    phases: [0.05, 0.38, 0.72],
+    vehicleCount: 5,
+    phases: [0.04, 0.24, 0.44, 0.64, 0.84],
     cornerRadius: 5.0,
   });
 }
@@ -665,12 +666,18 @@ function buildD2(): LineDef {
     ],
     stopSpecs: [
       { name: 'Desa Mekar Jaya', x: 232, z: -560, dir: 0, toward: 'Loop Timur & Situ' },
+      { name: 'Perumahan Mekar', x: 232, z: -370, dir: 0, toward: 'Loop Timur & Situ' },
+      { name: 'Kebun Utara', x: 455, z: -608, dir: 0, toward: 'Loop Timur & Situ' },
       { name: 'Perkebunan Teh', x: 668, z: -495, dir: 0, toward: 'Loop Timur & Situ' },
+      { name: 'Kebun Teh Selatan', x: 668, z: -225, dir: 0, toward: 'Loop Timur & Situ' },
       { name: 'Desa Rawa Indah', x: 668, z: 0, dir: 0, toward: 'Loop Timur & Situ' },
+      { name: 'Desa Rawa Tengah', x: 668, z: 280, dir: 0, toward: 'Loop Timur & Situ' },
       { name: 'Situ Rawa Biru', x: 668, z: 565, dir: 0, toward: 'Loop Timur & Situ' },
       { name: 'Peternakan Selatan', x: 410, z: 608, dir: 0, toward: 'Loop Timur & Situ' },
+      { name: 'Desa Selatan Baru', x: 368, z: 430, dir: 0, toward: 'Loop Timur & Situ' },
       { name: 'Selatan Timur', x: 368, z: 200, dir: 0, toward: 'Loop Timur & Situ' },
       { name: 'Harapan Timur', x: 368, z: -18, dir: 0, toward: 'Loop Timur & Situ' },
+      { name: 'Gerbang Timur', x: 368, z: -270, dir: 0, toward: 'Loop Timur & Situ' },
     ],
     speed: 13.5,
     dwell: 2.0,
@@ -679,8 +686,8 @@ function buildD2(): LineDef {
     carGap: 0,
     carW: 2.2,
     carH: 2.55,
-    vehicleCount: 3,
-    phases: [0.04, 0.37, 0.7],
+    vehicleCount: 5,
+    phases: [0.03, 0.23, 0.43, 0.63, 0.83],
     cornerRadius: 5.0,
   });
 }
@@ -704,11 +711,13 @@ function buildD3(): LineDef {
     stopSpecs: [
       { name: 'Selatan Permai', x: -20, z: 368, dir: 0, toward: 'Loop Barat & Selatan' },
       { name: 'Taman Selatan', x: -300, z: 368, dir: 0, toward: 'Loop Barat & Selatan' },
-      { name: 'Pasar Lama', x: -368, z: 180, dir: 0, toward: 'Loop Barat & Selatan' },
+      { name: 'Pasar Barat Daya', x: -368, z: 180, dir: 0, toward: 'Loop Barat & Selatan' },
       { name: 'Harapan Barat', x: -368, z: -18, dir: 0, toward: 'Loop Barat & Selatan' },
+      { name: 'Gerbang Barat', x: -480, z: -128, dir: 0, toward: 'Loop Barat & Selatan' },
       { name: 'Desa Cibodas', x: -608, z: 10, dir: 0, toward: 'Loop Barat & Selatan' },
       { name: 'Hutan Lindung', x: -608, z: 220, dir: 0, toward: 'Loop Barat & Selatan' },
       { name: 'Sawah Barat', x: -608, z: 520, dir: 0, toward: 'Loop Barat & Selatan' },
+      { name: 'Kampung Sawah', x: -360, z: 608, dir: 0, toward: 'Loop Barat & Selatan' },
       { name: 'Desa Cikaret', x: -32, z: 608, dir: 0, toward: 'Loop Barat & Selatan' },
     ],
     speed: 13.5,
@@ -718,8 +727,8 @@ function buildD3(): LineDef {
     carGap: 0,
     carW: 2.2,
     carH: 2.55,
-    vehicleCount: 3,
-    phases: [0.06, 0.39, 0.72],
+    vehicleCount: 5,
+    phases: [0.04, 0.24, 0.44, 0.64, 0.84],
     cornerRadius: 5.0,
   });
 }

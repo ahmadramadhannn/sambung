@@ -22,7 +22,7 @@ export const TASKS: TaskDef[] = [
   { id: 'kopi', title: 'Ngopi di warung (Rp5.000)', hint: 'Warung di Pasar Lama, Taman Kota, Alun-Alun, atau desa', points: 25, reward: 0 },
   { id: 'gudang', title: 'Intip Kawasan Gudang', hint: 'Sudut timur laut Kota Utara', points: 50, reward: 0 },
   { id: 'moda3', title: 'Coba 3 moda transportasi berbeda', hint: 'Selesaikan perjalanan Trem, MRT, LRT, Kereta, bus, atau angkot', points: 150, reward: 0 },
-  { id: 'angkot', title: 'Naik Angkutan Desa (D1/D2/D3)', hint: 'Hubungkan kota dengan desa (tutup pkl 19:00 secara baku)', points: 75, reward: 10000 },
+  { id: 'angkot', title: 'Naik Angkutan Desa (D1/D2/D3)', hint: 'Hubungkan kota dengan desa (tutup pkl 22:00 secara baku)', points: 75, reward: 10000 },
   { id: 'desa', title: 'Sambangi kehidupan desa', hint: 'Kunjungi Desa Sukamaju, Cibodas, Cikaret, atau Rawa Indah', points: 75, reward: 10000 },
   { id: 'terpencil', title: 'Tembus kawasan terpencil', hint: 'Jelajahi Bukit Kabut, Situ Rawa Biru, Perkebunan Teh, atau Hutan Lindung', points: 100, reward: 15000 },
   { id: 'sawah', title: 'Susuri pematang sawah', hint: 'Kunjungi Hamparan Sawah Utara atau Sawah Barat', points: 50, reward: 0 },

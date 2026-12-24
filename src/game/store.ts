@@ -761,8 +761,8 @@ export const useGame = create<GameState>((set, get) => {
       get().advanceClock(delta);
       get().pushToast(
         get().lang === 'en'
-          ? 'Time jumped to 18:45 — 15 min before rural minibus service closes (19:00)!'
-          : 'Waktu melompat ke pkl 18:45 — 15 menit menjelang batas operasional angkot desa (19:00)!',
+          ? 'Time jumped to 18:45 — evening rush (rural minibuses close at 22:00)!'
+          : 'Waktu melompat ke pkl 18:45 — jam sibuk sore (angkot desa tutup 22:00)!',
         'warn',
       );
     },

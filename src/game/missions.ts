@@ -51,7 +51,7 @@ export const DAILY_MISSIONS: DailyMissionDef[] = [
   },
   {
     id: 'situ-before-dusk',
-    title: 'Pulang Sebelum Angkot Terakhir (19:00)',
+    title: 'Pulang Sebelum Angkot Terakhir (22:00)',
     story: 'Selesaikan urusan di Situ Rawa Biru dan kembali ke Harapan Timur — uji rute cadangan K1 saat Sungai Cisambung banjir.',
     originStopName: 'Situ Rawa Biru',
     destinationStopName: 'Harapan Timur',
@@ -60,7 +60,7 @@ export const DAILY_MISSIONS: DailyMissionDef[] = [
     heavyCargo: true,
     rewardRp: 65000,
     points: 180,
-    recommendedHour: 'Sore sebelum 19:00',
+    recommendedHour: 'Sore/malam sebelum 22:00',
   },
   {
     id: 'gudang-shift',

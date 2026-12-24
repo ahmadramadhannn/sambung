@@ -31,7 +31,7 @@ export interface JourneyOption {
   eta: number;
 }
 
-export const MODE_FARE: Record<LineMode, number> = { mrt: 8000, lrt: 6000, tram: 3000, bus: 4000, angkot: 3000, train: 5000 };
+export const MODE_FARE: Record<LineMode, number> = { mrt: 8000, lrt: 6000, tram: 3000, bus: 4000, angkot: 3000, train: 3000 };
 
 const STOPS = LINES.flatMap((line) => line.stops);
 const STOP_BY_ID = new Map(STOPS.map((stop) => [stop.id, stop]));
@@ -197,6 +197,11 @@ export function planJourney(fromId: string, destinationId: string, opts?: PlanOp
     } else {
       merged.push({ ...leg });
     }
+  }
+
+  // Continuing on the same mode group (e.g. M1 <-> M2 within the MRT network) is one fare.
+  for (let i = 1; i < merged.length; i++) {
+    if (merged[i].mode === merged[i - 1].mode) merged[i].fare = 0;
   }
 
   if (opts?.integratedFare && merged.length > 1) {
