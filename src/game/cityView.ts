@@ -436,6 +436,61 @@ export function elevatedLiftWorld(stop: StopInfo, gy: number, platformTop: numbe
   return { towerX: tw.x, towerZ: tw.z, padX: pd.x, padZ: pd.z, gy: lf.gy, topY: lf.topY };
 }
 
+export function elevatedStationAccessPoints(
+  stop: StopInfo,
+  gy: number,
+  platformTop: number,
+  useEndStair: boolean,
+): {
+  stairFoot: { x: number; z: number; y: number };
+  stairTop: { x: number; z: number; y: number };
+  escFoot?: { x: number; z: number; y: number };
+  escTop?: { x: number; z: number; y: number };
+  liftPad: { x: number; z: number; y: number };
+  platform: { x: number; z: number; y: number };
+  jpoFoot?: { x: number; z: number; y: number };
+} {
+  const lay = computeElevStationLayout(stop, gy, platformTop, useEndStair);
+  const stairFlights = lay.flights.filter((f) => !f.escalator);
+  const escFlights = lay.flights.filter((f) => !!f.escalator);
+  const topFlight = stairFlights[0];
+  const botFlight = stairFlights[stairFlights.length - 1];
+  const stFoot = stopLocal(stop, botFlight.lx, ELEV_STATION.centerLz + botFlight.zBottom);
+  const stTop = stopLocal(stop, topFlight.lx, ELEV_STATION.centerLz + topFlight.zTop);
+  const plat = stopLocal(stop, lay.pCenterLx, ELEV_STATION.centerLz + lay.pCenterLz);
+  const pd = stopLocal(stop, lay.lift.padLx, ELEV_STATION.centerLz + lay.lift.padLz);
+
+  let escFoot: { x: number; z: number; y: number } | undefined;
+  let escTop: { x: number; z: number; y: number } | undefined;
+  if (escFlights.length > 0) {
+    const efTop = escFlights[0];
+    const efBot = escFlights[escFlights.length - 1];
+    const efF = stopLocal(stop, efBot.lx, ELEV_STATION.centerLz + efBot.zBottom);
+    const efT = stopLocal(stop, efTop.lx, ELEV_STATION.centerLz + efTop.zTop);
+    escFoot = { x: efF.x, z: efF.z, y: gy };
+    escTop = { x: efT.x, z: efT.z, y: platformTop };
+  }
+
+  let jpoFoot: { x: number; z: number; y: number } | undefined;
+  if (isRailCanopyStop(stop)) {
+    const { sideSign: s } = stopFrame(stop);
+    const outHouse = Math.abs(streetHouseLx(stop));
+    const stairU1 = -outHouse - 4.2;
+    const jp = stopLocal(stop, s * stairU1, ELEV_STATION.centerLz + 4.1);
+    jpoFoot = { x: jp.x, z: jp.z, y: gy };
+  }
+
+  return {
+    stairFoot: { x: stFoot.x, z: stFoot.z, y: gy },
+    stairTop: { x: stTop.x, z: stTop.z, y: platformTop },
+    escFoot,
+    escTop,
+    liftPad: { x: pd.x, z: pd.z, y: gy },
+    platform: { x: plat.x, z: plat.z, y: platformTop },
+    jpoFoot,
+  };
+}
+
 interface SkybridgeAccess {
   lineId: 'k1' | 'mrt' | 'lrt' | 'm2';
   cx: number;

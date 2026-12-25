@@ -394,9 +394,19 @@ function StationWayfinding({ lang, ghostOpen }: { lang: 'id' | 'en'; ghostOpen: 
           } as CSSProperties;
           const tagStyle = { transform: shift } as CSSProperties;
           return (
-            <div key={item.id} className={`way-marker${down ? ' way-marker-down' : ''}`} style={style}>
+            <div
+              key={item.id}
+              className={`way-marker${down ? ' way-marker-down' : ''}${item.primary ? ' is-primary' : ''}`}
+              style={style}
+            >
               <span className="way-marker-tag" style={tagStyle} title={item.sub ? `${item.label} — ${item.sub}` : item.label}>
-                {item.label}
+                {item.verticalDir && (
+                  <span className={`way-level-badge is-${item.verticalDir}`}>
+                    <i className="way-level-glyph">{item.verticalDir === 'up' ? '↑' : '↓'}</i>
+                    {item.verticalDir === 'up' ? t.levelUpBadge : t.levelDownBadge}
+                  </span>
+                )}
+                <span className="way-marker-label">{item.label}</span>
               </span>
               <span className="way-marker-pin" />
             </div>
@@ -417,15 +427,22 @@ function StationWayfinding({ lang, ghostOpen }: { lang: 'id' | 'en'; ghostOpen: 
               return (
                 <div
                   key={item.id}
-                  className={`wayfinder-item${item.dim ? ' is-dim' : ''}`}
+                  className={`wayfinder-item${item.dim ? ' is-dim' : ''}${item.primary ? ' is-primary' : ''}`}
                   style={style}
                   title={item.sub ? `${item.label} — ${item.sub}` : item.label}
                 >
                   <span className="wayfinder-swatch" />
                   <div className="wayfinder-text">
                     <b>
-                      {item.label}
+                      <span className="wayfinder-label-text">{item.label}</span>
+                      {item.primary && <span className="way-next-pill">{t.nextStepBadge}</span>}
                       {item.lineCode && <span className="wayfinder-line-tag">{item.lineCode}</span>}
+                      {item.verticalDir && (
+                        <span className={`way-level-badge is-${item.verticalDir}`}>
+                          <i className="way-level-glyph">{item.verticalDir === 'up' ? '↑' : '↓'}</i>
+                          {item.verticalDir === 'up' ? t.levelUpBadge : t.levelDownBadge}
+                        </span>
+                      )}
                     </b>
                     {item.sub && <em>{item.sub}</em>}
                   </div>

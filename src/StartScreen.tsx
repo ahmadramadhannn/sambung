@@ -105,6 +105,7 @@ export default function StartScreen({ onStart, onPreload, loading }: StartScreen
         </div>
         <button
           className="start-btn"
+          data-start="true"
           onClick={onStart}
           onPointerEnter={onPreload}
           onFocus={onPreload}

@@ -429,6 +429,9 @@ export const UI = {
     stopBoardHead: 'Papan Jadwal',
     wayfinderTag: 'Panduan Stasiun',
     tracks: 'Jalur',
+    levelUpBadge: 'Naik ↑',
+    levelDownBadge: 'Turun ↓',
+    nextStepBadge: 'LANJUT',
 
     guideWait: (code: string, stop: string) => `Menunggu ${code} di ${stop}`,
     guideTapIn: (stop: string) => `Tap-In dulu di Gerbang Tiket ${stop}`,
@@ -792,6 +795,9 @@ export const UI = {
     stopBoardHead: 'Live Board',
     wayfinderTag: 'Station Wayfinding',
     tracks: 'Tracks',
+    levelUpBadge: 'Up ↑',
+    levelDownBadge: 'Down ↓',
+    nextStepBadge: 'NEXT',
 
     guideWait: (code: string, stop: string) => `Waiting for ${code} at ${stop}`,
     guideTapIn: (stop: string) => `Tap-In first at ${stop} Ticket Gate`,

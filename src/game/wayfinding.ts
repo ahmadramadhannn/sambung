@@ -31,6 +31,8 @@ export interface WayFeature {
   color: string;
   priority: number;
   lineCode?: string;
+  lineId?: string;
+  requiresInfra?: 'elevated' | 'at-grade';
   /** true = requires Tap-In (rail), false = no Tap-In (tram/bus/angkot), undefined = neutral hub structure */
   rail?: boolean;
 }

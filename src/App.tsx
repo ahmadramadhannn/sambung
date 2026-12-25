@@ -25,6 +25,13 @@ export default function App() {
   const lang = useGame((s) => s.lang);
   const t = UI[lang];
 
+  const phase = useGame((s) => s.phase);
+  const autoStartRef = useRef(false);
+
+  useEffect(() => {
+    document.body.dataset.state = session && phase === 'playing' ? 'playing' : 'title';
+  }, [session, phase]);
+
   useEffect(
     () => () => {
       engineRef.current?.dispose();
@@ -64,6 +71,25 @@ export default function App() {
       setLoading(false);
     }
   }, [loading]);
+
+  useEffect(() => {
+    if (!autoStartRef.current && window.location.search.includes('autostart=1')) {
+      autoStartRef.current = true;
+      void handleStart();
+    }
+  }, [handleStart]);
+
+  useEffect(() => {
+    if (session || loading || error) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.code === 'Enter' || e.code === 'Space') {
+        e.preventDefault();
+        void handleStart();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [session, loading, error, handleStart]);
 
   return (
     <div className="app">

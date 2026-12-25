@@ -80,7 +80,7 @@ import {
   solve2Bone,
   solveArmTarget,
   type Pose, TAU, strideCycleLength } from './rig';
-import { createGfx, cylGeo, GeoBuilder, lin3, makeGeometry, ringGeo, scale3, trs, type GameMesh, type Gfx, type GL } from './render';
+import { boxGeo, createGfx, cylGeo, GeoBuilder, lin3, makeGeometry, ringGeo, scale3, trs, type GameMesh, type Gfx, type GL } from './render';
 import { useGame, type FastTravelOffer, type PromptState, type RideState, type StopBoardEntry } from './store';
 import { buildWayZones, wayZoneLevel, type WayFeature, type WayStopSeed, type WayZone } from './wayfinding';
 import {
@@ -255,6 +255,11 @@ export class GameEngine {
   private wayZones: WayZone[] = [];
   private wayfindingTimer = 0;
   private lastWayfindingKey = '';
+  private readonly flowGroup = new Transform();
+  private readonly flowChevrons: { mesh: Mesh; color: [number, number, number]; opacity: number }[] = [];
+  private readonly levelArrows: { mesh: Mesh; color: [number, number, number]; opacity: number }[] = [];
+  private interiorNavTarget: { x: number; y: number; z: number; color: number } | null = null;
+  private interiorVerticals: { x: number; y: number; z: number; dir: 1 | -1; color: number }[] = [];
   private readonly keys = new Set<string>();
   private readonly lookVec = new Vec3();
   private lastFrame = 0;
@@ -506,6 +511,7 @@ export class GameEngine {
 
     this.buildRings();
     this.buildWayfinding();
+    this.buildInteriorIndicators();
     this.buildGuideMarker();
     this.buildMissionBeacon();
     this.collectShadowCasters();
@@ -626,6 +632,122 @@ export class GameEngine {
     this.guideGroup.addChild(arrow);
     this.guideGroup.visible = false;
     this.scene.addChild(this.guideGroup);
+  }
+
+  private buildInteriorIndicators() {
+    const gl = this.gl;
+    // Double-bar floor chevron pointing toward +Z
+    const chevGeoB = new GeoBuilder();
+    chevGeoB.add(boxGeo(0.54, 0.04, 0.14), trs(-0.16, 0, -0.02, -0.62));
+    chevGeoB.add(boxGeo(0.54, 0.04, 0.14), trs(0.16, 0, -0.02, 0.62));
+    const chevGeo = makeGeometry(gl, chevGeoB.build(), { tint: false });
+    for (let i = 0; i < 8; i++) {
+      const slot = { mesh: null as unknown as Mesh, color: [0.22, 0.74, 0.97] as [number, number, number], opacity: 0.8 };
+      const mesh = new Mesh(gl, { geometry: chevGeo, program: this.gfx.unlit, renderOrder: 3 });
+      mesh.onBeforeRender(() => {
+        this.gfx.unlit.uniforms.uColor.value = slot.color;
+        this.gfx.unlit.uniforms.uOpacity.value = slot.opacity;
+      });
+      mesh.visible = false;
+      slot.mesh = mesh;
+      this.flowGroup.addChild(mesh);
+      this.flowChevrons.push(slot);
+    }
+
+    // Floating 3D vertical level arrow pointing UP (+Y) when rx=0, DOWN (-Y) when rx=PI
+    const arrowGeoB = new GeoBuilder();
+    arrowGeoB.add(boxGeo(0.18, 0.52, 0.18), trs(0, -0.2, 0));
+    arrowGeoB.add(cylGeo(0.01, 0.44, 0.54, 4), trs(0, 0.32, 0));
+    const arrowGeo = makeGeometry(gl, arrowGeoB.build(), { tint: false });
+    for (let i = 0; i < 6; i++) {
+      const slot = { mesh: null as unknown as Mesh, color: [0.22, 0.74, 0.97] as [number, number, number], opacity: 0.9 };
+      const mesh = new Mesh(gl, { geometry: arrowGeo, program: this.gfx.unlit, renderOrder: 4 });
+      mesh.onBeforeRender(() => {
+        this.gfx.unlit.uniforms.uColor.value = slot.color;
+        this.gfx.unlit.uniforms.uOpacity.value = slot.opacity;
+      });
+      mesh.visible = false;
+      slot.mesh = mesh;
+      this.flowGroup.addChild(mesh);
+      this.levelArrows.push(slot);
+    }
+    this.scene.addChild(this.flowGroup);
+  }
+
+  private updateInteriorIndicators() {
+    const st = useGame.getState();
+    const active = st.phase === 'playing' && !this.riding && !st.showMap && !st.showHelp && !st.showMissions && !st.showScorecard && !st.journeyPicker;
+    const nav = active ? this.interiorNavTarget : null;
+    if (!nav) {
+      for (const c of this.flowChevrons) c.mesh.visible = false;
+    } else {
+      const px = this.player.x;
+      const pz = this.player.z;
+      const dx = nav.x - px;
+      const dz = nav.z - pz;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 1.8) {
+        for (const c of this.flowChevrons) c.mesh.visible = false;
+      } else {
+        const ux = dx / dist;
+        const uz = dz / dist;
+        const yaw = Math.atan2(ux, uz);
+        const col = lin3(nav.color);
+        const startD = 1.65;
+        const maxD = Math.min(dist - 1.1, 22);
+        const span = Math.max(0, maxD - startD);
+        const count = Math.min(this.flowChevrons.length, Math.max(2, Math.floor(span / 2.2) + 1));
+        const glide = (this.time * 1.45) % 1;
+        for (let i = 0; i < this.flowChevrons.length; i++) {
+          const slot = this.flowChevrons[i];
+          if (i >= count || span < 1.2) {
+            slot.mesh.visible = false;
+            continue;
+          }
+          const t = (i + glide) / count;
+          const dAlong = startD + span * t;
+          const cx = px + ux * dAlong;
+          const cz = pz + uz * dAlong;
+          const baseGy = getGroundY(this.world, cx, cz);
+          const cy = Math.abs(nav.y - this.player.footY) < 2.2
+            ? Math.max(baseGy, this.player.footY) + 0.1
+            : this.player.footY + 0.1;
+          const wave = 0.5 + 0.5 * Math.sin(this.time * 5.2 - i * 0.72);
+          const edgeFade = Math.min(1, t * 4) * Math.min(1, (1 - t) * 4);
+          slot.color[0] = col[0];
+          slot.color[1] = col[1];
+          slot.color[2] = col[2];
+          slot.opacity = Math.max(0.18, (0.4 + 0.55 * wave) * edgeFade);
+          slot.mesh.position.set(cx, cy, cz);
+          slot.mesh.rotation.set(0, yaw, 0);
+          const s = 0.88 + 0.22 * wave;
+          slot.mesh.scale.set(s, 1, s);
+          slot.mesh.visible = true;
+        }
+      }
+    }
+
+    const verts = active ? this.interiorVerticals : [];
+    for (let i = 0; i < this.levelArrows.length; i++) {
+      const slot = this.levelArrows[i];
+      const v = verts[i];
+      if (!v) {
+        slot.mesh.visible = false;
+        continue;
+      }
+      const col = lin3(v.color);
+      slot.color[0] = col[0];
+      slot.color[1] = col[1];
+      slot.color[2] = col[2];
+      const pulse = 0.72 + 0.28 * Math.sin(this.time * 4.4 + i);
+      slot.opacity = pulse;
+      const bob = Math.sin(this.time * 3.8 + i * 0.9) * 0.18 * v.dir;
+      slot.mesh.position.set(v.x, v.y + 0.85 + bob, v.z);
+      slot.mesh.rotation.set(v.dir > 0 ? 0 : Math.PI, this.time * 1.6 + i * 0.5, 0);
+      const s = 0.92 + 0.14 * Math.sin(this.time * 4.4 + i);
+      slot.mesh.scale.set(s, s, s);
+      slot.mesh.visible = true;
+    }
   }
 
   private updateGuideMarker() {
@@ -2166,6 +2288,7 @@ export class GameEngine {
 
     this.updateGuideMarker();
     this.updateMissionBeacon();
+    this.updateInteriorIndicators();
     this.updateModel(dt, latestSt.perspective === 'first');
     this.updateCamera(dt, playing);
     const ambientActive = playing && !latestSt.ambientMuted;
@@ -3783,6 +3906,8 @@ export class GameEngine {
   }
 
   private clearWayfinding() {
+    this.interiorNavTarget = null;
+    if (this.interiorVerticals.length > 0) this.interiorVerticals = [];
     if (this.lastWayfindingKey === '') return;
     this.lastWayfindingKey = '';
     useGame.setState({ wayfinding: null });
@@ -3909,6 +4034,43 @@ export class GameEngine {
       if (picked.length >= limit) break;
       add(c);
     }
+
+    // Feed live 3D interior directional chevrons & vertical level-transition arrows
+    let navFeature: WayFeature | null = picked[0]?.f ?? null;
+    if (levelMismatch) {
+      navFeature = picked.find((p) => isVertical(p.f.kind))?.f ?? navFeature;
+    } else if (zone.rail && !nonRailLeg) {
+      navFeature = tapped
+        ? picked.find((p) => p.f.kind === 'platform' || p.f.kind === 'stop')?.f ??
+          picked.find((p) => p.f.kind === 'exit')?.f ??
+          navFeature
+        : picked.find((p) => p.f.kind === 'entry')?.f ?? navFeature;
+    } else if (wantLine) {
+      navFeature = picked.find((p) => (p.f.kind === 'platform' || p.f.kind === 'stop') && p.f.lineCode === wantLine)?.f ?? navFeature;
+    }
+    this.interiorNavTarget = navFeature
+      ? {
+          x: navFeature.x,
+          y: navFeature.y,
+          z: navFeature.z,
+          color: parseInt(navFeature.color.replace('#', ''), 16) || 0x38bdf8,
+        }
+      : null;
+
+    const targetElevY =
+      picked.find((p) => (tapped || !zone.rail || nonRailLeg ? p.f.kind === 'platform' || p.f.kind === 'stop' : p.f.kind === 'entry'))?.f.y ??
+      this.player.footY;
+    const defaultDir: 1 | -1 = targetElevY > this.player.footY + 1.8 ? 1 : targetElevY < this.player.footY - 1.8 ? -1 : this.player.footY > 2.8 ? -1 : 1;
+    this.interiorVerticals = verticalPool.slice(0, 6).map(({ f }) => {
+      const hex = parseInt(f.color.replace('#', ''), 16) || 0x38bdf8;
+      return {
+        x: f.x,
+        y: Math.abs(f.y - this.player.footY) < 4.5 ? f.y : this.player.footY + 1.5,
+        z: f.z,
+        dir: defaultDir,
+        color: levelMismatch ? 0xfbbf24 : hex,
+      };
+    });
 
     this.camera.updateMatrixWorld();
     const m = this.camera.projectionViewMatrix;

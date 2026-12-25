@@ -163,6 +163,8 @@ export interface WayfindingItem {
   screenY?: number;
   lineCode?: string;
   dim?: boolean;
+  verticalDir?: 'up' | 'down' | null;
+  primary?: boolean;
 }
 
 export interface WayfindingState {
