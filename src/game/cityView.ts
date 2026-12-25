@@ -166,6 +166,9 @@ const ELEV_STATION = {
   endStairLen: 14.0,
 } as const;
 
+/** At-grade M1 / L1 platform edges. Tracks sit at u = +3.3 and -4.4, trains are at most 3 m wide. */
+const METRO_PERON = { uLeft: -2.8, uRight: 1.7 } as const;
+
 const ELEV_MAJOR_STATIONS = new Set(['Persatuan', 'Stasiun Selatan', 'Stasiun Utara']);
 
 function getEndStairDir(stop: StopInfo): number {
@@ -2458,20 +2461,23 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         const gy = getGroundY(world, stop.x, stop.z);
         const base = trs(c.x, gy, c.z, yaw);
         const L = (lx: number, y: number, lz: number) => new Mat4().copy(base).multiply(trs(lx, y, lz));
-        const padLx = -s * 0.65;
         const is4 = stationHasFourTracks(stop);
-        gb.add(boxGeo(3.2, 0.06, 12.92), L(padLx, 0.03, 0), 0x9aa3ad);
-        gb.add(boxGeo(3.05, 0.12, 12.8), L(padLx, 0.06, 0), 0xc7cdd5);
-        gb.add(boxGeo(0.34, 0.05, 12.6), L(padLx + s * 1.25, 0.135, 0), accentHex);
-        gb.add(boxGeo(0.12, 0.03, 11.9), L(padLx + s * 0.85, 0.135, 0), 0xf8fafc);
+        // platform edges (u, +toward the stopping track). M1 / L1 are widened so a stair leaves room to walk past
+        const uLeft = stop.lineId === 'm2' ? -2.1 : METRO_PERON.uLeft;
+        const uRight = stop.lineId === 'm2' ? 0.8 : METRO_PERON.uRight;
+        const padW = uRight - uLeft + 0.15;
+        const padLx = (s * (uLeft + uRight)) / 2;
+        const edgeLx = padW / 2 - 0.275;
+        gb.add(boxGeo(padW + 0.15, 0.06, 12.92), L(padLx, 0.03, 0), 0x9aa3ad);
+        gb.add(boxGeo(padW, 0.18, 12.8), L(padLx, 0.09, 0), 0xc7cdd5);
+        gb.add(boxGeo(0.34, 0.05, 12.6), L(padLx + s * edgeLx, 0.19, 0), accentHex);
+        gb.add(boxGeo(0.12, 0.03, 11.9), L(padLx + s * (edgeLx - 0.4), 0.19, 0), 0xf8fafc);
         if (is4) {
-          gb.add(boxGeo(0.34, 0.05, 12.6), L(padLx - s * 1.25, 0.135, 0), accentHex);
-          gb.add(boxGeo(0.12, 0.03, 11.9), L(padLx - s * 0.85, 0.135, 0), 0xf8fafc);
+          gb.add(boxGeo(0.34, 0.05, 12.6), L(padLx - s * edgeLx, 0.19, 0), accentHex);
+          gb.add(boxGeo(0.12, 0.03, 11.9), L(padLx - s * (edgeLx - 0.4), 0.19, 0), 0xf8fafc);
         }
         // Full trackside PSD & perimeter enclosure on Peron 1 so neither trackside nor ends can be entered without Tap-In
         const lineId = stop.lineId as FenceLineId;
-        const uLeft = -2.1;
-        const uRight = 0.8;
         const edges: [number, number, number, number, number][] = [
           [uRight, -6.32, uRight, 6.32, 1.22], // Track 1 PSD
           [uLeft, -6.32, uRight, -6.32, 1.26], // north end
@@ -2562,8 +2568,8 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         const SL = (lx: number, y: number, lz: number) => new Mat4().copy(trBase).multiply(trs(lx, y, lz));
 
         const stairU1 = -outHouse - 4.2;
-        // M1 / L1: sit flush inside the platform-2 back divider (at p2U + 2.1) instead of straddling it
-        const stairU2 = lineId === 'm2' ? p2U + 2.85 : p2U + 2.1 - (1.45 * 0.5 + 0.1);
+        // M1 / L1: sit flush inside the platform-2 back divider (at p2U - METRO_PERON.uLeft) instead of straddling it
+        const stairU2 = lineId === 'm2' ? p2U + 2.85 : p2U - METRO_PERON.uLeft - (1.45 * 0.5 + 0.1);
         const stairU3 = (lineId === 'mrt' || lineId === 'lrt') && is4 ? -0.65 : undefined;
         const jpoDeckLz = -5.2;
         const jpoZTop = -3.85;

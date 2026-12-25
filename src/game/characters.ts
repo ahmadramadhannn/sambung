@@ -695,25 +695,19 @@ function buildHeroHead(): RawGeo {
   }
   // nose
   h(0, HERO.headY - 0.018, 0.136, 0.02, 0.03, 0.026, SKIN_SHADE, undefined, [12, 8]);
-  // eyes: sclera, iris and catchlight
+  // eyes: smaller, adult proportions
   for (const sx of [-1, 1]) {
-    h(sx * 0.053, HERO.headY + 0.012, 0.127, 0.032, 0.0235, 0.014, 0xf8f4ec, undefined, [12, 8]);
-    h(sx * 0.053, HERO.headY + 0.011, 0.136, 0.018, 0.0215, 0.012, 0x2a2320, undefined, [12, 8]);
-    h(sx * 0.053 - 0.006, HERO.headY + 0.019, 0.146, 0.0048, 0.0058, 0.004, 0xffffff, undefined, [8, 6]);
+    h(sx * 0.05, HERO.headY + 0.012, 0.13, 0.022, 0.013, 0.012, 0xf1ece4, undefined, [12, 8]);
+    h(sx * 0.05, HERO.headY + 0.012, 0.138, 0.0105, 0.0115, 0.008, 0x2a2320, undefined, [12, 8]);
     // eyebrows
     b.add(
-      boxGeo(0.052, 0.011, 0.014),
-      trs(sx * 0.053, y0 + hy + 0.045, 0.131, 0, 1, 0, sx * -0.1),
+      boxGeo(0.052, 0.01, 0.014),
+      trs(sx * 0.052, y0 + hy + 0.038, 0.132, 0, 1, 0, sx * -0.07),
       HAIR,
     );
-    // tiny cheek blush
-    h(sx * 0.088, HERO.headY - 0.03, 0.094, 0.026, 0.015, 0.02, 0xe8a07e, undefined, [10, 6]);
   }
-  // smile: soft center line with raised corners
-  h(0, HERO.headY - 0.068, 0.132, 0.033, 0.0075, 0.011, 0x8b4a3a, undefined, [12, 6]);
-  for (const sx of [-1, 1]) {
-    h(sx * 0.031, HERO.headY - 0.064, 0.127, 0.011, 0.0075, 0.009, 0x8b4a3a, { rz: sx * 0.45 }, [8, 6]);
-  }
+  // closed, neutral mouth
+  h(0, HERO.headY - 0.066, 0.129, 0.029, 0.006, 0.01, 0xa0604c, undefined, [12, 6]);
 
   // sculpted hair: volume at the crown, tapered sides and a side-swept fringe
   h(0, HERO.headY + 0.048, -0.02, 0.145, 0.128, 0.153, HAIR, undefined, [20, 14]);
@@ -792,6 +786,7 @@ export function buildCharacter(gfx: Gfx): CharacterModel {
   const head = new Transform();
   head.position.set(0, HERO.headPivotY - HERO.hipY, 0);
   upper.addChild(head);
+  head.scale.set(0.83, 0.85, 0.83); // adult head-to-body ratio
   addPart(head, buildHeroHead());
 
   const bike = buildBikeMesh(gfx);

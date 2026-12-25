@@ -79,8 +79,7 @@ import {
   makePose,
   solve2Bone,
   solveArmTarget,
-  type Pose,
-} from './rig';
+  type Pose, TAU, strideCycleLength } from './rig';
 import { createGfx, cylGeo, GeoBuilder, lin3, makeGeometry, ringGeo, scale3, trs, type GameMesh, type Gfx, type GL } from './render';
 import { useGame, type FastTravelOffer, type PromptState, type RideState, type StopBoardEntry } from './store';
 import { buildWayZones, wayZoneLevel, type WayFeature, type WayStopSeed, type WayZone } from './wayfinding';
@@ -315,6 +314,7 @@ export class GameEngine {
   private ambientHornTimer = 3.2;
   private readonly vehicleHornTimers: number[] = [];
   private animPhase = 0;
+  private gaitSpeed = 0;
   private bikeWheelAngle = 0;
   private bikeCrankAngle = 0;
   private landTimer = 0;
@@ -2185,7 +2185,8 @@ export class GameEngine {
         this.player.x += wx * speed * dt;
         this.player.z += wz * speed * dt;
         // stride cadence is tied to movement speed so the plant foot travels with the ground
-        this.animPhase += dt * (sprinting && iz >= 0 ? 12.6 : 10.2) * (speed / MOVE.walk);
+        this.gaitSpeed = speed;
+        this.animPhase += (dt * TAU * speed) / strideCycleLength(speed);
       }
       if (k.has('Space') && !this.player.air) {
         this.player.vy = MOVE.jumpV;
@@ -2974,9 +2975,10 @@ export class GameEngine {
         target = buildStridePose({
           phase: this.animPhase,
           effort: sprintNow ? 1 : 0,
-          speed: sprintNow ? MOVE.sprint : MOVE.walk * persona.walkMult,
+          speed: this.gaitSpeed,
+          matchSpeed: true,
         });
-        rate = 18;
+        rate = 30;
       } else {
         target = buildStandPose({ time: this.time, lively: 1 });
         rate = 10;

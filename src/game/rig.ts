@@ -288,6 +288,8 @@ export interface GaitParams {
   speed: number;
   /** +1 = forwards, -1 = backwards */
   dir?: number;
+  /** hero only: pick walk / jog / run from the ground speed so planted feet don't skate */
+  matchSpeed?: boolean;
 }
 
 const GAIT = {
@@ -320,6 +322,36 @@ const GAIT = {
     armAbduct: 0.12,
   },
 };
+
+/**
+ * Speed-matched gaits. A planted foot travels `stride` in `stanceFrac` of a cycle, so one cycle
+ * must cover `stride / stanceFrac` metres of ground.
+ */
+function speedGait(speed: number) {
+  const jog = smooth01((speed - 1.8) / 1.6);
+  const run = smooth01((speed - 4) / 1.4);
+  const pick = (w: number, j: number, r: number) => mix(mix(w, j, jog), r, run);
+  return {
+    stanceFrac: pick(0.6, 0.27, 0.23),
+    hipsY: pick(0.885, 0.85, 0.84),
+    bounce: pick(0.02, 0.035, 0.04),
+    stride: pick(0.6, 0.62, 0.7),
+    footLift: pick(0.09, 0.2, 0.32),
+    lean: pick(0.05, 0.12, 0.22),
+    sideSway: pick(0.018, 0.012, 0.01),
+    pelvisYaw: pick(0.07, 0.1, 0.13),
+    chestYaw: pick(0.1, 0.13, 0.18),
+    armSwing: pick(0.38, 0.55, 0.8),
+    elbow: pick(0.3, 1.15, 1.35),
+    armAbduct: 0.09,
+  };
+}
+
+/** Ground covered by one full stride cycle of the speed-matched gait. */
+export function strideCycleLength(speed: number): number {
+  const g = speedGait(speed);
+  return g.stride / g.stanceFrac;
+}
 
 function mix(a: number, b: number, t: number): number {
   return a + (b - a) * t;
@@ -360,7 +392,7 @@ function strideFoot(cycle: number, stanceFrac: number, frontFrac: number, stride
 export function buildStridePose(g: GaitParams, out: Pose = makePose()): Pose {
   const e = clamp(g.effort, 0, 1);
   const dir = g.dir ?? 1;
-  const P = {
+  const P = g.matchSpeed ? speedGait(g.speed) : {
     stanceFrac: mix(GAIT.walk.stanceFrac, GAIT.run.stanceFrac, e),
     hipsY: mix(GAIT.walk.hipsY, GAIT.run.hipsY, e),
     bounce: mix(GAIT.walk.bounce, GAIT.run.bounce, e),
@@ -375,7 +407,7 @@ export function buildStridePose(g: GaitParams, out: Pose = makePose()): Pose {
     armAbduct: mix(GAIT.walk.armAbduct, GAIT.run.armAbduct, e),
   };
   const speedScale = clamp(g.speed / (e > 0.5 ? 6.0 : 3.8), 0.7, 1.12);
-  const strideLen = P.stride * speedScale;
+  const strideLen = g.matchSpeed ? P.stride : P.stride * speedScale;
   const frontFrac = mix(0.5, 0.37, e);
   const cycle = g.phase / TAU;
 
