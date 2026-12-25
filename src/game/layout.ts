@@ -1163,10 +1163,10 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
     const d = rd.z1 - rd.z0;
     if (w >= d) {
       const cz = (rd.z0 + rd.z1) * 0.5;
-      marchSidewalkStrip('x', rd.x0, rd.x1, cz + side * 3.0, cz + side * 5.8, side, 'trail-plank', true);
+      marchSidewalkStrip('x', rd.x0, rd.x1, cz + side * 3.0, cz + side * 7.6, side, 'trail-plank', true);
     } else {
       const cx = (rd.x0 + rd.x1) * 0.5;
-      marchSidewalkStrip('z', rd.z0, rd.z1, cx + side * 3.0, cx + side * 5.8, side, 'trail-plank', true);
+      marchSidewalkStrip('z', rd.z0, rd.z1, cx + side * 3.0, cx + side * 7.6, side, 'trail-plank', true);
     }
   }
 
@@ -1525,9 +1525,9 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
     const swHalf = crossW * 0.5;
     const midAcross = sw.axis === 'x' ? (sw.z0 + sw.z1) * 0.5 : (sw.x0 + sw.x1) * 0.5;
     const canopyAcross = midAcross;
-    const canopyColW = isTrail ? 2.9 : crossW + 0.06;
-    const canopyRoofW = isTrail ? 3.85 : crossW + 0.75;
-    const benchOff = swHalf - (isTrail ? 0.42 : 0.52);
+    const canopyColW = isTrail ? 4.3 : crossW + 0.06;
+    const canopyRoofW = isTrail ? 5.2 : crossW + 0.75;
+    const benchOff = swHalf - (isTrail ? 0.85 : 0.96);
     const planterOff = swHalf + 0.95;
     const lampOff = swHalf - 0.42;
     const propRot = sw.axis === 'x' ? 0 : Math.PI / 2;
@@ -1847,11 +1847,17 @@ export function generateWorld(avoid: AvoidPoint[]): WorldData {
     const rot = Math.atan2(f.x1 - f.x0, f.z1 - f.z0);
     colliders.push({ x: cx, z: cz, hw: 0.16, hd: len / 2 + 0.12, rot });
   }
-  for (const w of WARUNG_DEFS) colliders.push({ x: w.x, z: w.z, hw: 1.18, hd: 0.54, rot: w.rot });
+  for (const w of WARUNG_DEFS) {
+    const cs = Math.cos(w.rot);
+    const sn = Math.sin(w.rot);
+    const lz = -0.32;
+    colliders.push({ x: w.x + lz * sn, z: w.z + lz * cs, hw: 1.08, hd: 0.32, rot: w.rot });
+  }
   for (const d of DOCK_DEFS) {
     const cs = Math.cos(d.rot);
     const sn = Math.sin(d.rot);
-    colliders.push({ x: d.x, z: d.z, hw: 1.85, hd: 0.55, rot: d.rot });
+    const lz = -0.58;
+    colliders.push({ x: d.x + lz * sn, z: d.z + lz * cs, hw: 1.85, hd: 0.34, rot: d.rot });
     circles.push({ x: d.x - 1.95 * cs - 1.0 * sn, z: d.z + 1.95 * sn - 1.0 * cs, r: 0.12 });
   }
   for (const rc of RAIL_CROSSINGS) {

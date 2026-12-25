@@ -417,13 +417,16 @@ function StationWayfinding({ lang, ghostOpen }: { lang: 'id' | 'en'; ghostOpen: 
               return (
                 <div
                   key={item.id}
-                  className="wayfinder-item"
+                  className={`wayfinder-item${item.dim ? ' is-dim' : ''}`}
                   style={style}
                   title={item.sub ? `${item.label} — ${item.sub}` : item.label}
                 >
                   <span className="wayfinder-swatch" />
                   <div className="wayfinder-text">
-                    <b>{item.label}</b>
+                    <b>
+                      {item.label}
+                      {item.lineCode && <span className="wayfinder-line-tag">{item.lineCode}</span>}
+                    </b>
                     {item.sub && <em>{item.sub}</em>}
                   </div>
                   <span className="wayfinder-meta">
@@ -710,6 +713,7 @@ export function GameHud({ engine }: { engine: GameEngine }) {
           )}
 
           <div className={`toast-stack ${!riding && !anyModal ? 'toast-stack-below-guide' : ''}`}>
+            {!locked && !anyModal && <div className="lock-hint">{t.lockHint}</div>}
             {toasts.map((toast) => (
               <div key={toast.id} className={`toast toast-${toast.kind}`} onClick={() => dismissToast(toast.id)}>
                 {toast.text}
@@ -796,7 +800,6 @@ export function GameHud({ engine }: { engine: GameEngine }) {
           )}
 
           <div className="hud-bottom-center">
-            {!locked && !anyModal && <div className="lock-hint">{t.lockHint}</div>}
             {waiting && (
               <div className="waiting-pill">
                 <span className="spinner" />
@@ -804,16 +807,29 @@ export function GameHud({ engine }: { engine: GameEngine }) {
               </div>
             )}
             {riding && (
-              <div className={`ride-bar ${riding.atDestination ? 'is-dest' : riding.approaching ? 'is-approaching' : ''}`}>
+              <div
+                className={`ride-bar ${riding.atDestination ? 'is-dest' : riding.doorsClosing ? 'is-closing' : riding.approaching ? 'is-approaching' : ''}`}
+              >
                 <span className="ride-badge" style={{ background: riding.color }}>
                   {riding.code}
                 </span>
                 <div className="ride-info">
                   <div className="ride-head-row">
                     <span className="ride-name">{localizeLineName(riding.code, riding.name, lang)}</span>
-                    <span className={`ride-eta ${riding.atStop ? 'is-here' : riding.approaching ? 'is-near' : ''}`}>
-                      {riding.atStop ? t.arrived : `${riding.etaSec} ${t.secShort}`}
-                    </span>
+                    <div className="ride-meta-pills">
+                      <span className="ride-speed">
+                        {riding.speedKmh} {t.speedUnit}
+                      </span>
+                      {riding.stopsLeft !== null && riding.stopsLeft > 0 && (
+                        <span className="ride-stops-left">{t.stopsLeftLabel(riding.stopsLeft)}</span>
+                      )}
+                      {riding.doorsClosing && !riding.atDestination && (
+                        <span className="ride-door-warn">{t.doorsClosing}</span>
+                      )}
+                      <span className={`ride-eta ${riding.atStop ? 'is-here' : riding.approaching ? 'is-near' : ''}`}>
+                        {riding.atStop ? t.arrived : `${riding.etaSec} ${t.secShort}`}
+                      </span>
+                    </div>
                   </div>
                   <div className="ride-next">
                     {riding.atStop
@@ -827,21 +843,45 @@ export function GameHud({ engine }: { engine: GameEngine }) {
                         : t.nextStop(riding.nextStop)}
                   </div>
                   {riding.upcomingStops.length > 0 && (
-                    <div className="ride-strip">
-                      {riding.upcomingStops.map((stItem, idx) => (
+                    <div className="ride-route-lcd">
+                      <div className="ride-progress-track">
+                        <div
+                          className="ride-progress-fill"
+                          style={{
+                            width: `${Math.round(riding.segmentProgress * 100)}%`,
+                            background: riding.color,
+                          }}
+                        />
                         <span
-                          key={`${stItem.id}-${idx}`}
-                          className={`ride-stop-node ${idx === 0 ? 'is-next' : ''} ${stItem.isDestination ? 'is-goal' : ''} ${stItem.isTransfer ? 'is-xfer' : ''}`}
-                        >
-                          <i className="ride-stop-dot" />
-                          <span>{stItem.name}</span>
-                        </span>
-                      ))}
+                          className="ride-train-pip"
+                          style={{
+                            left: `${Math.round(riding.segmentProgress * 100)}%`,
+                            borderColor: riding.color,
+                          }}
+                        />
+                      </div>
+                      <div className="ride-strip">
+                        {riding.upcomingStops.map((stItem, idx) => (
+                          <span
+                            key={`${stItem.id}-${idx}`}
+                            className={`ride-stop-node ${idx === 0 ? 'is-next' : ''} ${stItem.isDestination ? 'is-goal' : ''} ${stItem.isTransfer ? 'is-xfer' : ''}`}
+                          >
+                            <i className="ride-stop-dot" />
+                            <span>{stItem.name}</span>
+                            {stItem.isTransfer && stItem.transferToCode && (
+                              <em className="ride-xfer-tag">→ {stItem.transferToCode}</em>
+                            )}
+                          </span>
+                        ))}
+                      </div>
                     </div>
                   )}
-                  <div className="ride-destination">
-                    {t.guideDest(riding.destinationName)}
-                    {riding.legCount > 1 ? t.legLabel(riding.legIndex, riding.legCount) : ''}
+                  <div className="ride-foot-row">
+                    <span className="ride-destination">
+                      {t.guideDest(riding.destinationName)}
+                      {riding.legCount > 1 ? t.legLabel(riding.legIndex, riding.legCount) : ''}
+                    </span>
+                    <span className="ride-view-hint">{t.rideViewHint}</span>
                   </div>
                 </div>
               </div>
@@ -935,17 +975,43 @@ function JourneyOverlay({ engine, onClose }: { engine: GameEngine; onClose: () =
   const disruptions = useGame((s) => s.disruptions);
   const infra = useGame((s) => s.infra);
   const persona = useGame((s) => s.persona);
+  const activeMission = useGame((s) => s.activeMission);
   const lang = useGame((s) => s.lang);
   const topUp = useGame((s) => s.topUp);
   const buyDayPass = useGame((s) => s.buyDayPass);
   const t = UI[lang];
+  const [search, setSearch] = useState('');
+  const [filterMode, setFilterMode] = useState<'all' | 'direct' | 'mission'>('all');
   const [, refresh] = useState(0);
   useEffect(() => {
     const timer = window.setInterval(() => refresh((value) => value + 1), 1000);
     return () => window.clearInterval(timer);
   }, []);
   if (!picker) return null;
-  const options = engine.getJourneyOptions(picker.stopId);
+  const missionTargetName = activeMission
+    ? (activeMission.stage === 'to-pickup'
+        ? activeMission.def.originStopName
+        : activeMission.def.destinationStopName
+      ).toLowerCase()
+    : null;
+  const rawOptions = engine.getJourneyOptions(picker.stopId);
+  const q = search.trim().toLowerCase();
+  const options = rawOptions
+    .filter((option) => {
+      if (filterMode === 'direct' && option.plan.transfers > 0) return false;
+      if (filterMode === 'mission') {
+        if (!missionTargetName) return false;
+        if (option.destinationName.toLowerCase() !== missionTargetName) return false;
+      }
+      if (!q) return true;
+      const route = option.plan.legs.map((leg) => leg.code).join(' ').toLowerCase();
+      return option.destinationName.toLowerCase().includes(q) || route.includes(q);
+    })
+    .sort((a, b) => {
+      const am = missionTargetName && a.destinationName.toLowerCase() === missionTargetName ? 0 : 1;
+      const bm = missionTargetName && b.destinationName.toLowerCase() === missionTargetName ? 0 : 1;
+      return am - bm;
+    });
   const isRailStation = picker.lineCode === 'K1' || picker.lineCode === 'M1' || picker.lineCode === 'M2' || picker.lineCode === 'L1';
   const personaDef = getPersona(persona);
   const pText = personaText(persona, lang, personaDef);
@@ -1006,11 +1072,49 @@ function JourneyOverlay({ engine, onClose }: { engine: GameEngine; onClose: () =
             </div>
           </div>
         )}
+        <div className="journey-toolbar">
+          <input
+            type="search"
+            className="journey-search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={t.plannerSearchPlaceholder}
+            aria-label={t.plannerSearchPlaceholder}
+          />
+          <div className="journey-filters" role="group">
+            <button
+              type="button"
+              className={`journey-filter-chip${filterMode === 'all' ? ' active' : ''}`}
+              onClick={() => setFilterMode('all')}
+            >
+              {t.plannerFilterAll}
+            </button>
+            <button
+              type="button"
+              className={`journey-filter-chip${filterMode === 'direct' ? ' active' : ''}`}
+              onClick={() => setFilterMode('direct')}
+            >
+              {t.plannerFilterDirect}
+            </button>
+            {missionTargetName && (
+              <button
+                type="button"
+                className={`journey-filter-chip${filterMode === 'mission' ? ' active' : ''}`}
+                onClick={() => setFilterMode('mission')}
+              >
+                {t.plannerFilterMission}
+              </button>
+            )}
+          </div>
+        </div>
         <div className="journey-options">
+          {options.length === 0 && <div className="journey-empty">{t.plannerNoMatches}</div>}
           {options.map((option) => {
             const route = option.plan.legs.map((leg) => leg.code).join(' → ');
             const effectiveFare = dayPassActive ? 0 : option.plan.totalFare;
             const affordable = effectiveFare <= wallet;
+            const isMissionTarget =
+              !!missionTargetName && option.destinationName.toLowerCase() === missionTargetName;
             const ghost = computeGhostCarComparison(
               option.plan,
               Math.max(2, Math.round(option.plan.totalDuration * 0.25)),
@@ -1021,16 +1125,23 @@ function JourneyOverlay({ engine, onClose }: { engine: GameEngine; onClose: () =
               infra,
             );
             const noService = !Number.isFinite(option.eta);
+            const carLabel =
+              ghost.savedRp > 0
+                ? t.saveVsCar(formatRupiah(ghost.savedRp, lang))
+                : ghost.savedRp < 0
+                  ? t.moreVsCar(formatRupiah(Math.abs(ghost.savedRp), lang))
+                  : t.sameAsCar;
             return (
               <button
                 key={option.destinationId}
-                className={`journey-option ${affordable ? '' : 'unaffordable'}`}
+                className={`journey-option ${affordable ? '' : 'unaffordable'}${isMissionTarget ? ' is-mission' : ''}`}
                 onClick={() => engine.selectJourney(picker.stopId, option.destinationId)}
               >
                 <span className="journey-route-dot" style={{ background: option.plan.legs[0].color }} />
                 <span className="journey-option-main">
                   <span className="journey-option-top">
                     <b>{option.destinationName}</b>
+                    {isMissionTarget && <span className="journey-mission-tag">{t.plannerMissionBadge}</span>}
                     <span className="journey-fare">{dayPassActive ? t.ghostPass : formatRupiah(effectiveFare, lang)}</span>
                   </span>
                   <span className="journey-option-route">
@@ -1038,10 +1149,10 @@ function JourneyOverlay({ engine, onClose }: { engine: GameEngine; onClose: () =
                     {option.plan.transfers > 0 ? ` · ${option.plan.transfers} ${t.transferWord}` : ` · ${t.directWord}`}
                   </span>
                   <span className="journey-option-meta">
-                    {formatDuration(option.plan.totalDuration, lang)} ·{' '}
+                    {t.tripDurationPrefix} {formatDuration(option.plan.totalDuration, lang)} ·{' '}
                     {noService ? t.noService : t.vehicleEta(formatEta(option.eta, lang))}
                     {' · '}
-                    {t.saveVsCar(formatRupiah(ghost.savedRp, lang))}
+                    {carLabel}
                   </span>
                 </span>
               </button>

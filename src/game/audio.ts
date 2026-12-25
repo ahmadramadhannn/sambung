@@ -87,21 +87,42 @@ export function playTrainBell() {
   tone(783.99, 0.36, 0.36, 'triangle', 0.08);
 }
 
-export function playArrivalChime(kind: 'approach' | 'arrive' | 'transfer') {
+export function playArrivalChime(kind: 'next' | 'approach' | 'arrive' | 'transfer') {
+  if (kind === 'next') {
+    // subtle warm 2-note cabin chime for intermediate stops
+    tone(587.33, 0, 0.16, 'sine', 0.036);
+    tone(739.99, 0.14, 0.24, 'sine', 0.032);
+    return;
+  }
   if (kind === 'approach') {
-    tone(659.25, 0, 0.22, 'sine', 0.06);
-    tone(830.61, 0.18, 0.36, 'sine', 0.065);
+    // warm ascending transit PA bell chord
+    tone(659.25, 0, 0.24, 'sine', 0.058);
+    tone(830.61, 0.17, 0.28, 'sine', 0.062);
+    tone(987.77, 0.34, 0.42, 'sine', 0.052);
     return;
   }
   if (kind === 'transfer') {
-    tone(698.46, 0, 0.18, 'sine', 0.065);
-    tone(880.0, 0.15, 0.18, 'sine', 0.065);
-    tone(1046.5, 0.31, 0.36, 'triangle', 0.07);
+    // distinct 4-note hub transfer fanfare
+    tone(587.33, 0, 0.16, 'sine', 0.055);
+    tone(783.99, 0.14, 0.16, 'sine', 0.06);
+    tone(987.77, 0.28, 0.18, 'sine', 0.062);
+    tone(1174.66, 0.43, 0.42, 'triangle', 0.056);
     return;
   }
-  tone(783.99, 0, 0.18, 'sine', 0.07);
-  tone(987.77, 0.15, 0.2, 'sine', 0.07);
-  tone(1174.66, 0.31, 0.38, 'sine', 0.075);
+  // crisp final destination arrival bell
+  tone(783.99, 0, 0.18, 'sine', 0.068);
+  tone(987.77, 0.15, 0.2, 'sine', 0.068);
+  tone(1174.66, 0.3, 0.24, 'sine', 0.072);
+  tone(1567.98, 0.44, 0.48, 'sine', 0.052);
+}
+
+export function playDoorCloseChime() {
+  // classic rhythmic 3-beep transit door warning
+  for (let i = 0; i < 3; i++) {
+    const off = i * 0.24;
+    tone(1046.5, off, 0.11, 'triangle', 0.042);
+    tone(1318.51, off, 0.09, 'sine', 0.022);
+  }
 }
 
 export function playCrossingBell(volume = 0.05) {

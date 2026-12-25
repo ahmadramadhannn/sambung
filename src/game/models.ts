@@ -1676,8 +1676,8 @@ export const TRAIN_HALL = {
   outGatePedU: [0.42, 1.4, 2.38] as const,
   gatePedHalfW: 0.11,
   gatePedHalfD: 0.62,
-  ticketU: -7.1,
-  ticketZ: 14.3,
+  ticketU: -6.82,
+  ticketZ: 13.5,
   loketU: -6.93,
   loketZ: 16.9,
   pylonU: -8.25,
@@ -1692,8 +1692,8 @@ export const METRO_CONCOURSE = {
   inCenterU: -4.35,
   inFrontZ: 12.2,
   inGatePedU: [-5.75, -4.35, -2.95] as const,
-  ticketU: -5.75,
-  ticketZ: 10.2,
+  ticketU: -5.55,
+  ticketZ: 9.75,
   // Open courtyard breezeway gap: u = -2.5 .. -0.7 (1.8 m open daylight between pavilions)
   // Exit Pavilion (Keluar): u = -0.7 .. +2.3 (aligned directly behind platform & elevated stairs!)
   outU0: -0.7,
@@ -2236,12 +2236,10 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
         add(boxGeo(gapW - 0.1, 0.08, 9.6), Lu(gapU, 0.04, 14.6), 0xcbd5e1);
         // Glass security fence along gateZ closing the paid/unpaid gap between the two separate buildings
         addPartition(H.inInnerU, H.outInnerU);
-        // Decorative stone planter courtyard island between the two entrances
-        add(boxGeo(1.2, 0.44, 3.6), Lu(gapU, 0.24, 15.2), 0x94a3b8);
-        add(boxGeo(0.95, 0.06, 3.3), Lu(gapU, 0.45, 15.2), 0x4b3b2c);
-        for (const pz of [14.0, 15.2, 16.4]) {
-          add(boxGeo(0.82, 0.42, 0.9), Lu(gapU, 0.68, pz), pz === 15.2 ? 0x3f8f47 : 0x5aad52);
-        }
+        // Compact stone courtyard planter keeping a wide cross-walk between Entrance & Exit forecourts
+        add(boxGeo(1.05, 0.44, 1.5), Lu(gapU, 0.24, 15.6), 0x94a3b8);
+        add(boxGeo(0.84, 0.06, 1.28), Lu(gapU, 0.45, 15.6), 0x4b3b2c);
+        add(boxGeo(0.76, 0.42, 0.96), Lu(gapU, 0.68, 15.6), 0x3f8f47);
 
         // 4. WING 2 — PAVILIUN KELUAR (Physically Separate Arrival Exit Pavilion: u = 0.1 .. 3.3)
         const outW = H.trackU - H.outInnerU;
@@ -2460,12 +2458,10 @@ export function stopPropParts(stop: StopInfo, groundY: number, lineName = '', ro
         const mGapW = M.outU0 - M.inU1; // 1.8m
         add(boxGeo(mGapW, 0.1, 4.2), L(s * mGapU, 0.05, 10.2), 0xcbd5e1);
         addMetroBarrier(M.inU1, M.outU0);
-        // Landscaped courtyard planter in the open gap between the two pavilions
-        add(boxGeo(1.05, 0.44, 2.2), L(s * mGapU, 0.28, 10.4), 0x94a3b8);
-        add(boxGeo(0.84, 0.06, 1.98), L(s * mGapU, 0.48, 10.4), 0x4b3b2c);
-        for (const pz of [9.8, 11.0]) {
-          add(boxGeo(0.72, 0.38, 0.78), L(s * mGapU, 0.68, pz), pz > 10.4 ? 0x5aad52 : 0x3f8f47);
-        }
+        // Compact courtyard planter leaving a generous cross-walk directly in front of the gates
+        add(boxGeo(0.92, 0.44, 0.9), L(s * mGapU, 0.28, 11.1), 0x94a3b8);
+        add(boxGeo(0.74, 0.06, 0.72), L(s * mGapU, 0.48, 11.1), 0x4b3b2c);
+        add(boxGeo(0.66, 0.38, 0.62), L(s * mGapU, 0.68, 11.1), 0x3f8f47);
 
         // 4. PAVILION B — PINTU KELUAR (Physically Separate Exit Pavilion: u = -0.7 .. +2.3)
         const outW = M.outU1 - M.outU0;
@@ -2702,8 +2698,8 @@ export function stationColliders(stops: readonly StopInfo[]): { boxes: ColliderD
         addBox(s * ((outDoorR + H.trackU) / 2), outFrontCz, (H.trackU - outDoorR) / 2, wallC / 2);
         for (const cu of [H.outInnerU + 0.35, H.trackU - 0.35]) addCircle(s * cu, H.exitFrontZ + 0.9, 0.12);
 
-        // Courtyard breezeway planter + walking concourse canopy posts
-        addBox(s * ((H.inInnerU + H.outInnerU) * 0.5), 15.2, 0.62, 1.82);
+        // Compact courtyard breezeway planter + walking concourse canopy posts
+        addBox(s * ((H.inInnerU + H.outInnerU) * 0.5), 15.6, 0.54, 0.78);
         for (const cu of [H.backU, H.inInnerU, H.outInnerU, H.trackU]) {
           addCircle(s * cu, H.concourseZ0 + 0.4, 0.12);
           addCircle(s * cu, (H.concourseZ0 + H.wallZ0) * 0.5 + 0.4, 0.12);
@@ -2753,9 +2749,9 @@ export function stationColliders(stops: readonly StopInfo[]): { boxes: ColliderD
         addBox(s * M.inU0, (gz + M.inFrontZ) * 0.5, 0.08, (M.inFrontZ - gz) * 0.5);
         addBox(s * M.inU1, (gz + M.inFrontZ) * 0.5, 0.08, (M.inFrontZ - gz) * 0.5);
 
-        // Breezeway glass fence + courtyard planter
+        // Breezeway glass fence + compact courtyard planter
         addBox(s * ((M.inU1 + M.outU0) * 0.5), gz, (M.outU0 - M.inU1) * 0.5, 0.06);
-        addBox(s * ((M.inU1 + M.outU0) * 0.5), 10.4, 0.54, 1.12);
+        addBox(s * ((M.inU1 + M.outU0) * 0.5), 11.1, 0.48, 0.46);
 
         // Exit Pavilion gate pedestals + partitions + side walls
         for (const u of M.outGatePedU) addBox(s * u, gz, 0.11, 0.5);

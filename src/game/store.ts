@@ -80,6 +80,7 @@ export interface UpcomingStopItem {
   name: string;
   isDestination: boolean;
   isTransfer: boolean;
+  transferToCode?: string;
 }
 
 export interface RideState {
@@ -87,9 +88,14 @@ export interface RideState {
   name: string;
   color: string;
   modeLabel: string;
+  prevStop: string | null;
   nextStop: string;
   atStop: string | null;
   etaSec: number;
+  segmentProgress: number;
+  speedKmh: number;
+  stopsLeft: number | null;
+  doorsClosing: boolean;
   approaching: boolean;
   atDestination: boolean;
   isTransferStop: boolean;
@@ -155,6 +161,8 @@ export interface WayfindingItem {
   dir: number;
   screenX?: number;
   screenY?: number;
+  lineCode?: string;
+  dim?: boolean;
 }
 
 export interface WayfindingState {
@@ -230,6 +238,7 @@ interface GameState {
   ghostCarTotals: GhostCarTotals;
   comfort: ComfortHudState;
   comfortBoostNonce: number;
+  resetNonce: number;
   villageDay: VillageDayState;
   start: () => void;
   startVillageDay: () => void;
@@ -485,6 +494,7 @@ export const useGame = create<GameState>((set, get) => {
       fatigued: false,
     },
     comfortBoostNonce: 0,
+    resetNonce: 0,
 
     start: () =>
       set((state) => ({
@@ -1074,6 +1084,7 @@ export const useGame = create<GameState>((set, get) => {
         villageDay: { ...INITIAL_VILLAGE_DAY },
         guideSeen: false,
         fastTravelOffer: null,
+        resetNonce: get().resetNonce + 1,
       });
       get().pushToast(
         get().lang === 'en' ? 'Progress reset — starting fresh.' : 'Progres direset — mulai lagi dari nol.',

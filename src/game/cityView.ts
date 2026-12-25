@@ -1780,14 +1780,14 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
         const apronD = isIsland ? 1.05 : 1.4;
         const apronW = stairW + 0.2;
         gb.add(boxGeo(apronW, 0.12, apronD), Lu(su, gy + 0.06, zBottom + sgnZ * (apronD * 0.42)), 0xdbe2ea);
-        // grounded bottom portal arch framing the stair mouth and carrying the JPO sign
-        const portalZ = zBottom + sgnZ * 0.12;
-        const portalH = 2.68;
+        // grounded bottom portal arch framing the stair mouth outside the diagonal canopy drip-line
+        const portalZ = zBottom + sgnZ * 0.52;
+        const portalH = 2.74;
         for (const hs of [-1, 1]) {
           gb.add(boxGeo(0.11, portalH, 0.11), Lu(su + hs * (halfW + 0.08), gy + portalH * 0.5, portalZ), steel);
         }
         gb.add(boxGeo(stairW + 0.34, 0.16, 0.18), Lu(su, gy + portalH - 0.02, portalZ), accentHex);
-        const sg = stopLocal(stop, s * su, ELEV_STATION.centerLz + portalZ + sgnZ * 0.1);
+        const sg = stopLocal(stop, s * su, ELEV_STATION.centerLz + portalZ + sgnZ * 0.14);
         extraSigns.push({
           lineId,
           kind: 'sb',
@@ -1797,7 +1797,7 @@ export async function buildCity(gfx: Gfx, scene: Transform, world: WorldData, li
             w: isIsland ? 1.78 : 2.0,
             h: 0.38,
             x: sg.x,
-            y: gy + portalH + 0.2,
+            y: gy + portalH + 0.24,
             z: sg.z,
             rotY: yaw,
           },

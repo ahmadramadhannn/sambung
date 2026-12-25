@@ -106,6 +106,7 @@ import {
   disposeAmbientAudio,
   playArrivalChime,
   playCrossingBell,
+  playDoorCloseChime,
   playTapBeep,
   playTicketChime,
   playTrainBell,
@@ -154,6 +155,12 @@ type Target =
 interface StopView {
   stop: StopInfo;
   ring: Mesh;
+}
+
+interface TicketView {
+  stop: StopInfo;
+  ring: Mesh;
+  elevatedOnly?: boolean;
 }
 
 interface GateView {
@@ -225,7 +232,7 @@ export class GameEngine {
   private readonly altTracks: AltTrackDef[] = [];
   private readonly gateViews: GateView[] = [];
   private readonly liftViews: LiftView[] = [];
-  private readonly ticketViews: StopView[] = [];
+  private readonly ticketViews: TicketView[] = [];
   private readonly fareBarriers: { stop: StopInfo; lz: number; minLx: number; maxLx: number; cos: number; sin: number }[] = [];
   private readonly dockViews: RingView[] = [];
   private readonly warungViews: RingView[] = [];
@@ -277,6 +284,14 @@ export class GameEngine {
   private rideAlign = false;
   private announcedApproachStopKey = '';
   private announcedArriveStopKey = '';
+  private announcedNextStopKey = '';
+  private announcedDoorCloseKey = '';
+  private dragActive = false;
+  private dragMoved = false;
+  private dragPointerId = -1;
+  private lastDragX = 0;
+  private lastDragY = 0;
+  private suppressNextClick = false;
   private waitingStop: StopInfo | null = null;
   private fastWait = false;
   private crowdingSkippedOnce = false;
@@ -306,6 +321,7 @@ export class GameEngine {
   private comfortSyncTimer = 0;
   private comfort = 100;
   private lastComfortBoostNonce = 0;
+  private lastResetNonce = 0;
   private lastComfortKey = '';
   private lastComfortWarnAt = -99;
   private lastComfortSample: ComfortSample | null = null;
@@ -379,6 +395,19 @@ export class GameEngine {
         } else if (st.lineId === 'm2' && isRailCanopyStop(st)) {
           const opp = stopLocal(st, stopFrame(st).sideSign * (stationHasFourTracks(st) ? 16 : 10.5), 0);
           avoid.push({ x: opp.x, z: opp.z, r: 6.5 });
+        }
+        if (st.lineId === 'mrt' || st.lineId === 'lrt' || st.lineId === 'm2') {
+          const liftTop = elevatedRailY(st.lineId) + RIDE_FLOOR_Y;
+          const useEnd = (st.lineId === 'mrt' || st.lineId === 'lrt') && stationHasFourTracks(st);
+          const stairFoot = elevatedGroundExitPoint(st, 0, liftTop, useEnd);
+          avoid.push({ x: stairFoot.x, z: stairFoot.z, r: 4.0 });
+          const lw = elevatedLiftWorld(st, 0, liftTop, useEnd);
+          avoid.push({ x: lw.padX, z: lw.padZ, r: 3.2 });
+          avoid.push({ x: lw.towerX, z: lw.towerZ, r: 2.4 });
+          if (useEnd) {
+            const sideFoot = elevatedGroundExitPoint(st, 0, liftTop, false);
+            avoid.push({ x: sideFoot.x, z: sideFoot.z, r: 3.5 });
+          }
         }
       }
     }
@@ -527,6 +556,17 @@ export class GameEngine {
               role: 'in',
               elevatedOnly: true,
               ring: makeRing(endPos.x, endPos.z, 0x10b981, true, 0.14),
+            });
+            const frame = stopFrame(stop);
+            const tOff = frame.sideSign * 1.9;
+            const tkPos = {
+              x: endPos.x + Math.cos(frame.yaw) * tOff,
+              z: endPos.z - Math.sin(frame.yaw) * tOff,
+            };
+            this.ticketViews.push({
+              stop,
+              elevatedOnly: true,
+              ring: makeRing(tkPos.x, tkPos.z, 0x0ea5e9, true, 0.14),
             });
           }
           this.ticketViews.push({ stop, ring: makeRing(layout.ticketX, layout.ticketZ, 0x0ea5e9, true, 0.14) });
@@ -720,10 +760,15 @@ export class GameEngine {
     const st = useGame.getState();
     st.start();
     const hasProgress = Object.values(st.tasks).some(Boolean);
+    const en = st.lang === 'en';
     st.pushToast(
       hasProgress
-        ? 'Selamat datang kembali! Progres dan posisi tersimpan.'
-        : 'Selamat datang di Sambung! Dekati halte, lalu pilih tujuan perjalananmu.',
+        ? en
+          ? 'Welcome back! Your progress and position were saved.'
+          : 'Selamat datang kembali! Progres dan posisi tersimpan.'
+        : en
+          ? 'Welcome to Sambung! Walk up to a stop to choose your destination.'
+          : 'Selamat datang di Sambung! Dekati halte, lalu pilih tujuan perjalananmu.',
       'info',
     );
     if (!useGame.getState().showHelp) this.requestLock();
@@ -799,25 +844,46 @@ export class GameEngine {
     this.crowdingSkippedOnce = false;
     this.bumpedVehicleIdx = -1;
     state.closeOverlays();
+    const en = state.lang === 'en';
     const firstLeg = plan.legs[0];
     if (isLineBlocked({ id: firstLeg.lineId }, state.disruptions)) {
-      state.pushToast(`${firstLeg.code} dihentikan sementara karena Banjir Cisambung!`, 'warn');
+      state.pushToast(
+        en
+          ? `${firstLeg.code} is temporarily suspended due to Cisambung flooding!`
+          : `${firstLeg.code} dihentikan sementara karena Banjir Cisambung!`,
+        'warn',
+      );
     } else if (isRuralLine(firstLeg) && !isLineInService({ id: firstLeg.lineId, mode: firstLeg.mode }, state.clockMinutes, state.policies, state.disruptions)) {
       const closeLabel = formatClock(serviceHoursFor({ mode: 'angkot' }, state.policies).close);
       state.pushToast(
-        `Perhatian: ${firstLeg.code} tidak melayani setelah pkl ${closeLabel}! Aktifkan jam malam desa di Evaluasi atau gunakan sepeda.`,
+        en
+          ? `Note: ${firstLeg.code} closes after ${closeLabel}! Enable extended rural service in Scorecard or take a bike.`
+          : `Perhatian: ${firstLeg.code} tidak melayani setelah pkl ${closeLabel}! Aktifkan jam malam desa di Evaluasi atau gunakan sepeda.`,
         'warn',
       );
     } else {
-      const fareLabel = state.dayPassActive ? 'Gratis (Tiket Terusan)' : formatRupiah(plan.totalFare);
-      state.pushToast(`Tujuan: ${plan.destinationName} · ${fareLabel} · ${formatDuration(plan.totalDuration)}`, 'info');
+      const fareLabel = state.dayPassActive
+        ? en
+          ? 'Free (Daily Pass)'
+          : 'Gratis (Tiket Terusan)'
+        : formatRupiah(plan.totalFare, state.lang);
+      state.pushToast(
+        en
+          ? `Destination: ${plan.destinationName} · ${fareLabel} · ${formatDuration(plan.totalDuration, state.lang)}`
+          : `Tujuan: ${plan.destinationName} · ${fareLabel} · ${formatDuration(plan.totalDuration, state.lang)}`,
+        'info',
+      );
     }
     this.requestLock();
   }
 
   planFromNearestStop(destinationId: string) {
+    const en = useGame.getState().lang === 'en';
     if (this.riding) {
-      useGame.getState().pushToast('Selesaikan perjalanan yang sedang berlangsung dulu.', 'warn');
+      useGame.getState().pushToast(
+        en ? 'Finish your current ride first.' : 'Selesaikan perjalanan yang sedang berlangsung dulu.',
+        'warn',
+      );
       return;
     }
     let nearest: StopInfo | null = null;
@@ -834,17 +900,31 @@ export class GameEngine {
     if (!nearest) return;
     const plan = planJourney(nearest.id, destinationId, this.planOptions());
     if (!plan) {
-      useGame.getState().pushToast('Stasiun itu sudah berada di area yang sama.', 'info');
+      useGame.getState().pushToast(
+        en ? 'That station is already in the same area.' : 'Stasiun itu sudah berada di area yang sama.',
+        'info',
+      );
       return;
     }
     this.selectJourney(nearest.id, destinationId);
-    useGame.getState().pushToast(`Rute dari ${nearest.name} ke ${plan.destinationName} siap.`, 'info');
+    useGame.getState().pushToast(
+      en
+        ? `Route from ${nearest.name} to ${plan.destinationName} ready.`
+        : `Rute dari ${nearest.name} ke ${plan.destinationName} siap.`,
+      'info',
+    );
   }
 
   cancelJourney(silent = false) {
     if (!this.activeJourney) return;
     this.activeJourney = null;
-    if (!silent) useGame.getState().pushToast('Rencana perjalanan dibatalkan.', 'info');
+    const en = useGame.getState().lang === 'en';
+    if (!silent) {
+      useGame.getState().pushToast(
+        en ? 'Journey plan cancelled.' : 'Rencana perjalanan dibatalkan.',
+        'info',
+      );
+    }
   }
 
   requestLock() {
@@ -886,6 +966,10 @@ export class GameEngine {
     window.removeEventListener('blur', this.onBlur);
     document.removeEventListener('pointerlockchange', this.onLockChange);
     document.removeEventListener('mousemove', this.onMouseMove);
+    this.canvas.removeEventListener('pointerdown', this.onPointerDown);
+    window.removeEventListener('pointermove', this.onPointerMove);
+    window.removeEventListener('pointerup', this.onPointerUp);
+    window.removeEventListener('pointercancel', this.onPointerUp);
     this.canvas.removeEventListener('click', this.onCanvasClick);
     this.canvas.removeEventListener('wheel', this.onWheel);
     useGame.getState().savePlayer(this.lastSafe);
@@ -903,6 +987,10 @@ export class GameEngine {
     window.addEventListener('blur', this.onBlur);
     document.addEventListener('pointerlockchange', this.onLockChange);
     document.addEventListener('mousemove', this.onMouseMove);
+    this.canvas.addEventListener('pointerdown', this.onPointerDown);
+    window.addEventListener('pointermove', this.onPointerMove);
+    window.addEventListener('pointerup', this.onPointerUp);
+    window.addEventListener('pointercancel', this.onPointerUp);
     this.canvas.addEventListener('click', this.onCanvasClick);
     this.canvas.addEventListener('wheel', this.onWheel, { passive: false });
     this.resizeObs = new ResizeObserver(() => this.onResize());
@@ -944,10 +1032,60 @@ export class GameEngine {
   };
 
   private onCanvasClick = () => {
+    if (this.suppressNextClick) {
+      this.suppressNextClick = false;
+      return;
+    }
     const st = useGame.getState();
     if (st.phase === 'playing' && !st.showMap && !st.showHelp && !st.showMissions && !st.showScorecard && !st.journeyPicker) {
       this.requestLock();
     }
+  };
+
+  private applyLookDelta(dx: number, dy: number) {
+    this.camYawTarget -= dx * CAM.sens;
+    this.camPitchTarget = Math.max(CAM.minPitch, Math.min(CAM.maxPitch, this.camPitchTarget + dy * CAM.sens));
+    if (this.riding) {
+      this.rideLookYaw = Math.max(-2.15, Math.min(2.15, this.rideLookYaw - dx * CAM.sens * 0.95));
+    }
+    if (dx !== 0 || dy !== 0) this.rideAlign = false;
+  }
+
+  private onPointerDown = (e: PointerEvent) => {
+    if (e.button !== 0 && e.button !== 2) return;
+    if (document.pointerLockElement === this.canvas) return;
+    const st = useGame.getState();
+    if (st.phase !== 'playing' || st.showMap || st.showHelp || st.showMissions || st.showScorecard || st.journeyPicker) {
+      return;
+    }
+    this.dragActive = true;
+    this.dragMoved = false;
+    this.dragPointerId = e.pointerId;
+    this.lastDragX = e.clientX;
+    this.lastDragY = e.clientY;
+  };
+
+  private onPointerMove = (e: PointerEvent) => {
+    if (!this.dragActive || e.pointerId !== this.dragPointerId) return;
+    if (document.pointerLockElement === this.canvas) {
+      this.dragActive = false;
+      return;
+    }
+    const dx = e.clientX - this.lastDragX;
+    const dy = e.clientY - this.lastDragY;
+    this.lastDragX = e.clientX;
+    this.lastDragY = e.clientY;
+    if (!this.dragMoved && Math.hypot(dx, dy) < 2) return;
+    if (!this.dragMoved) this.dragMoved = true;
+    this.applyLookDelta(dx * 1.15, dy * 1.15);
+  };
+
+  private onPointerUp = (e: PointerEvent) => {
+    if (!this.dragActive || e.pointerId !== this.dragPointerId) return;
+    if (this.dragMoved) this.suppressNextClick = true;
+    this.dragActive = false;
+    this.dragMoved = false;
+    this.dragPointerId = -1;
   };
 
   private onMouseMove = (e: MouseEvent) => {
@@ -963,12 +1101,7 @@ export class GameEngine {
     ) {
       return;
     }
-    this.camYawTarget -= e.movementX * CAM.sens;
-    this.camPitchTarget = Math.max(CAM.minPitch, Math.min(CAM.maxPitch, this.camPitchTarget + e.movementY * CAM.sens));
-    if (this.riding) {
-      this.rideLookYaw = Math.max(-1.65, Math.min(1.65, this.rideLookYaw - e.movementX * CAM.sens * 0.9));
-    }
-    if (e.movementX !== 0 || e.movementY !== 0) this.rideAlign = false;
+    this.applyLookDelta(e.movementX, e.movementY);
   };
 
   private onWheel = (e: WheelEvent) => {
@@ -1022,7 +1155,13 @@ export class GameEngine {
     if (st.showMap || st.showHelp || st.showMissions || st.showScorecard || st.journeyPicker) return;
     if (e.code === 'KeyT' && this.waitingStop) {
       this.fastWait = !this.fastWait;
-      st.pushToast(this.fastWait ? 'Percepat waktu tunggu (×5) aktif.' : 'Kecepatan waktu tunggu normal.', 'info');
+      const en = st.lang === 'en';
+      st.pushToast(
+        this.fastWait
+          ? en ? 'Fast-forward waiting (×5) enabled.' : 'Percepat waktu tunggu (×5) aktif.'
+          : en ? 'Waiting speed back to normal.' : 'Kecepatan waktu tunggu normal.',
+        'info',
+      );
       return;
     }
     if (e.code === 'KeyX') {
@@ -1068,9 +1207,15 @@ export class GameEngine {
     if (!journey || !leg || !stop || leg.fromStop.id !== stop.id) return;
     if (this.bumpedVehicleIdx === vi) return;
     const state = useGame.getState();
+    const en = state.lang === 'en';
     if (isRailMode(stop.mode) && !state.tappedIn) {
       playTapBeep(false);
-      state.pushToast('Tap-In di Gerbang Tiket (TAP KARTU) stasiun terlebih dahulu!', 'warn');
+      state.pushToast(
+        en
+          ? 'Tap-In at the station Ticket Gate first!'
+          : 'Tap-In di Gerbang Tiket (TAP KARTU) stasiun terlebih dahulu!',
+        'warn',
+      );
       return;
     }
 
@@ -1082,7 +1227,9 @@ export class GameEngine {
       this.waitingStop = stop;
       this.fastWait = false;
       state.pushToast(
-        `${leg.code} penuh sesak (${Math.round(demand.loadRatio * 100)}% kapasitas)! Menunggu armada berikutnya… (T percepat)`,
+        en
+          ? `${leg.code} is full (${Math.round(demand.loadRatio * 100)}% capacity)! Waiting for the next one… (T to speed up)`
+          : `${leg.code} penuh sesak (${Math.round(demand.loadRatio * 100)}% kapasitas)! Menunggu armada berikutnya… (T percepat)`,
         'warn',
       );
       return;
@@ -1097,6 +1244,8 @@ export class GameEngine {
     this.rideLookYaw = 0;
     this.announcedApproachStopKey = '';
     this.announcedArriveStopKey = '';
+    this.announcedNextStopKey = '';
+    this.announcedDoorCloseKey = '';
     this.waitingStop = null;
     this.fastWait = false;
     this.crowdingSkippedOnce = false;
@@ -1108,8 +1257,15 @@ export class GameEngine {
     this.player.vy = 0;
     this.landTimer = 0;
     this.rideMotion = 0;
-    const paidText = state.dayPassActive ? 'Tiket Terusan' : `−${formatRupiah(leg.fare)}`;
-    state.pushToast(`Naik ${leg.code} menuju ${leg.toStop.name} · ${paidText}`, 'info');
+    const paidText = state.dayPassActive
+      ? en ? 'Daily Pass' : 'Tiket Terusan'
+      : `−${formatRupiah(leg.fare, state.lang)}`;
+    state.pushToast(
+      en
+        ? `Boarded ${leg.code} toward ${leg.toStop.name} · ${paidText}`
+        : `Naik ${leg.code} menuju ${leg.toStop.name} · ${paidText}`,
+      'info',
+    );
   }
 
   private alight() {
@@ -1147,17 +1303,24 @@ export class GameEngine {
     this.rideLookYaw = 0;
     this.announcedApproachStopKey = '';
     this.announcedArriveStopKey = '';
+    this.announcedNextStopKey = '';
+    this.announcedDoorCloseKey = '';
     this.lastSafe = { x: this.player.x, z: this.player.z, yaw: this.player.yaw };
     this.promptNow = null;
     this.targetNow = null;
 
     if (!journey || !leg || stop.id !== leg.toStop.id) {
+      const en = useGame.getState().lang === 'en';
       this.cancelJourney(true);
-      useGame.getState().pushToast('Turun lebih awal. Rencana perjalanan dibatalkan.', 'info');
+      useGame.getState().pushToast(
+        en ? 'Alighted early. Journey plan cancelled.' : 'Turun lebih awal. Rencana perjalanan dibatalkan.',
+        'info',
+      );
       return;
     }
 
     const state = useGame.getState();
+    const en = state.lang === 'en';
     state.completeTask(
       leg.mode === 'mrt'
         ? leg.lineId === 'm2'
@@ -1185,49 +1348,84 @@ export class GameEngine {
       this.crowdingSkippedOnce = false;
       this.bumpedVehicleIdx = -1;
       const next = journey.plan.legs[journey.legIndex];
-      state.pushToast(`Transfer di ${stop.name}: lanjut ${next.code} dari ${next.fromStop.name}.`, 'info');
+      state.pushToast(
+        en
+          ? `Transfer at ${stop.name}: continue on ${next.code} from ${next.fromStop.name}.`
+          : `Transfer di ${stop.name}: lanjut ${next.code} dari ${next.fromStop.name}.`,
+        'info',
+      );
     }
     this.checkMissionProgress();
   }
 
   private startWaiting(stop: StopInfo) {
     const st = useGame.getState();
+    const en = st.lang === 'en';
     if (isLineBlocked({ id: stop.lineId }, st.disruptions)) {
-      st.pushToast(`${stop.lineCode} terputus Banjir Cisambung! Cari rute alternatif seperti Kereta K1.`, 'warn');
+      st.pushToast(
+        en
+          ? `${stop.lineCode} is cut by Cisambung flooding! Try an alternative like K1 Commuter Rail.`
+          : `${stop.lineCode} terputus Banjir Cisambung! Cari rute alternatif seperti Kereta K1.`,
+        'warn',
+      );
       return;
     }
     if (isRuralLine(stop) && !isLineInService({ id: stop.lineId, mode: stop.mode }, st.clockMinutes, st.policies, st.disruptions)) {
       const closeLabel = formatClock(serviceHoursFor({ mode: 'angkot' }, st.policies).close);
-      st.pushToast(`${stop.lineCode} tutup setelah pkl ${closeLabel}! Kamu terdampar di ${stop.name} kecuali layanan malam diaktifkan.`, 'warn');
+      st.pushToast(
+        en
+          ? `${stop.lineCode} closes after ${closeLabel}! You are stranded at ${stop.name} unless night service is enabled.`
+          : `${stop.lineCode} tutup setelah pkl ${closeLabel}! Kamu terdampar di ${stop.name} kecuali layanan malam diaktifkan.`,
+        'warn',
+      );
       return;
     }
     this.waitingStop = stop;
     this.fastWait = false;
-    st.pushToast(`Menunggu ${MODE_WORD[stop.mode]} ${stop.lineCode} di ${stop.name}… (tekan T untuk percepat waktu)`, 'info');
+    st.pushToast(
+      en
+        ? `Waiting for ${stop.lineCode} at ${stop.name}… (press T to speed up time)`
+        : `Menunggu ${MODE_WORD[stop.mode]} ${stop.lineCode} di ${stop.name}… (tekan T untuk percepat waktu)`,
+      'info',
+    );
   }
 
   private cancelWaiting(silent = false) {
     if (!this.waitingStop) return;
     this.waitingStop = null;
     this.fastWait = false;
-    if (!silent) useGame.getState().pushToast('Batal menunggu.', 'info');
+    const en = useGame.getState().lang === 'en';
+    if (!silent) {
+      useGame.getState().pushToast(en ? 'Stopped waiting.' : 'Batal menunggu.', 'info');
+    }
   }
 
   private rentBike() {
     if (this.onBike) return;
     const g = useGame.getState();
+    const en = g.lang === 'en';
     const persona = getPersona(g.persona);
     if (!persona.canBike) {
-      g.pushToast(`Profil ${persona.name} tidak dapat menggunakan sepeda bersama.`, 'warn');
+      g.pushToast(
+        en
+          ? `${persona.name} profile cannot ride shared bikes.`
+          : `Profil ${persona.name} tidak dapat menggunakan sepeda bersama.`,
+        'warn',
+      );
       return;
     }
     if (g.activeMission?.def.heavyCargo && g.activeMission.stage === 'to-dropoff') {
-      g.pushToast(`Tidak bisa bersepeda sambil membawa ${g.activeMission.def.cargoLabel}! Naik transit saja.`, 'warn');
+      g.pushToast(
+        en
+          ? `Cannot bike while carrying ${g.activeMission.def.cargoLabel}! Use transit instead.`
+          : `Tidak bisa bersepeda sambil membawa ${g.activeMission.def.cargoLabel}! Naik transit saja.`,
+        'warn',
+      );
       return;
     }
     if (g.villageDay.carryingGoods) {
       g.pushToast(
-        g.lang === 'en'
+        en
           ? 'Cannot ride a bike while carrying market groceries! Walk or ride transit.'
           : 'Tidak bisa bersepeda sambil membawa belanjaan pasar! Jalan kaki atau naik transit.',
         'warn',
@@ -1237,14 +1435,21 @@ export class GameEngine {
     this.onBike = true;
     this.bikeSpeed = 0;
     g.completeTask('sepeda');
-    g.pushToast('Pinjam sepeda bersama — W/S kayuh, A/D belok.', 'info');
+    g.pushToast(
+      en ? 'Shared bike rented — W/S pedal, A/D steer.' : 'Pinjam sepeda bersama — W/S kayuh, A/D belok.',
+      'info',
+    );
   }
 
   private returnBike() {
     if (!this.onBike) return;
     this.onBike = false;
     this.bikeSpeed = 0;
-    useGame.getState().pushToast('Sepeda dikembalikan. Terima kasih sudah bersepeda!', 'success');
+    const en = useGame.getState().lang === 'en';
+    useGame.getState().pushToast(
+      en ? 'Bike returned. Thanks for cycling!' : 'Sepeda dikembalikan. Terima kasih sudah bersepeda!',
+      'success',
+    );
   }
 
   private buyCoffee(warung: WarungDef) {
@@ -1270,10 +1475,11 @@ export class GameEngine {
   private onInteract() {
     const st = useGame.getState();
     if (st.showMap || st.showHelp || st.showMissions || st.showScorecard || st.journeyPicker) return;
+    const en = st.lang === 'en';
     if (this.riding) {
       const sim = this.vehicles[this.riding.vehicleIdx].sim;
       if (sim.atStop) this.alight();
-      else st.pushToast('Tunggu kendaraan berhenti dulu.', 'warn');
+      else st.pushToast(en ? 'Wait for the vehicle to stop first.' : 'Tunggu kendaraan berhenti dulu.', 'warn');
       return;
     }
     if (this.waitingStop) {
@@ -1291,14 +1497,22 @@ export class GameEngine {
       if (target.goingUp) {
         if (!st.tappedIn) {
           playTapBeep(false);
-          st.pushToast(`Tap-In kartu dulu di gerbang ${target.stop.name} sebelum naik lift!`, 'warn');
+          st.pushToast(
+            en
+              ? `Tap-In at the ${target.stop.name} entry gate before taking the lift!`
+              : `Tap-In kartu dulu di gerbang ${target.stop.name} sebelum naik lift!`,
+            'warn',
+          );
           return;
         }
         this.player.x = target.padX;
         this.player.z = target.padZ;
         this.player.footY = target.topY;
         playTapBeep(true);
-        st.pushToast(`Lift naik ke peron ${target.stop.name}.`, 'info');
+        st.pushToast(
+          en ? `Lift up to ${target.stop.name} platform.` : `Lift naik ke peron ${target.stop.name}.`,
+          'info',
+        );
       } else {
         this.player.x = target.padX;
         this.player.z = target.padZ;
@@ -1307,7 +1521,10 @@ export class GameEngine {
           playTapBeep(true);
           st.tapOut();
         }
-        st.pushToast(`Lift turun ke jalan ${target.stop.name}.`, 'info');
+        st.pushToast(
+          en ? `Lift down to street level at ${target.stop.name}.` : `Lift turun ke jalan ${target.stop.name}.`,
+          'info',
+        );
       }
       this.player.yOff = 0;
       this.player.vy = 0;
@@ -1321,7 +1538,12 @@ export class GameEngine {
         st.tapOut();
       } else if (target.role === 'out') {
         playTapBeep(false);
-        st.pushToast(`Pintu Keluar ${target.stop.name} khusus penumpang keluar — Tap-In di Pintu Masuk.`, 'warn');
+        st.pushToast(
+          en
+            ? `${target.stop.name} Exit Gate is exit-only — Tap-In at the Entry Gate.`
+            : `Pintu Keluar ${target.stop.name} khusus penumpang keluar — Tap-In di Pintu Masuk.`,
+          'warn',
+        );
       } else {
         playTapBeep(true);
         st.tapIn(target.stop.name);
@@ -1335,7 +1557,12 @@ export class GameEngine {
       }
       if (isRailMode(target.stop.mode) && !st.tappedIn) {
         playTapBeep(false);
-        st.pushToast(`Tap-In kartu dulu di gerbang ${target.stop.name}!`, 'warn');
+        st.pushToast(
+          en
+            ? `Tap-In your card at the ${target.stop.name} gate first!`
+            : `Tap-In kartu dulu di gerbang ${target.stop.name}!`,
+          'warn',
+        );
         return;
       }
       const vi = this.findVehicleAtStop(target.stop);
@@ -1377,6 +1604,7 @@ export class GameEngine {
       }
     }
 
+    const en = st.lang === 'en';
     const toOffer = (
       reason: FastTravelOffer['reason'],
       stop: StopInfo,
@@ -1388,7 +1616,8 @@ export class GameEngine {
       const distanceM = Math.max(50, Math.round((dist * WORLD.metersPerUnit) / 10) * 10);
       const estMinutes = Math.max(2, Math.min(8, Math.round((dist * WORLD.metersPerUnit) / 250)));
       const distLabel = distanceM >= 1000 ? `${(distanceM / 1000).toFixed(1)} km` : `${distanceM} m`;
-      const core = `${stop.name} (${stop.lineCode}) · ${distLabel} · +${estMinutes} mnt`;
+      const minUnit = en ? 'min' : 'mnt';
+      const core = `${stop.name} (${stop.lineCode}) · ${distLabel} · +${estMinutes} ${minUnit}`;
       return {
         reason,
         stopId: stop.id,
@@ -1404,10 +1633,10 @@ export class GameEngine {
     };
 
     const stopKindQuestion = (stop: StopInfo) => {
-      if (stop.mode === 'bus') return 'Fast travel ke halte bus terdekat?';
-      if (stop.mode === 'angkot') return 'Fast travel ke pangkalan angkot terdekat?';
-      if (stop.mode === 'tram') return 'Fast travel ke halte trem terdekat?';
-      return 'Fast travel ke stasiun terdekat?';
+      if (stop.mode === 'bus') return en ? 'Fast travel to nearest bus stop?' : 'Fast travel ke halte bus terdekat?';
+      if (stop.mode === 'angkot') return en ? 'Fast travel to nearest minibus stop?' : 'Fast travel ke pangkalan angkot terdekat?';
+      if (stop.mode === 'tram') return en ? 'Fast travel to nearest tram stop?' : 'Fast travel ke halte trem terdekat?';
+      return en ? 'Fast travel to nearest station entrance?' : 'Fast travel ke pintu masuk stasiun terdekat?';
     };
 
     // 1. Stuck near deep river water or world boundary
@@ -1418,7 +1647,9 @@ export class GameEngine {
         'stuck-terrain',
         nearestActive.stop,
         nearestActive.dist,
-        onLowWater ? 'Terjebak di area perairan' : 'Di pinggir batas provinsi',
+        onLowWater
+          ? en ? 'Stuck near the river' : 'Terjebak di area perairan'
+          : en ? 'At the province edge' : 'Di pinggir batas provinsi',
         stopKindQuestion(nearestActive.stop),
       );
     }
@@ -1433,17 +1664,18 @@ export class GameEngine {
           'stranded-flood',
           nearestActive.stop,
           nearestActive.dist,
-          `${nearestAny.stop.lineCode} putus banjir Cisambung`,
-          'Fast travel ke transit aktif terdekat?',
+          en ? `${nearestAny.stop.lineCode} cut by Cisambung flooding` : `${nearestAny.stop.lineCode} putus banjir Cisambung`,
+          en ? 'Fast travel to nearest active transit?' : 'Fast travel ke transit aktif terdekat?',
         );
       }
       if (closed) {
+        const closeTime = formatClock(serviceHoursFor({ mode: nearestAny.stop.mode }, st.policies).close);
         return toOffer(
           'stranded-closed',
           nearestActive.stop,
           nearestActive.dist,
-          `${nearestAny.stop.lineCode} tutup setelah pkl ${formatClock(serviceHoursFor({ mode: nearestAny.stop.mode }, st.policies).close)}`,
-          'Fast travel ke transit aktif terdekat?',
+          en ? `${nearestAny.stop.lineCode} closed after ${closeTime}` : `${nearestAny.stop.lineCode} tutup setelah pkl ${closeTime}`,
+          en ? 'Fast travel to nearest active transit?' : 'Fast travel ke transit aktif terdekat?',
         );
       }
     }
@@ -1462,9 +1694,9 @@ export class GameEngine {
           'far-from-route',
           leg.fromStop,
           legDist,
-          'Terlalu jauh dari halte rencana rute',
-          `Fast travel ke ${leg.fromStop.name}?`,
-          `Platform ${leg.code}`,
+          en ? 'Far from your planned boarding stop' : 'Terlalu jauh dari halte rencana rute',
+          en ? `Fast travel to ${leg.fromStop.name}?` : `Fast travel ke ${leg.fromStop.name}?`,
+          en ? `Line ${leg.code}` : `Platform ${leg.code}`,
         );
       }
     }
@@ -1478,7 +1710,9 @@ export class GameEngine {
           'far-from-transit',
           nearestActive.stop,
           nearestActive.dist,
-          st.activeMission ? 'Jauh dari transit saat mengejar misi' : 'Terlalu jauh dari jaringan angkutan',
+          st.activeMission
+            ? en ? 'Far from transit during a mission' : 'Jauh dari transit saat mengejar misi'
+            : en ? 'Far from the transit network' : 'Terlalu jauh dari jaringan angkutan',
           stopKindQuestion(nearestActive.stop),
         );
       }
@@ -1489,6 +1723,7 @@ export class GameEngine {
 
   triggerFastTravel() {
     const st = useGame.getState();
+    const en = st.lang === 'en';
     const offer = this.fastTravelNow ?? this.computeFastTravelOffer();
     if (!offer || this.riding || this.waitingStop || this.fastTravelCooldown > 0) return;
     if (st.phase !== 'playing' || st.showMap || st.showHelp || st.showMissions || st.showScorecard || st.journeyPicker) return;
@@ -1496,25 +1731,70 @@ export class GameEngine {
     const sv = this.stopViews.find((v) => v.stop.id === offer.stopId);
     if (!sv) return;
 
-    let [safeX, safeZ] = this.collision.resolve(sv.stop.x, sv.stop.z, MOVE.radius);
+    const stop = sv.stop;
+    const stopGy = getGroundY(this.world, stop.x, stop.z);
+    const isRail = isRailMode(stop.mode);
+    const ftElev = lineInfraGrade({ id: stop.lineId, mode: stop.mode }, st.infra, st.policies) === 'elevated';
+
+    // Always drop rail players at the ground-level public entry outside the fare gate
+    // so they are never stranded inside a paid or elevated zone without Tap-In.
+    let targetX = stop.x;
+    let targetZ = stop.z;
+    let lookTargetX = stop.px;
+    let lookTargetZ = stop.pz;
+    if (isRail) {
+      const isFourTrackElev = ftElev && (stop.lineId === 'mrt' || stop.lineId === 'lrt') && stationHasFourTracks(stop);
+      if (isFourTrackElev) {
+        const liftTop = elevatedRailY(stop.lineId) + RIDE_FLOOR_Y;
+        const groundEntry = elevatedGroundExitPoint(stop, stopGy, liftTop, true);
+        const lw = elevatedLiftWorld(stop, stopGy, liftTop, true);
+        targetX = groundEntry.x;
+        targetZ = groundEntry.z;
+        lookTargetX = lw.padX;
+        lookTargetZ = lw.padZ;
+      } else {
+        const layout = railStationLayout(stop, stopGy);
+        if (layout) {
+          const outDx = layout.gateX - stop.x;
+          const outDz = layout.gateZ - stop.z;
+          const outLen = Math.hypot(outDx, outDz) || 1;
+          targetX = layout.gateX + (outDx / outLen) * 2.2;
+          targetZ = layout.gateZ + (outDz / outLen) * 2.2;
+          lookTargetX = layout.gateX;
+          lookTargetZ = layout.gateZ;
+        } else if (ftElev) {
+          const liftTop = elevatedRailY(stop.lineId) + RIDE_FLOOR_Y;
+          const useEnd = (stop.lineId === 'mrt' || stop.lineId === 'lrt') && stationHasFourTracks(stop);
+          const groundEntry = elevatedGroundExitPoint(stop, stopGy, liftTop, useEnd);
+          targetX = groundEntry.x;
+          targetZ = groundEntry.z;
+          lookTargetX = stop.x;
+          lookTargetZ = stop.z;
+        }
+      }
+    }
+
+    let [safeX, safeZ] = this.collision.resolve(targetX, targetZ, MOVE.radius);
     [safeX, safeZ] = this.resolveVehicleCollisions(safeX, safeZ, MOVE.radius);
     [safeX, safeZ] = this.collision.resolve(safeX, safeZ, MOVE.radius);
 
-    const dx = sv.stop.px - safeX;
-    const dz = sv.stop.pz - safeZ;
-    const faceYaw = Math.hypot(dx, dz) > 0.2 ? Math.atan2(dx, dz) : sv.stop.facing;
+    const dx = lookTargetX - safeX;
+    const dz = lookTargetZ - safeZ;
+    const faceYaw = Math.hypot(dx, dz) > 0.2 ? Math.atan2(dx, dz) : stop.facing;
 
     this.player.x = safeX;
     this.player.z = safeZ;
     const ftBaseGy = getGroundY(this.world, safeX, safeZ);
-    const ftElev = lineInfraGrade({ id: sv.stop.lineId, mode: sv.stop.mode }, st.infra, st.policies) === 'elevated';
-    this.player.footY = this.visuals.resolveInfraGround(
-      safeX,
-      safeZ,
-      ftBaseGy,
-      st.infra,
-      ftElev ? undefined : ftBaseGy + 0.5,
-    );
+    // For rail fast-travel, pin strictly to street/ground level outside the gates
+    this.player.footY = isRail
+      ? ftBaseGy
+      : this.visuals.resolveInfraGround(
+          safeX,
+          safeZ,
+          ftBaseGy,
+          st.infra,
+          ftElev ? undefined : ftBaseGy + 0.5,
+        );
     this.player.yOff = 0;
     this.player.vy = 0;
     this.player.air = false;
@@ -1539,7 +1819,16 @@ export class GameEngine {
     this.checkLocationTasks();
     this.checkMissionProgress();
     playTicketChime();
-    st.pushToast(`Fast travel ke ${offer.stopName} (${offer.lineCode}) · +${offer.estMinutes} menit perjalanan.`, 'success');
+    st.pushToast(
+      en
+        ? isRail
+          ? `Fast traveled to ${offer.stopName} (${offer.lineCode}) entrance · +${offer.estMinutes} min. Tap-In at the green gate to enter.`
+          : `Fast traveled to ${offer.stopName} (${offer.lineCode}) · +${offer.estMinutes} min.`
+        : isRail
+          ? `Fast travel ke pintu masuk ${offer.stopName} (${offer.lineCode}) · +${offer.estMinutes} mnt. Tap-In di gerbang hijau untuk masuk.`
+          : `Fast travel ke ${offer.stopName} (${offer.lineCode}) · +${offer.estMinutes} menit perjalanan.`,
+      'success',
+    );
   }
 
   // ---------- main loop ----------
@@ -1648,8 +1937,39 @@ export class GameEngine {
 
   private update(dt: number) {
     const st = useGame.getState();
+    const en = st.lang === 'en';
+    if (st.resetNonce !== this.lastResetNonce) {
+      this.lastResetNonce = st.resetNonce;
+      this.player.x = SPAWN.x;
+      this.player.z = SPAWN.z;
+      this.player.yaw = SPAWN.yaw;
+      this.player.footY = getGroundY(this.world, SPAWN.x, SPAWN.z);
+      this.player.yOff = 0;
+      this.player.vy = 0;
+      this.player.air = false;
+      this.camYaw = SPAWN.yaw;
+      this.camYawTarget = SPAWN.yaw;
+      this.camSmoothInit = false;
+      this.lastSafe = { x: SPAWN.x, z: SPAWN.z, yaw: SPAWN.yaw };
+      this.riding = null;
+      this.activeJourney = null;
+      this.waitingStop = null;
+      this.fastWait = false;
+      this.onBike = false;
+      this.bikeSpeed = 0;
+      this.comfort = 100;
+      this.lastWayfindingKey = '';
+      this.fastTravelNow = null;
+      st.savePlayer(this.lastSafe);
+    }
     const playing = st.phase === 'playing';
-    const uiBlocked = st.showMap || st.showHelp || st.showMissions || st.showScorecard || !!st.journeyPicker;
+    const uiBlocked =
+      st.showMap ||
+      st.showHelp ||
+      st.showMissions ||
+      st.showScorecard ||
+      !!st.journeyPicker ||
+      st.villageDay.summaryOpen;
 
     const simDt = playing && !uiBlocked && this.waitingStop && this.fastWait ? dt * 5 : dt;
     if (playing && !uiBlocked) {
@@ -1660,10 +1980,18 @@ export class GameEngine {
         this.weatherTimer = st.messyMode ? 75 + Math.random() * 65 : 115 + Math.random() * 85;
         if (st.weather === 'clear' && Math.random() < (st.messyMode ? 0.55 : 0.35)) {
           st.setWeather('rain');
-          st.pushToast('Gerimis mulai turun — halte beratap & angkutan umum melindungi dari hujan.', 'info');
+          st.pushToast(
+            en
+              ? 'Light rain started — covered stops and transit keep you dry.'
+              : 'Gerimis mulai turun — halte beratap & angkutan umum melindungi dari hujan.',
+            'info',
+          );
         } else if (st.weather === 'rain') {
           st.setWeather('clear');
-          st.pushToast('Hujan reda — langit kembali cerah.', 'info');
+          st.pushToast(
+            en ? 'Rain cleared — skies are sunny again.' : 'Hujan reda — langit kembali cerah.',
+            'info',
+          );
         }
       }
 
@@ -1704,7 +2032,12 @@ export class GameEngine {
     if (this.onBike && !persona.canBike) {
       this.onBike = false;
       this.bikeSpeed = 0;
-      latestSt.pushToast(`Profil ${persona.name} tidak bisa bersepeda — sepeda dikembalikan otomatis.`, 'info');
+      latestSt.pushToast(
+        latestSt.lang === 'en'
+          ? `${persona.name} cannot ride bikes — bike returned automatically.`
+          : `Profil ${persona.name} tidak bisa bersepeda — sepeda dikembalikan otomatis.`,
+        'info',
+      );
     }
 
     this.updateAtmosphere(latestSt.clockMinutes, latestSt.weather === 'rain');
@@ -1784,10 +2117,16 @@ export class GameEngine {
         const code = this.waitingStop.lineCode;
         const blocked = isLineBlocked({ id: this.waitingStop.lineId }, latestSt.disruptions);
         this.cancelWaiting(true);
+        const enWait = latestSt.lang === 'en';
+        const closeStr = formatClock(serviceHoursFor({ mode: 'angkot' }, latestSt.policies).close);
         latestSt.pushToast(
           blocked
-            ? `Layanan ${code} dihentikan karena Banjir Cisambung! Cari rute alternatif di ${stopName}.`
-            : `Layanan ${code} berakhir pkl ${formatClock(serviceHoursFor({ mode: 'angkot' }, latestSt.policies).close)}! Kamu terdampar di ${stopName}.`,
+            ? enWait
+              ? `${code} suspended due to Cisambung flooding! Look for another route at ${stopName}.`
+              : `Layanan ${code} dihentikan karena Banjir Cisambung! Cari rute alternatif di ${stopName}.`
+            : enWait
+              ? `${code} service ended at ${closeStr}! You are stranded at ${stopName}.`
+              : `Layanan ${code} berakhir pkl ${closeStr}! Kamu terdampar di ${stopName}.`,
           'warn',
         );
       }
@@ -2202,12 +2541,17 @@ export class GameEngine {
       this.comfort = Math.max(0, Math.min(100, this.comfort + delta * dt));
       if (prevComfort >= 25 && this.comfort < 25 && this.time - this.lastComfortWarnAt > 25) {
         this.lastComfortWarnAt = this.time;
+        const en = st.lang === 'en';
         const reason =
           cSample.rainExposure > 0.2
-            ? 'Kehujanan tanpa atap'
-            : `${Math.round(cSample.feelsLikeC)}°C di ${cSample.surfaceLabel.toLowerCase()} terbuka`;
+            ? en ? 'caught in rain without shelter' : 'Kehujanan tanpa atap'
+            : en
+              ? `${Math.round(cSample.feelsLikeC)}°C on open ${cSample.surfaceLabel.toLowerCase()}`
+              : `${Math.round(cSample.feelsLikeC)}°C di ${cSample.surfaceLabel.toLowerCase()} terbuka`;
         st.pushToast(
-          `${persona.name} kelelahan (${reason}) — cari pohon teduh, kanopi halte, bawah layang, atau warung kopi!`,
+          en
+            ? `${persona.name} is getting tired (${reason}) — seek shade trees, canopies, viaducts, or a coffee stall!`
+            : `${persona.name} kelelahan (${reason}) — cari pohon teduh, kanopi halte, bawah layang, atau warung kopi!`,
           'warn',
         );
       }
@@ -2261,9 +2605,70 @@ export class GameEngine {
       const infraGate = this.visuals.resolveInfraFareBarriers(prevX, prevZ, nx, nz, r, !!st.tappedIn, st.infra, prevElev);
       nx = infraGate.x;
       nz = infraGate.z;
-      if ((gateRes.blocked || infraGate.blocked) && this.time - this.lastGateBumpAt > 2.5) {
-        this.lastGateBumpAt = this.time;
-        st.pushToast('Gerbang terkunci — Tap-In Kartu Sambung di Pintu Masuk (E).', 'warn');
+      if ((gateRes.blocked || infraGate.blocked)) {
+        const activeLegCode = this.activeJourney?.plan.legs[this.activeJourney.legIndex]?.code ?? null;
+        let bestGate: GateView | null = null;
+        let bestScore = Infinity;
+        let bestDist = 0;
+        for (const gv of this.gateViews) {
+          if (gv.role !== 'in' || gv.elevatedOnly) continue;
+          const d = Math.hypot(gv.ring.position.x - nx, gv.ring.position.z - nz);
+          const lineBonus = activeLegCode && gv.stop.lineCode === activeLegCode ? -18 : 0;
+          const score = d + lineBonus;
+          if (score < bestScore) {
+            bestScore = score;
+            bestGate = gv;
+            bestDist = d;
+          }
+        }
+        // Gently slide players along the locked barrier tangent toward the nearest Entry Gate
+        if (bestGate && bestDist > 0.6 && bestDist < 12) {
+          const gdx = bestGate.ring.position.x - nx;
+          const gdz = bestGate.ring.position.z - nz;
+          const step = Math.min(bestDist * 0.35, dt * 1.35);
+          const sdx = (gdx / bestDist) * step;
+          const sdz = (gdz / bestDist) * step;
+          const [sx, sz] = this.collision.resolve(nx + sdx, nz + sdz, r);
+          const slideCheck = this.resolveFareGates(prevX, prevZ, sx, sz, r, !!st.tappedIn);
+          if (!slideCheck.blocked) {
+            nx = sx;
+            nz = sz;
+          }
+        }
+        if (this.time - this.lastGateBumpAt > 2.5) {
+          this.lastGateBumpAt = this.time;
+          const en = st.lang === 'en';
+          if (bestGate) {
+            const gdx = bestGate.ring.position.x - nx;
+            const gdz = bestGate.ring.position.z - nz;
+            const camFwdX = Math.sin(this.camYaw);
+            const camFwdZ = Math.cos(this.camYaw);
+            const camRightX = -Math.cos(this.camYaw);
+            const camRightZ = Math.sin(this.camYaw);
+            const fwdDot = gdx * camFwdX + gdz * camFwdZ;
+            const rightDot = gdx * camRightX + gdz * camRightZ;
+            const distM = Math.max(1, Math.round(bestDist * WORLD.metersPerUnit));
+            let rel: string;
+            if (Math.abs(fwdDot) >= Math.abs(rightDot)) {
+              rel = fwdDot >= 0 ? (en ? 'ahead ↑' : 'di depan ↑') : (en ? 'behind you ↓' : 'di belakang ↓');
+            } else {
+              rel = rightDot >= 0 ? (en ? 'to your right →' : 'di kanan →') : (en ? 'to your left ←' : 'di kiri ←');
+            }
+            st.pushToast(
+              en
+                ? `Gate locked — Tap-In at the ${bestGate.stop.lineCode} Entry Gate (${distM} m ${rel}).`
+                : `Gerbang terkunci — Tap-In di Pintu Masuk ${bestGate.stop.lineCode} (${distM} m ${rel}).`,
+              'warn',
+            );
+          } else {
+            st.pushToast(
+              en
+                ? 'Gate locked — Tap-In your Sambung Card at the Entry Gate (E).'
+                : 'Gerbang terkunci — Tap-In Kartu Sambung di Pintu Masuk (E).',
+              'warn',
+            );
+          }
+        }
       }
       if (gateRes.exited || infraGate.exited) st.tapOut();
     }
@@ -2376,6 +2781,9 @@ export class GameEngine {
     // Prioritize station Mesin Tiket and Gerbang Tiket when standing directly in front of them
     let bestKioskD = Number.POSITIVE_INFINITY;
     for (const tv of this.ticketViews) {
+      if (tv.elevatedOnly && lineInfraGrade({ id: tv.stop.lineId, mode: tv.stop.mode }, st.infra, st.policies) !== 'elevated') {
+        continue;
+      }
       const d = Math.hypot(px - tv.ring.position.x, pz - tv.ring.position.z);
       if (d < INTERACT_R.ticket && d < bestKioskD) {
         bestKioskD = d;
@@ -2481,7 +2889,9 @@ export class GameEngine {
       }
     }
     for (const tv of this.ticketViews) {
-      const near = Math.hypot(px - tv.ring.position.x, pz - tv.ring.position.z) < 8;
+      const active =
+        !tv.elevatedOnly || lineInfraGrade({ id: tv.stop.lineId, mode: tv.stop.mode }, st.infra, st.policies) === 'elevated';
+      const near = active && Math.hypot(px - tv.ring.position.x, pz - tv.ring.position.z) < 8;
       tv.ring.visible = near;
       if (near) setRing(tv.ring, tv.ring === targetRing ? pulse * 1.08 : pulse);
     }
@@ -2508,58 +2918,75 @@ export class GameEngine {
       if (near) setRing(pv.ring, pv.ring === targetRing ? pulse * 1.12 : isActivePlace && d >= 10 ? pulse * 1.3 : pulse);
     }
 
+    const en = st.lang === 'en';
     this.targetNow = target;
     let prompt: PromptState | null = null;
     if (this.waitingStop) {
       const eta = this.etaToStop(this.waitingStop.lineId, this.waitingStop);
-      const speedTag = this.fastWait ? ' · Cepat ×5' : ' · T percepat';
+      const speedTag = this.fastWait
+        ? en ? ' · Fast ×5' : ' · Cepat ×5'
+        : en ? ' · T speed up' : ' · T percepat';
       prompt = {
         tone: 'cancel',
-        text: 'Batalkan menunggu',
-        sub: `${MODE_WORD[this.waitingStop.mode]} ${this.waitingStop.lineCode} · ${eta < 1 ? 'tiba di halte' : formatEta(eta)}${speedTag}`,
+        text: en ? 'Stop waiting' : 'Batalkan menunggu',
+        sub: `${MODE_WORD[this.waitingStop.mode]} ${this.waitingStop.lineCode} · ${eta < 1 ? (en ? 'arriving' : 'tiba di halte') : formatEta(eta, st.lang)}${speedTag}`,
       };
     } else if (target?.kind === 'ticket') {
       prompt = {
         tone: 'ticket',
-        text: 'Mesin Tiket & Kartu Sambung',
-        sub: `${target.stop.name} · Cek jadwal, isi saldo, & Tiket Terusan Harian`,
+        text: en ? 'Ticket Machine & Sambung Card' : 'Mesin Tiket & Kartu Sambung',
+        sub: en
+          ? `${target.stop.name} · Check routes, top up, or buy a Daily Pass`
+          : `${target.stop.name} · Cek jadwal, isi saldo, & Tiket Terusan Harian`,
       };
     } else if (target?.kind === 'lift') {
       if (target.goingUp && !st.tappedIn) {
         prompt = {
           tone: 'warn',
-          text: 'Tap-In dulu untuk naik lift',
-          sub: `${target.stop.name} · Sentuhkan kartu di gerbang lalu naik lift ke peron`,
+          text: en ? 'Tap-In first to use the lift' : 'Tap-In dulu untuk naik lift',
+          sub: en
+            ? `${target.stop.name} · Tap your card at the gate, then take the lift up`
+            : `${target.stop.name} · Sentuhkan kartu di gerbang lalu naik lift ke peron`,
           noKey: true,
         };
       } else {
         prompt = {
           tone: 'gate',
-          text: target.goingUp ? `Naik Lift ke Peron ${MODE_WORD[target.stop.mode]} ${target.stop.lineCode}` : 'Turun Lift ke Jalan',
+          text: target.goingUp
+            ? en ? `Take lift up to ${target.stop.lineCode} platform` : `Naik Lift ke Peron ${MODE_WORD[target.stop.mode]} ${target.stop.lineCode}`
+            : en ? 'Take lift down to street' : 'Turun Lift ke Jalan',
           sub: target.goingUp
-            ? `${target.stop.name} · Lift langsung ke peron layang`
-            : `${target.stop.name} · Keluar stasiun lewat lift`,
+            ? en ? `${target.stop.name} · Direct lift to elevated platform` : `${target.stop.name} · Lift langsung ke peron layang`
+            : en ? `${target.stop.name} · Exit station via lift` : `${target.stop.name} · Keluar stasiun lewat lift`,
         };
       }
     } else if (target?.kind === 'gate') {
       if (st.tappedIn) {
         prompt = {
           tone: 'gate',
-          text: target.role === 'out' ? 'Tap-Out di Pintu Keluar' : 'Tap-Out di Gerbang Tiket',
-          sub: `Keluar stasiun · masuk dari ${st.tappedIn}`,
+          text: target.role === 'out'
+            ? en ? 'Tap-Out at Exit Gate' : 'Tap-Out di Pintu Keluar'
+            : en ? 'Tap-Out at Ticket Gate' : 'Tap-Out di Gerbang Tiket',
+          sub: en
+            ? `Exit station · entered at ${st.tappedIn}`
+            : `Keluar stasiun · masuk dari ${st.tappedIn}`,
         };
       } else if (target.role === 'out') {
         prompt = {
           tone: 'gate',
-          text: 'Khusus Pintu Keluar',
-          sub: `${target.stop.name} · Masuk lewat Pintu Masuk di sebelah untuk Tap-In`,
+          text: en ? 'Exit Only' : 'Khusus Pintu Keluar',
+          sub: en
+            ? `${target.stop.name} · Enter through the green Entry Gate next door to Tap-In`
+            : `${target.stop.name} · Masuk lewat Pintu Masuk di sebelah untuk Tap-In`,
           noKey: true,
         };
       } else {
         prompt = {
           tone: 'gate',
-          text: 'Tap-In Kartu di Pintu Masuk',
-          sub: `${target.stop.name} · Buka palang sebelum naik ${MODE_WORD[target.stop.mode]}`,
+          text: en ? 'Tap-In at Entry Gate' : 'Tap-In Kartu di Pintu Masuk',
+          sub: en
+            ? `${target.stop.name} · Unlock the barrier before boarding ${target.stop.lineCode}`
+            : `${target.stop.name} · Buka palang sebelum naik ${MODE_WORD[target.stop.mode]}`,
         };
       }
     } else if (target?.kind === 'stop') {
@@ -2571,59 +2998,82 @@ export class GameEngine {
         prompt = transfer
           ? {
               tone: 'plan',
-              text: `Jalan ke platform ${leg.code}`,
+              text: en ? `Walk to ${leg.code} platform` : `Jalan ke platform ${leg.code}`,
               sub: `${leg.fromStop.name} → ${leg.toStop.name}`,
               noKey: true,
             }
-          : { tone: 'plan', text: 'Pilih tujuan perjalanan', sub: `${stop.name} · ${MODE_WORD[stop.mode]} ${stop.lineCode}` };
+          : {
+              tone: 'plan',
+              text: en ? 'Choose trip destination' : 'Pilih tujuan perjalanan',
+              sub: `${stop.name} · ${MODE_WORD[stop.mode]} ${stop.lineCode}`,
+            };
       } else if (isRailMode(stop.mode) && !st.tappedIn) {
         prompt = {
           tone: 'warn',
-          text: 'Tap-In di Gerbang Tiket dulu',
-          sub: `${stop.name} · Sentuhkan Kartu Sambung di turnstile TAP KARTU`,
+          text: en ? 'Tap-In at the Entry Gate first' : 'Tap-In di Gerbang Tiket dulu',
+          sub: en
+            ? `${stop.name} · Tap your Sambung Card at the green turnstile`
+            : `${stop.name} · Sentuhkan Kartu Sambung di turnstile TAP KARTU`,
         };
       } else if (isLineBlocked({ id: stop.lineId }, st.disruptions)) {
         prompt = {
           tone: 'warn',
-          text: `${stop.lineCode} terputus banjir Cisambung`,
-          sub: 'Gunakan Kereta Komuter K1 atau rute alternatif — cek Evaluasi (K)',
+          text: en ? `${stop.lineCode} cut by Cisambung flooding` : `${stop.lineCode} terputus banjir Cisambung`,
+          sub: en
+            ? 'Take K1 Commuter Rail or another route — check Scorecard (K)'
+            : 'Gunakan Kereta Komuter K1 atau rute alternatif — cek Evaluasi (K)',
           noKey: true,
         };
       } else if (isRuralLine(stop) && !isLineInService({ id: stop.lineId, mode: stop.mode }, st.clockMinutes, st.policies, st.disruptions)) {
+        const closeTime = formatClock(serviceHoursFor({ mode: stop.mode }, st.policies).close);
         prompt = {
           tone: 'warn',
-          text: `${stop.lineCode} tutup setelah pkl ${formatClock(serviceHoursFor({ mode: stop.mode }, st.policies).close)}`,
-          sub: 'Layanan pedesaan malam belum aktif — cek Evaluasi & Kebijakan (K)',
+          text: en ? `${stop.lineCode} closed after ${closeTime}` : `${stop.lineCode} tutup setelah pkl ${closeTime}`,
+          sub: en
+            ? 'Night rural service is off — check Scorecard & Policies (K)'
+            : 'Layanan pedesaan malam belum aktif — cek Evaluasi & Kebijakan (K)',
           noKey: true,
         };
       } else {
         const vi = this.findVehicleAtStop(stop);
         const eta = this.etaToStop(stop.lineId, stop);
-        const fareStr = st.dayPassActive ? 'Gratis (Tiket Terusan)' : formatRupiah(leg.fare);
+        const fareStr = st.dayPassActive
+          ? en ? 'Free (Daily Pass)' : 'Gratis (Tiket Terusan)'
+          : formatRupiah(leg.fare, st.lang);
         const sub = `${stop.name} → ${leg.toStop.name} · ${fareStr}`;
         prompt = vi >= 0
-          ? { tone: 'board', text: `Naik ${MODE_WORD[stop.mode]} ${stop.lineCode}`, sub }
-          : { tone: 'wait', text: `Tunggu ${MODE_WORD[stop.mode]} ${stop.lineCode}`, sub: `${sub} · ${formatEta(eta)}` };
+          ? { tone: 'board', text: en ? `Board ${stop.lineCode}` : `Naik ${MODE_WORD[stop.mode]} ${stop.lineCode}`, sub }
+          : { tone: 'wait', text: en ? `Wait for ${stop.lineCode}` : `Tunggu ${MODE_WORD[stop.mode]} ${stop.lineCode}`, sub: `${sub} · ${formatEta(eta, st.lang)}` };
       }
     } else if (target?.kind === 'dock') {
       const canBike = getPersona(st.persona).canBike;
       prompt = this.onBike
-        ? { tone: 'dock', text: 'Kembalikan sepeda', sub: target.dock.name }
+        ? { tone: 'dock', text: en ? 'Return bike' : 'Kembalikan sepeda', sub: target.dock.name }
         : canBike
-          ? { tone: 'dock', text: 'Pinjam sepeda bersama', sub: target.dock.name }
-          : { tone: 'warn', text: 'Sepeda tidak tersedia untuk profil ini', sub: `${getPersona(st.persona).name} hanya berjalan kaki / naik transit`, noKey: true };
+          ? { tone: 'dock', text: en ? 'Borrow shared bike' : 'Pinjam sepeda bersama', sub: target.dock.name }
+          : {
+              tone: 'warn',
+              text: en ? 'Bikes unavailable for this profile' : 'Sepeda tidak tersedia untuk profil ini',
+              sub: en
+                ? `${getPersona(st.persona).name} travels by foot / transit only`
+                : `${getPersona(st.persona).name} hanya berjalan kaki / naik transit`,
+              noKey: true,
+            };
     } else if (target?.kind === 'warung') {
-      prompt = { tone: 'coffee', text: 'Beli kopi (Rp5.000)', sub: target.warung.name };
+      prompt = { tone: 'coffee', text: en ? 'Buy coffee (Rp5,000)' : 'Beli kopi (Rp5.000)', sub: target.warung.name };
     } else if (target?.kind === 'place') {
       const pl = target.place;
-      const en = st.lang === 'en';
       prompt = {
         tone: 'place',
         text: pl.name[st.lang],
         sub: `${pl.actionHint[st.lang]} · ${en ? `${pl.stopToDoorDistM} m from ${pl.nearestLineCode} ${pl.nearestStopName}` : `${pl.stopToDoorDistM} m dari ${pl.nearestLineCode} ${pl.nearestStopName}`}`,
       };
     } else if (this.onBike) {
-      prompt = { tone: 'dock', text: 'Turun dari sepeda', sub: 'Sepeda dikembalikan otomatis' };
+      prompt = {
+        tone: 'dock',
+        text: en ? 'Get off bike' : 'Turun dari sepeda',
+        sub: en ? 'Bike returns automatically' : 'Sepeda dikembalikan otomatis',
+      };
     }
     this.promptNow = prompt;
     this.fastTravelNow = this.computeFastTravelOffer();
@@ -2644,6 +3094,7 @@ export class GameEngine {
       this.promptNow = null;
       return;
     }
+    const en = useGame.getState().lang === 'en';
     const sim = this.vehicles[this.riding.vehicleIdx].sim;
     const journey = this.activeJourney;
     const leg = journey?.plan.legs[journey.legIndex];
@@ -2651,10 +3102,12 @@ export class GameEngine {
       const atDestination = leg?.toStop.id === sim.atStop.id;
       this.promptNow = {
         tone: 'alight',
-        text: atDestination ? `Turun di tujuan ${sim.atStop.name}` : `Turun di ${sim.atStop.name}`,
+        text: atDestination
+          ? en ? `Get off at ${sim.atStop.name}` : `Turun di tujuan ${sim.atStop.name}`
+          : en ? `Get off at ${sim.atStop.name}` : `Turun di ${sim.atStop.name}`,
         sub: atDestination
-          ? `${sim.line.code} · perjalanan selesai`
-          : `${sim.line.code} · turun di sini akan membatalkan sisa perjalanan`,
+          ? en ? `${sim.line.code} · destination reached` : `${sim.line.code} · perjalanan selesai`
+          : en ? `${sim.line.code} · getting off here cancels the rest of your trip` : `${sim.line.code} · turun di sini akan membatalkan sisa perjalanan`,
       };
     } else {
       this.promptNow = null;
@@ -3045,11 +3498,15 @@ export class GameEngine {
       const viewYaw = this.player.yaw + this.rideLookYaw;
       const vx = Math.sin(viewYaw);
       const vz = Math.cos(viewYaw);
-      const targetPosX = px + cx * aisle - fx * pullBack;
-      const targetPosY = py + eyeOff + Math.max(-0.2, Math.min(0.26, (this.camPitch - 0.18) * 0.55));
-      const targetPosZ = pz + cz * aisle - fz * pullBack;
+      // gentle speed-scaled rolling sway for a lively cabin feel
+      const swayAmt = sim.atStop ? 0 : Math.min(1, this.rideMotion * 0.85);
+      const swayLat = Math.sin(this.time * 2.7) * 0.018 * swayAmt;
+      const swayY = Math.sin(this.time * 5.4) * 0.012 * swayAmt;
+      const targetPosX = px + cx * (aisle + swayLat) - fx * pullBack;
+      const targetPosY = py + eyeOff + swayY + Math.max(-0.2, Math.min(0.26, (this.camPitch - 0.18) * 0.55));
+      const targetPosZ = pz + cz * (aisle + swayLat) - fz * pullBack;
       const targetLookX = px + cx * (aisle * 0.85) + vx * 7;
-      const targetLookY = py + (isAngkot ? 0.98 : 1.18) - Math.sin(this.camPitch - 0.18) * 2.2;
+      const targetLookY = py + (isAngkot ? 0.98 : 1.18) + swayY * 0.6 - Math.sin(this.camPitch - 0.18) * 2.2;
       const targetLookZ = pz + cz * (aisle * 0.85) + vz * 7;
 
       if (!this.camSmoothInit) {
@@ -3125,8 +3582,13 @@ export class GameEngine {
     const m = st.activeMission;
     if (!m) return;
 
+    const en = st.lang === 'en';
     if (st.clockMinutes >= m.deadlineClock) {
-      st.failActiveMission('Waktu habis sebelum tiba di tujuan!');
+      st.failActiveMission(
+        en
+          ? 'Time ran out before you reached the destination. Press J to retry.'
+          : 'Waktu habis sebelum tiba di tujuan! Tekan J untuk mencoba lagi.',
+      );
       return;
     }
 
@@ -3151,7 +3613,12 @@ export class GameEngine {
       if (m.def.heavyCargo && this.onBike) {
         this.onBike = false;
         this.bikeSpeed = 0;
-        st.pushToast('Sepeda dikembalikan otomatis karena muatan terlalu berat untuk bersepeda.', 'info');
+        st.pushToast(
+          en
+            ? 'Bike returned automatically — cargo is too heavy for cycling.'
+            : 'Sepeda dikembalikan otomatis karena muatan terlalu berat untuk bersepeda.',
+          'info',
+        );
       }
       st.advanceMissionStage();
     } else if (!this.riding) {
@@ -3296,16 +3763,18 @@ export class GameEngine {
       const s = tv.stop;
       const key = s.name.toLowerCase();
       dynamic.push({
-        id: `ticket-${s.id}`,
+        id: `ticket-${s.id}${tv.elevatedOnly ? '-elev' : ''}`,
         zoneKey: key,
         kind: 'ticket',
         x: tv.ring.position.x,
         y: tv.ring.position.y + 1.0,
         z: tv.ring.position.z,
-        label: { id: `Mesin Tiket ${s.lineCode}`, en: `${s.lineCode} Ticket Machine` },
+        label: tv.elevatedOnly
+          ? { id: `Mesin Tiket ${s.lineCode} (Tangga Layang)`, en: `${s.lineCode} Ticket Machine (Stair Foot)` }
+          : { id: `Mesin Tiket ${s.lineCode}`, en: `${s.lineCode} Ticket Machine` },
         sub: { id: 'Beli tiket / isi kartu sebelum Tap-In', en: 'Buy ticket / top up card before Tap-In' },
         color: '#f59e0b',
-        priority: 7,
+        priority: tv.elevatedOnly ? 6 : 7,
         lineCode: s.lineCode,
         rail: true,
       });
@@ -3351,29 +3820,32 @@ export class GameEngine {
     const wantLine = legHere ? leg.code : null;
     const wantMode = legHere ? leg.mode : null;
     const py = this.player.footY + 1.2;
-    const candidates = zone.features
-      .map((f) => {
-        const dx = f.x - px;
-        const dz = f.z - pz;
-        const dy = (f.y - py) * 0.7;
-        const distU = Math.hypot(dx, dz, dy);
-        let rank = distU - f.priority * 1.6;
-        if (wantLine && f.lineCode === wantLine) rank -= 7;
-        if (f.rail === true) {
-          if (!tapped) {
-            if (f.kind === 'entry') rank -= 4.5;
-            else if (f.kind === 'ticket') rank -= 2.5;
-            else if (f.kind === 'exit') rank += 2;
-          } else if (f.kind === 'exit') rank -= 4;
-          else if (f.kind === 'platform') rank -= 1.5;
-          else if (f.kind === 'entry' || f.kind === 'ticket') rank += 2.5;
-        } else if (f.rail === false && (f.kind === 'platform' || f.kind === 'stop')) {
-          rank -= 1.8;
-        }
-        return { f, rank, distU };
-      })
-      .filter((c) => c.distU <= (zone.hub ? 48 : 22));
-    candidates.sort((a, b) => a.rank - b.rank);
+    const isVertical = (kind: WayFeature['kind']) => kind === 'stairs' || kind === 'escalator' || kind === 'lift';
+    const vertRange = zone.radius + 16;
+    const allWithDist = zone.features.map((f) => {
+      const dx = f.x - px;
+      const dz = f.z - pz;
+      const dy = (f.y - py) * 0.7;
+      const distU = Math.hypot(dx, dz, dy);
+      let rank = distU - f.priority * 1.6;
+      if (wantLine && f.lineCode === wantLine) rank -= 10;
+      else if (wantLine && f.lineCode && f.lineCode !== wantLine) rank += 6;
+      if (f.rail === true) {
+        if (!tapped) {
+          if (f.kind === 'entry') rank -= 4.5;
+          else if (f.kind === 'ticket') rank -= 2.5;
+          else if (f.kind === 'exit') rank += 2;
+        } else if (f.kind === 'exit') rank -= 4;
+        else if (f.kind === 'platform') rank -= 1.5;
+        else if (f.kind === 'entry' || f.kind === 'ticket') rank += 2.5;
+      } else if (f.rail === false && (f.kind === 'platform' || f.kind === 'stop')) {
+        rank -= 1.8;
+      }
+      return { f, rank, distU };
+    });
+    allWithDist.sort((a, b) => a.rank - b.rank);
+    const candidates = allWithDist.filter((c) => c.distU <= (zone.hub ? 52 : 24));
+    const verticalPool = allWithDist.filter((c) => isVertical(c.f.kind) && c.distU <= vertRange);
     const limit = zone.hub ? 5 : 4;
     const picked: typeof candidates = [];
     const kindCounts = new Map<string, number>();
@@ -3387,27 +3859,50 @@ export class GameEngine {
       kindCounts.set(c.f.kind, count + 1);
       return true;
     };
-    const isVertical = (kind: WayFeature['kind']) => kind === 'stairs' || kind === 'escalator' || kind === 'lift';
     const nonRailLeg = !!wantLine && !!wantMode && !isRailMode(wantMode);
-    const gateRange = zone.hub ? 44 : 22;
+    const gateRange = zone.hub ? 48 : 24;
+    let levelMismatch = false;
+    let activeRefLine: string | undefined = wantLine ?? undefined;
     if (zone.rail && !nonRailLeg) {
-      const entry = candidates.find((c) => c.f.kind === 'entry' && c.distU <= gateRange);
-      const refLine = entry?.f.lineCode;
-      const pickForLine = (list: typeof candidates) =>
-        (refLine ? list.find((c) => c.f.lineCode === refLine) : undefined) ?? list[0];
-      const exit = pickForLine(candidates.filter((c) => c.f.kind === 'exit' && c.distU <= gateRange));
-      const ticket = pickForLine(candidates.filter((c) => c.f.kind === 'ticket' && c.distU <= gateRange));
-      const platform = pickForLine(candidates.filter((c) => (c.f.kind === 'platform' || c.f.kind === 'stop') && c.distU <= gateRange));
-      const vertical = pickForLine(candidates.filter((c) => isVertical(c.f.kind) && c.distU <= gateRange));
-      if (!tapped) {
-        add(entry);
-        add(exit);
-        add(ticket);
+      const pickForLine = (list: typeof candidates, preferredLine?: string) =>
+        (preferredLine ? list.find((c) => c.f.lineCode === preferredLine) : undefined) ?? list[0];
+      const entry = pickForLine(candidates.filter((c) => c.f.kind === 'entry' && c.distU <= gateRange), wantLine ?? undefined);
+      activeRefLine = wantLine ?? entry?.f.lineCode;
+      const exit = pickForLine(candidates.filter((c) => c.f.kind === 'exit' && c.distU <= gateRange), activeRefLine);
+      const ticket = pickForLine(candidates.filter((c) => c.f.kind === 'ticket' && c.distU <= gateRange), activeRefLine);
+      const platform = pickForLine(candidates.filter((c) => (c.f.kind === 'platform' || c.f.kind === 'stop') && c.distU <= gateRange), activeRefLine);
+      const vertical = pickForLine(verticalPool, activeRefLine);
+      const targetFeature = tapped ? platform : entry;
+      if (targetFeature && Math.abs(targetFeature.f.y - this.player.footY) > 2.6 && vertical) {
+        levelMismatch = true;
+      }
+      // Whenever the player is on a different floor than their target gate/platform,
+      // always pin vertical transport (lift / escalator / stairs) first so it never gets evicted.
+      if (levelMismatch) {
         add(vertical);
-      } else {
+        if (!tapped) {
+          add(entry);
+          add(ticket);
+          add(exit);
+        } else {
+          add(platform);
+          add(exit);
+        }
+      } else if (!tapped) {
+        add(entry);
+        add(vertical);
+        add(ticket);
         add(exit);
+      } else {
         add(platform);
         add(vertical);
+        add(exit);
+      }
+    } else if (verticalPool.length > 0 && wantLine) {
+      const wantPlat = allWithDist.find((c) => (c.f.kind === 'platform' || c.f.kind === 'stop') && c.f.lineCode === wantLine);
+      if (wantPlat && Math.abs(wantPlat.f.y - this.player.footY) > 2.6) {
+        levelMismatch = true;
+        add(verticalPool.find((c) => c.f.lineCode === wantLine) ?? verticalPool[0]);
       }
     }
     for (const c of candidates) {
@@ -3439,6 +3934,7 @@ export class GameEngine {
           screenY = Math.round((1 - (ndcY * 0.5 + 0.5)) * 1000) / 1000;
         }
       }
+      const isDim = !!wantLine && !!f.lineCode && f.lineCode !== wantLine && !isVertical(f.kind);
       return {
         id: f.id,
         kind: f.kind,
@@ -3448,6 +3944,8 @@ export class GameEngine {
         distM: Math.max(1, Math.round(distU * WORLD.metersPerUnit)),
         dir: Math.round(dir * 100) / 100,
         ...(screenX !== undefined ? { screenX, screenY } : {}),
+        ...(f.lineCode ? { lineCode: f.lineCode } : {}),
+        ...(isDim ? { dim: true } : {}),
       };
     });
 
@@ -3455,30 +3953,64 @@ export class GameEngine {
     const railLeg = wantMode ? isRailMode(wantMode) : false;
     if (leg && wantLine) {
       if (railLeg) {
-        hint = tapped
-          ? en
-            ? `Next ${wantLine}: Tap-In done — follow platform, escalator or lift signs to board.`
-            : `Lanjut ${wantLine}: sudah Tap-In — ikuti penanda peron, eskalator, atau lift ke titik naik.`
-          : en
-            ? `Next ${wantLine}: Tap-In first at the green Entry Gate, then follow platform/escalator signs.`
-            : `Lanjut ${wantLine}: Tap-In dulu di Gerbang Masuk hijau, lalu ikuti penanda peron/eskalator.`;
+        if (levelMismatch) {
+          hint = tapped
+            ? en
+              ? `Your route: ${wantLine} — take the highlighted lift, escalator, or stairs to the ${wantLine} platform.`
+              : `Rute Anda: ${wantLine} — gunakan lift, eskalator, atau tangga menuju peron ${wantLine}.`
+            : en
+              ? `Your route: ${wantLine} — go down via lift/escalator/stairs first, then Tap-In at the ${wantLine} Entry Gate.`
+              : `Rute Anda: ${wantLine} — turun lewat lift/eskalator/tangga dulu, lalu Tap-In di Pintu Masuk ${wantLine}.`;
+        } else {
+          hint = tapped
+            ? en
+              ? `Your route: ${wantLine} — Tap-In done. Follow ${wantLine} platform signs to board.`
+              : `Rute Anda: ${wantLine} — sudah Tap-In. Ikuti penanda peron ${wantLine} untuk naik.`
+            : en
+              ? `Your route: ${wantLine} — use the ${wantLine} Entry Gate (green) to Tap-In first.`
+              : `Rute Anda: ${wantLine} — Tap-In dulu di Gerbang Masuk hijau ${wantLine}.`;
+        }
       } else {
         hint = en
-          ? `Next ${wantLine}: no Tap-In needed — follow signs to the ${wantLine} boarding point.`
-          : `Lanjut ${wantLine}: tanpa Tap-In — ikuti penanda ke titik naik ${wantLine}.`;
+          ? `Your route: ${wantLine} — no Tap-In needed. Follow signs to the ${wantLine} boarding point.`
+          : `Rute Anda: ${wantLine} — tanpa Tap-In. Ikuti penanda ke titik naik ${wantLine}.`;
       }
+    } else if (levelMismatch) {
+      hint = tapped
+        ? en
+          ? 'Different floor from the platform — follow the first lift/escalator/stairs marker.'
+          : 'Beda lantai dengan peron — ikuti penanda lift/eskalator/tangga pertama.'
+        : en
+          ? 'Different floor from the entry gate — take the lift/escalator/stairs down to Tap-In.'
+          : 'Beda lantai dengan pintu masuk — turun lewat lift/eskalator/tangga untuk Tap-In.';
     } else if (zone.key === 'persatuan') {
       hint = en
         ? '3-level hub: lift & escalators link Ground, M1 Skydeck (L1) and L1 Mezzanine (L2).'
         : 'Hub 3 level: lift & eskalator menghubungkan Lantai Dasar, Skydeck M1 (L1), dan Mezzanine L1 (L2).';
     } else if (zone.key === 'stasiun selatan') {
       hint = en
-        ? 'Level 1 Walking Hall links Platforms 1-5: M1, M2 & T1 — take the right escalator or lift.'
-        : 'Walking Hall Level 1 menghubungkan Peron 1-5: M1, M2 & T1 — pakai eskalator atau lift sesuai lin.';
+        ? 'Level 1 Walking Hall links M1, M2 & T1 (Platforms 1–5) — match your line gate bank.'
+        : 'Walking Hall Level 1 menghubungkan M1, M2 & T1 (Peron 1–5) — sesuaikan gerbang dengan lin tujuan.';
     } else if (zone.key === 'stasiun utara') {
       hint = en
-        ? '2-level hub: stairs go up to M1 Platforms 3-4; follow the yellow link ±400 m to K1 Commuter.'
-        : 'Hub 2 level: tangga naik ke M1 Peron 3-4; ikuti jalur kuning ±400 m ke K1 Komuter.';
+        ? '2-level hub: stairs go up to M1 Platforms 3–4; follow the yellow link ±400 m to K1 Commuter.'
+        : 'Hub 2 level: tangga naik ke M1 Peron 3–4; ikuti jalur kuning ±400 m ke K1 Komuter.';
+    } else if (zone.key === 'harapan barat') {
+      hint = en
+        ? 'Transfer hub linking K1 Commuter, D3 minibus & L1 LRT via shaded corridors.'
+        : 'Hub transfer penghubung K1 Komuter, angkot D3 & LRT L1 lewat koridor teduh.';
+    } else if (zone.hub) {
+      hint = zone.rail
+        ? tapped
+          ? en
+            ? 'Transfer hub · Tap-In active. Follow your line badge or use the blue Exit Gate.'
+            : 'Hub transfer · sudah Tap-In. Ikuti label kode lin atau keluar di Gerbang Keluar biru.'
+          : en
+            ? 'Transfer hub · match the line badge. Rail lines require Tap-In at a green Entry Gate.'
+            : 'Hub transfer · sesuaikan label kode lin. Jalur rel wajib Tap-In di Gerbang Masuk hijau.'
+        : en
+          ? 'Surface transfer hub · no Tap-In needed. Follow the line badge to board.'
+          : 'Hub transfer jalanan · tanpa Tap-In. Ikuti label kode lin untuk naik.';
     } else if (zone.rail) {
       hint = tapped
         ? en
@@ -3664,10 +4196,16 @@ export class GameEngine {
       const stopS = sim.altTrack ? sim.altTrack.stops.map((item) => item.s) : sim.line.stops.map((s) => s.s);
       const trackLen = sim.altTrack ? sim.altTrack.path.length : sim.line.length;
       const nextIdx = sim.atStop ? (sim.nextIdx + 1) % stops.length : sim.nextIdx;
+      const prevIdx = sim.atStop ? sim.nextIdx % stops.length : (nextIdx - 1 + stops.length) % stops.length;
+      const prev = stops[prevIdx];
       const next = stops[nextIdx];
+      const prevS = stopS[prevIdx];
       const nextS = stopS[nextIdx];
       const spd = effectiveLineSpeed(sim.line, stNow.policies, stNow.disruptions, stNow.infra, stNow.weather);
       const distToNext = sim.atStop ? 0 : (((nextS - sim.s) % trackLen) + trackLen) % trackLen;
+      const segLen = Math.max(1, (((nextS - prevS) % trackLen) + trackLen) % trackLen);
+      const segmentProgress = sim.atStop ? 1 : Math.max(0, Math.min(1, 1 - distToNext / segLen));
+      const speedKmh = sim.atStop ? 0 : Math.max(4, Math.round(spd * 3.6 * 1.45));
       const etaSec = sim.atStop ? Math.max(0, Math.ceil(sim.dwell)) : Math.max(1, Math.round(distToNext / Math.max(1, spd)));
 
       const isFinalLeg = journey ? journey.legIndex === journey.plan.legs.length - 1 : true;
@@ -3676,21 +4214,53 @@ export class GameEngine {
       const isTarget = !!targetStopId && focusStopId === targetStopId;
       const isTransferStop = isTarget && !isFinalLeg;
       const atDestination = !!sim.atStop && isTarget && isFinalLeg;
-      const transferToCode = isTransferStop && journey ? journey.plan.legs[journey.legIndex + 1]?.code : undefined;
+      const nextLegCode = !isFinalLeg && journey ? journey.plan.legs[journey.legIndex + 1]?.code : undefined;
+      const transferToCode = isTransferStop ? nextLegCode : undefined;
       const approaching = !sim.atStop && etaSec <= 7;
+      const doorsClosing = !!sim.atStop && sim.dwell > 0.15 && sim.dwell <= 2.1;
+
+      let stopsLeft: number | null = null;
+      if (targetStopId) {
+        for (let k = 0; k < stops.length; k++) {
+          if (stops[(nextIdx + k) % stops.length].id === targetStopId) {
+            stopsLeft = sim.atStop && isTarget ? 0 : k + 1;
+            break;
+          }
+        }
+      }
 
       const upcomingStops = [];
-      for (let k = 0; k < Math.min(3, stops.length); k++) {
+      for (let k = 0; k < Math.min(5, stops.length); k++) {
         const sObj = stops[(nextIdx + k) % stops.length];
+        const isGoalHere = !!targetStopId && sObj.id === targetStopId && isFinalLeg;
+        const isXferHere = !!targetStopId && sObj.id === targetStopId && !isFinalLeg;
         upcomingStops.push({
           id: sObj.id,
           name: sObj.name,
-          isDestination: !!targetStopId && sObj.id === targetStopId && isFinalLeg,
-          isTransfer: !!targetStopId && sObj.id === targetStopId && !isFinalLeg,
+          isDestination: isGoalHere,
+          isTransfer: isXferHere,
+          ...(isXferHere && nextLegCode ? { transferToCode: nextLegCode } : {}),
         });
       }
 
       if (stNow.phase === 'playing') {
+        const enAnn = stNow.lang === 'en';
+        // Soft 2-note chime when starting a segment toward an intermediate stop
+        if (!sim.atStop && !isTarget && segmentProgress > 0.04 && segmentProgress < 0.35) {
+          const nextKey = `${journey?.legIndex ?? 0}|${next.id}`;
+          if (nextKey !== this.announcedNextStopKey) {
+            this.announcedNextStopKey = nextKey;
+            if (!stNow.ambientMuted) playArrivalChime('next');
+          }
+        }
+        // Classic 3-beep door warning right before departing any stop
+        if (doorsClosing && !atDestination) {
+          const dcKey = `${journey?.legIndex ?? 0}|${sim.atStop!.id}`;
+          if (dcKey !== this.announcedDoorCloseKey) {
+            this.announcedDoorCloseKey = dcKey;
+            if (!stNow.ambientMuted) playDoorCloseChime();
+          }
+        }
         if (approaching && isTarget) {
           const appKey = `${journey?.legIndex ?? 0}|${next.id}`;
           if (appKey !== this.announcedApproachStopKey) {
@@ -3698,8 +4268,12 @@ export class GameEngine {
             if (!stNow.ambientMuted) playArrivalChime(isTransferStop ? 'transfer' : 'approach');
             stNow.pushToast(
               isTransferStop
-                ? `Segera tiba di ${next.name} — siapkan pindah ke ${transferToCode}`
-                : `Segera tiba di tujuan ${next.name} — bersiap turun`,
+                ? enAnn
+                  ? `Approaching ${next.name} — prepare to transfer to ${transferToCode}`
+                  : `Segera tiba di ${next.name} — siapkan pindah ke ${transferToCode}`
+                : enAnn
+                  ? `Approaching destination ${next.name} — get ready to alight`
+                  : `Segera tiba di tujuan ${next.name} — bersiap turun`,
               'info',
             );
           }
@@ -3711,8 +4285,12 @@ export class GameEngine {
             if (!stNow.ambientMuted) playArrivalChime(isTransferStop ? 'transfer' : 'arrive');
             stNow.pushToast(
               isTransferStop
-                ? `Tiba di ${sim.atStop.name} · Tekan E untuk turun & transit ke ${transferToCode}`
-                : `Tiba di tujuan ${sim.atStop.name} · Tekan E untuk turun`,
+                ? enAnn
+                  ? `Arrived at ${sim.atStop.name} · Press E to get off & transfer to ${transferToCode}`
+                  : `Tiba di ${sim.atStop.name} · Tekan E untuk turun & transit ke ${transferToCode}`
+                : enAnn
+                  ? `Arrived at ${sim.atStop.name} · Press E to get off`
+                  : `Tiba di tujuan ${sim.atStop.name} · Tekan E untuk turun`,
               'success',
             );
           }
@@ -3724,9 +4302,14 @@ export class GameEngine {
         name: sim.line.name,
         color: sim.line.color,
         modeLabel: MODE_LABEL[sim.line.mode],
+        prevStop: prev?.name ?? null,
         nextStop: next.name,
         atStop: sim.atStop ? sim.atStop.name : null,
         etaSec,
+        segmentProgress: Math.round(segmentProgress * 100) / 100,
+        speedKmh,
+        stopsLeft,
+        doorsClosing,
         approaching,
         atDestination,
         isTransferStop,
@@ -3738,7 +4321,7 @@ export class GameEngine {
       };
     }
     const rKey = ride
-      ? `${ride.code}|${ride.nextStop}|${ride.atStop ?? ''}|${ride.etaSec}|${ride.approaching ? 1 : 0}|${ride.atDestination ? 1 : 0}|${ride.destinationName}|${ride.legIndex}`
+      ? `${ride.code}|${ride.nextStop}|${ride.atStop ?? ''}|${ride.etaSec}|${Math.round(ride.segmentProgress * 20)}|${ride.speedKmh}|${ride.doorsClosing ? 1 : 0}|${ride.approaching ? 1 : 0}|${ride.atDestination ? 1 : 0}|${ride.destinationName}|${ride.legIndex}`
       : '';
     if (rKey !== this.lastRideKey) {
       this.lastRideKey = rKey;
